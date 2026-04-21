@@ -1,0 +1,268 @@
+//! `zekko-node` — the node binary.
+//!
+//! Wires every module in the workspace into a single process capable of
+//! running a local devnet end-to-end. Supports three modes:
+//!
+//! - [`Command::Devnet`] — one-shot: produce N blocks and exit. Optionally
+//!   exposes the RPC while running.
+//! - [`Command::Run`] — long-running daemon that produces blocks at a fixed
+//!   block-time interval and serves the RPC for the lifetime of the process.
+//! - [`Command::Info`] — print build + monetary-policy information and exit.
+//!
+//! Full distributed operation (libp2p transport, external validators,
+//! persistent storage) lands in later sprints — see `SPRINT_PLAN.md`.
+
+#![deny(unsafe_code)]
+#![warn(missing_docs, missing_debug_implementations)]
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
+use zekko_consensus::{genesis_validators, BftConsensus, Vote};
+use zekko_ledger::{InMemoryLedger, Ledger};
+use zekko_p2p::{InProcessNetwork, Network, Topic};
+use zekko_types::{Address, Hash};
+
+#[derive(Parser, Debug)]
+#[command(name = "zekko-node", version, about = "Zekko node binary")]
+struct Cli {
+    /// Log filter, e.g. `info`, `debug`, or `zekko=trace`.
+    #[arg(long, default_value = "info", env = "ZEKKO_LOG")]
+    log: String,
+
+    #[command(subcommand)]
+    cmd: Command,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Run a local, in-process devnet of N validators and produce M blocks.
+    Devnet {
+        /// Number of validators in the single-process devnet.
+        #[arg(long, default_value_t = 1)]
+        validators: u32,
+        /// Number of blocks to produce then exit.
+        #[arg(long, default_value_t = 3)]
+        blocks: u64,
+        /// Optional socket address to serve the HTTP RPC on (e.g. `127.0.0.1:26657`).
+        /// If set, the RPC stays open until block production completes.
+        #[arg(long)]
+        rpc: Option<SocketAddr>,
+    },
+    /// Run a long-lived node: produce blocks on a timer, serve the RPC until SIGINT.
+    Run {
+        /// Number of validators in the single-process devnet.
+        #[arg(long, default_value_t = 1)]
+        validators: u32,
+        /// Block time in milliseconds.
+        #[arg(long, default_value_t = 500)]
+        block_time_ms: u64,
+        /// Socket address for the HTTP RPC.
+        #[arg(long, default_value = "127.0.0.1:26657")]
+        rpc: SocketAddr,
+    },
+    /// Print node information (version, enabled features, monetary policy).
+    Info,
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 4)]
+async fn main() -> Result<()> {
+    let args = Cli::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new(&args.log))
+        .compact()
+        .init();
+
+    match args.cmd {
+        Command::Devnet {
+            validators,
+            blocks,
+            rpc,
+        } => run_devnet(validators, blocks, rpc).await,
+        Command::Run {
+            validators,
+            block_time_ms,
+            rpc,
+        } => run_long(validators, block_time_ms, rpc).await,
+        Command::Info => run_info(),
+    }
+}
+
+fn run_info() -> Result<()> {
+    println!("zekko-node {}", env!("CARGO_PKG_VERSION"));
+    println!("edition: 2021");
+    println!(
+        "monetary policy: supply cap = {} ZKO ({} zek)",
+        zekko_types::MAX_SUPPLY_ZKO,
+        zekko_types::MAX_SUPPLY_ZEK
+    );
+    println!(
+        "genesis reward = {} ZKO, halving every {} blocks",
+        zekko_types::GENESIS_REWARD_ZKO,
+        zekko_types::HALVING_INTERVAL
+    );
+    Ok(())
+}
+
+/// Construct a ledger, validator set, consensus engine, and in-process gossip bus.
+/// Returned components are shared between the one-shot and long-running modes.
+fn bootstrap(validators: u32) -> Result<Node> {
+    if validators == 0 {
+        anyhow::bail!("--validators must be >= 1");
+    }
+    let ledger = InMemoryLedger::new();
+    let validator_entries: Vec<(Vec<u8>, u128)> = (0..validators)
+        .map(|i| (vec![i as u8 + 1; 32], 100))
+        .collect();
+    let validator_set = genesis_validators(validator_entries.clone());
+    let bft = Arc::new(BftConsensus::new(ledger.clone(), validator_set));
+    let network = InProcessNetwork::new();
+    Ok(Node {
+        ledger,
+        validator_entries,
+        bft,
+        network,
+        topic: Topic::new("blocks"),
+    })
+}
+
+struct Node {
+    ledger: Arc<InMemoryLedger>,
+    validator_entries: Vec<(Vec<u8>, u128)>,
+    bft: Arc<BftConsensus>,
+    network: Arc<InProcessNetwork>,
+    topic: Topic,
+}
+
+/// Produce one block at `height` using the supplied node. Broadcasts on the
+/// shared topic after commit. Returns the finalised block size.
+fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize> {
+    let parent = if height == 0 {
+        Hash::ZERO
+    } else {
+        node.ledger.state_root()
+    };
+    let proposal = node
+        .bft
+        .propose(height, parent, beneficiary, vec![])
+        .context("proposal")?;
+
+    for (idx, _entry) in node.validator_entries.iter().enumerate() {
+        let voter = Address([idx as u8 + 1; 20]);
+        node.bft
+            .register_prevote(Vote {
+                height,
+                block_hash: Some(proposal.block_hash),
+                voter,
+                voting_power: 100,
+            })
+            .context("prevote")?;
+        node.bft
+            .register_precommit(Vote {
+                height,
+                block_hash: Some(proposal.block_hash),
+                voter,
+                voting_power: 100,
+            })
+            .context("precommit")?;
+    }
+
+    let block = node.bft.commit().context("commit")?;
+    let bytes = bincode::serialize(&block).context("block serialization")?;
+    let size = bytes.len();
+    node.network
+        .broadcast(&node.topic, bytes)
+        .context("broadcast block")?;
+    info!(
+        height,
+        total_issued_zek = node.ledger.total_issued(),
+        state_root = %node.ledger.state_root(),
+        "finalised"
+    );
+    Ok(size)
+}
+
+async fn run_devnet(validators: u32, blocks: u64, rpc: Option<SocketAddr>) -> Result<()> {
+    if blocks == 0 {
+        warn!("--blocks == 0, nothing to produce");
+        return Ok(());
+    }
+    info!(validators, blocks, "starting in-process devnet");
+
+    let node = bootstrap(validators)?;
+    let mut stream = node.network.subscribe(&node.topic);
+    let beneficiary = Address([42u8; 20]);
+
+    // Optional RPC server for the lifetime of the devnet run.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut rpc_shutdown = Some(shutdown_tx);
+    if let Some(bind) = rpc {
+        let bound = zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await?;
+        info!(%bound, "rpc enabled");
+    }
+
+    for height in 0..blocks {
+        produce_block(&node, height, beneficiary)?;
+    }
+
+    for expected in 0..blocks {
+        match tokio::time::timeout(Duration::from_millis(100), stream.recv()).await {
+            Ok(Ok(msg)) => info!(
+                height = expected,
+                bytes = msg.payload.len(),
+                "block gossip delivered"
+            ),
+            Ok(Err(e)) => warn!("gossip receive failure: {e}"),
+            Err(_) => warn!(height = expected, "no gossip received in 100ms"),
+        }
+    }
+
+    if let Some(tx) = rpc_shutdown.take() {
+        let _ = tx.send(());
+    }
+    info!("devnet run complete");
+    Ok(())
+}
+
+async fn run_long(validators: u32, block_time_ms: u64, bind: SocketAddr) -> Result<()> {
+    info!(validators, block_time_ms, %bind, "starting long-running node");
+
+    let node = bootstrap(validators)?;
+    let beneficiary = Address([42u8; 20]);
+
+    // Start the RPC server; it shuts down when we drop `shutdown_tx`.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let bound = zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
+        let _ = shutdown_rx.await;
+    })
+    .await?;
+    info!(%bound, "rpc listening");
+
+    // Block production loop — halts cleanly on ctrl-c.
+    let mut height = 0u64;
+    let mut ticker = tokio::time::interval(Duration::from_millis(block_time_ms));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                produce_block(&node, height, beneficiary)?;
+                height += 1;
+            }
+            _ = tokio::signal::ctrl_c() => {
+                info!("ctrl-c received, shutting down");
+                break;
+            }
+        }
+    }
+
+    let _ = shutdown_tx.send(());
+    info!("node stopped");
+    Ok(())
+}

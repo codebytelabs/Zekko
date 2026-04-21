@@ -1,0 +1,27 @@
+[package]
+name        = "zekko-ledger"
+description = "UTXO ledger, state root, and monetary-policy enforcement (21T ZKO cap) for Zekko."
+version     = { workspace = true }
+edition     = { workspace = true }
+license     = { workspace = true }
+authors     = { workspace = true }
+repository  = { workspace = true }
+readme      = { workspace = true }
+rust-version = { workspace = true }
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+zekko-types   = { workspace = true }
+zekko-crypto  = { workspace = true }
+serde         = { workspace = true }
+bincode       = { workspace = true }
+thiserror     = { workspace = true }
+parking_lot   = { workspace = true }
+dashmap       = { workspace = true }
+tracing       = { workspace = true }
+blake3        = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

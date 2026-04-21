@@ -1,0 +1,37 @@
+[package]
+name        = "zekko-stark"
+description = "Recursive STARK proof system (M2) abstraction + mock implementation for Zekko."
+version     = { workspace = true }
+edition     = { workspace = true }
+license     = { workspace = true }
+authors     = { workspace = true }
+repository  = { workspace = true }
+readme      = { workspace = true }
+rust-version = { workspace = true }
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+zekko-types  = { workspace = true }
+serde        = { workspace = true }
+bincode      = { workspace = true }
+thiserror    = { workspace = true }
+tracing      = { workspace = true }
+blake3       = { workspace = true }
+
+# Feature-gated real prover back-ends. Default build uses the mock prover.
+winterfell   = { workspace = true, optional = true }
+
+[features]
+default = []
+# Wire Winterfell as the real STARK back-end (pure Rust, Facebook Research).
+winterfell-backend = ["dep:winterfell"]
+# Placeholders reserved for future sprints. Enabling them today only pulls
+# feature-gate hooks, not the heavy crates (which have fast-moving APIs).
+sp1-backend   = []
+risc0-backend = []
+plonky3-backend = []
+
+[dev-dependencies]
+proptest = { workspace = true }

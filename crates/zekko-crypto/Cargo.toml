@@ -1,0 +1,37 @@
+[package]
+name        = "zekko-crypto"
+description = "Hashing, signatures, and threshold crypto primitives for Zekko."
+version     = { workspace = true }
+edition     = { workspace = true }
+license     = { workspace = true }
+authors     = { workspace = true }
+repository  = { workspace = true }
+readme      = { workspace = true }
+rust-version = { workspace = true }
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+zekko-types    = { workspace = true }
+serde          = { workspace = true }
+thiserror      = { workspace = true }
+blake3         = { workspace = true }
+sha2           = { workspace = true }
+sha3           = { workspace = true }
+ed25519-dalek  = { workspace = true }
+rand           = { workspace = true }
+rand_chacha    = { workspace = true }
+zeroize        = { workspace = true }
+hex            = { workspace = true }
+
+# Optional: real BLS signatures via blst (heavy, feature-gated).
+blst           = { workspace = true, optional = true }
+
+[features]
+default = []
+bls     = ["dep:blst"]
+
+[dev-dependencies]
+proptest = { workspace = true }
+bincode  = { workspace = true }

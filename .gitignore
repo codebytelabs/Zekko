@@ -1,0 +1,47 @@
+# Rust build artefacts
+/target
+**/target
+**/*.rs.bk
+Cargo.lock.bak
+
+# IDE / tooling
+.idea/
+.vscode/
+*.iml
+*.swp
+.DS_Store
+
+# OS / temp
+Thumbs.db
+*.log
+*.tmp
+
+# Coverage / profiling
+*.profraw
+*.profdata
+tarpaulin-report.html
+cobertura.xml
+
+# Local config / secrets
+.env
+.env.local
+*.pem
+*.key
+keys/
+$ZEKKO_HOME/
+.zekko/
+
+# Benchmark output
+criterion/
+
+# Documentation build
+/book
+/docs/_build/
+
+# Python virtualenvs (for ancillary tooling)
+.venv/
+__pycache__/
+
+# Brand source masters — optimized copies live in docs/assets/logo/
+/ZEKKO-logo/
+

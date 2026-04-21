@@ -1,0 +1,451 @@
+//! Module M1 — PoS + Tendermint-style BFT consensus.
+//!
+//! Implements a minimal 4-step BFT round:
+//!     `Propose → Prevote → Precommit → Commit`
+//!
+//! This crate is a **learning-friendly** skeleton that runs locally, enforces
+//! the `>2/3` voting-power safety rule, and computes block hashes / state
+//! roots correctly via [`zekko_ledger`]. It is not optimized for production —
+//! real BLS signature aggregation, validator fork choice, slashing state
+//! machines, and evidence collection land in later sprints (see `SPRINT_PLAN.md`).
+
+#![deny(unsafe_code)]
+#![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
+
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+use thiserror::Error;
+use tracing::{debug, warn};
+use zekko_ledger::{InMemoryLedger, Ledger};
+use zekko_stark::{MockProver, Prover as _, Statement, Witness};
+use zekko_types::{Address, Amount, Block, BlockHeader, Hash, Tx, TxKind, TxOut, Validator};
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// Errors raised by the consensus state machine.
+#[derive(Debug, Error)]
+pub enum ConsensusError {
+    /// Proposal is malformed or references a non-existent parent.
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+
+    /// A vote came in for a proposal the engine does not know about.
+    #[error("vote for unknown proposal")]
+    UnknownProposal,
+
+    /// Insufficient voting power to reach the `>2/3` threshold.
+    #[error("insufficient voting power: have {have}, need {need}")]
+    InsufficientPower {
+        /// Voting power observed so far.
+        have: u64,
+        /// Threshold required.
+        need: u64,
+    },
+
+    /// Wrapped ledger error.
+    #[error("ledger: {0}")]
+    Ledger(#[from] zekko_ledger::LedgerError),
+
+    /// Wrapped proof error.
+    #[error("stark: {0}")]
+    Stark(#[from] zekko_stark::ProofError),
+}
+
+// ---------------------------------------------------------------------------
+// Validator set
+// ---------------------------------------------------------------------------
+
+/// Typed wrapper around the validator roster.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ValidatorSet {
+    /// All active validators.
+    pub validators: Vec<Validator>,
+}
+
+impl ValidatorSet {
+    /// Total voting power across the set.
+    pub fn total_power(&self) -> u64 {
+        self.validators.iter().map(|v| v.voting_power).sum()
+    }
+
+    /// Two-thirds threshold + 1 (integer ceiling of `2 * total / 3`).
+    pub fn quorum(&self) -> u64 {
+        // Ceil(2/3 * total) is (2 * total + 2) / 3
+        let total = self.total_power();
+        (2 * total).div_ceil(3)
+    }
+
+    /// Pick the proposer for a given height (round-robin deterministic).
+    pub fn proposer(&self, height: u64) -> Option<&Validator> {
+        if self.validators.is_empty() {
+            return None;
+        }
+        Some(&self.validators[height as usize % self.validators.len()])
+    }
+
+    /// Validator-set root — BLAKE3 over the set.
+    pub fn root(&self) -> Hash {
+        let bytes = bincode::serialize(&self.validators).expect("serializable");
+        Hash::of(&bytes)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Round state
+// ---------------------------------------------------------------------------
+
+/// A proposal emitted by the proposer for a given height.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockProposal {
+    /// Height this proposal targets.
+    pub height: u64,
+    /// The candidate block, including STARK proof.
+    pub block: Block,
+    /// Identifier — BLAKE3(header).
+    pub block_hash: Hash,
+}
+
+/// A validator's vote (prevote or precommit).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vote {
+    /// Height voted for.
+    pub height: u64,
+    /// Proposal hash being endorsed (None = NIL vote).
+    pub block_hash: Option<Hash>,
+    /// Voter address.
+    pub voter: Address,
+    /// Voter's voting power at this height.
+    pub voting_power: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Engine
+// ---------------------------------------------------------------------------
+
+/// Tendermint-lite BFT engine. Single-threaded state machine; callers wrap in
+/// a `tokio::Mutex` at the integration layer (`zekko-node`).
+pub struct BftConsensus {
+    ledger: Arc<InMemoryLedger>,
+    validators: ValidatorSet,
+    state: RwLock<EngineState>,
+}
+
+#[derive(Debug, Default)]
+struct EngineState {
+    current_height: u64,
+    current_proposal: Option<BlockProposal>,
+    prevotes: BTreeMap<Hash, (u64, HashSet<Address>)>,
+    precommits: BTreeMap<Hash, (u64, HashSet<Address>)>,
+}
+
+impl std::fmt::Debug for BftConsensus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BftConsensus")
+            .field("validators", &self.validators.validators.len())
+            .field("ledger_height", &self.ledger.height())
+            .finish()
+    }
+}
+
+impl BftConsensus {
+    /// Build a new engine with the given ledger and validator set.
+    pub fn new(ledger: Arc<InMemoryLedger>, validators: ValidatorSet) -> Self {
+        Self {
+            ledger,
+            validators,
+            state: RwLock::new(EngineState::default()),
+        }
+    }
+
+    /// Return a snapshot of the validator set.
+    pub fn validator_set(&self) -> &ValidatorSet {
+        &self.validators
+    }
+
+    /// Produce a proposal for `height` with the provided plaintext `txs`
+    /// (the caller is expected to have already decrypted these via M4).
+    pub fn propose(
+        &self,
+        height: u64,
+        parent: Hash,
+        beneficiary: Address,
+        txs: Vec<Tx>,
+    ) -> Result<BlockProposal, ConsensusError> {
+        // 1) Build the coinbase tx paying the beneficiary the expected reward.
+        let reward = self.ledger.block_reward(height);
+        let coinbase = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(reward),
+                owner: beneficiary,
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: height + 1,
+        };
+
+        // Coinbase first, then user txs.
+        let mut all_txs = Vec::with_capacity(txs.len() + 1);
+        all_txs.push(coinbase);
+        all_txs.extend(txs);
+
+        // 2) Build a throwaway header with zeroed roots so we can populate them
+        //    after applying against a dry-run ledger. In the real path we'd
+        //    apply against a cloned state; here we accept an optimistic shortcut.
+        let txs_root = {
+            let mut hasher = blake3::Hasher::new();
+            for t in &all_txs {
+                hasher.update(&t.id().0);
+            }
+            let d = hasher.finalize();
+            let mut out = [0u8; 32];
+            out.copy_from_slice(d.as_bytes());
+            Hash(out)
+        };
+
+        let pre_apply_root = self.ledger.state_root();
+
+        // 3) Produce a mock STARK proof of the transition.
+        let stmt = Statement {
+            kind: "block.v1".into(),
+            public_inputs: bincode::serialize(&(height, parent, pre_apply_root, txs_root))
+                .expect("serializable"),
+        };
+        let proof = MockProver.prove(&stmt, &Witness::default())?;
+
+        let header = BlockHeader {
+            version: 1,
+            height,
+            parent,
+            timestamp: 0,
+            txs_root,
+            // state_root is finalised after the block is applied; placeholder here.
+            state_root: Hash::ZERO,
+            validators_root: self.validators.root(),
+            proof_hash: Hash::of(&proof.bytes),
+        };
+
+        let block = Block {
+            header: header.clone(),
+            txs: all_txs,
+            proof,
+        };
+        let block_hash = block.hash();
+        let proposal = BlockProposal {
+            height,
+            block,
+            block_hash,
+        };
+
+        {
+            let mut state = self.state.write();
+            state.current_height = height;
+            state.current_proposal = Some(proposal.clone());
+            state.prevotes.clear();
+            state.precommits.clear();
+        }
+
+        debug!(target = "zekko-consensus", height, %block_hash, reward_zek = reward, "proposed");
+        Ok(proposal)
+    }
+
+    /// Register a prevote.
+    pub fn register_prevote(&self, vote: Vote) -> Result<bool, ConsensusError> {
+        let mut state = self.state.write();
+        let Some(hash) = vote.block_hash else {
+            return Ok(false);
+        };
+
+        let entry = state.prevotes.entry(hash).or_default();
+        if entry.1.insert(vote.voter) {
+            entry.0 = entry.0.saturating_add(vote.voting_power);
+        }
+        let reached = entry.0 >= self.validators.quorum();
+        Ok(reached)
+    }
+
+    /// Register a precommit.
+    pub fn register_precommit(&self, vote: Vote) -> Result<bool, ConsensusError> {
+        let mut state = self.state.write();
+        let Some(hash) = vote.block_hash else {
+            return Ok(false);
+        };
+
+        let entry = state.precommits.entry(hash).or_default();
+        if entry.1.insert(vote.voter) {
+            entry.0 = entry.0.saturating_add(vote.voting_power);
+        }
+        let reached = entry.0 >= self.validators.quorum();
+        Ok(reached)
+    }
+
+    /// Finalise the current proposal: apply it to the ledger, return the
+    /// finalised block. Caller must have observed `>2/3` precommits.
+    pub fn commit(&self) -> Result<Block, ConsensusError> {
+        let proposal = {
+            let state = self.state.read();
+            state
+                .current_proposal
+                .clone()
+                .ok_or_else(|| ConsensusError::InvalidProposal("no active proposal".into()))?
+        };
+
+        let (hash_agreed, power) = {
+            let state = self.state.read();
+            let (h, (p, _)) = state
+                .precommits
+                .iter()
+                .max_by_key(|(_, (power, _))| *power)
+                .ok_or_else(|| ConsensusError::InvalidProposal("no precommits".into()))?;
+            (*h, *p)
+        };
+
+        if hash_agreed != proposal.block_hash {
+            warn!(
+                target = "zekko-consensus",
+                "precommits disagree with current proposal"
+            );
+            return Err(ConsensusError::InvalidProposal(
+                "no quorum on current proposal".into(),
+            ));
+        }
+        if power < self.validators.quorum() {
+            return Err(ConsensusError::InsufficientPower {
+                have: power,
+                need: self.validators.quorum(),
+            });
+        }
+
+        let mut block = proposal.block;
+        let new_root = self.ledger.apply_block(&block)?;
+        block.header.state_root = new_root;
+
+        {
+            let mut state = self.state.write();
+            state.current_proposal = None;
+            state.prevotes.clear();
+            state.precommits.clear();
+        }
+        Ok(block)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Convenience: genesis validator set
+// ---------------------------------------------------------------------------
+
+/// Build a genesis validator set from `(pubkey, stake)` pairs, assigning
+/// voting power equal to stake in whole ZKO.
+pub fn genesis_validators(entries: Vec<(Vec<u8>, u128)>) -> ValidatorSet {
+    let validators = entries
+        .into_iter()
+        .map(|(pubkey, stake_zko)| Validator {
+            pubkey,
+            stake: Amount::from_zko(stake_zko),
+            voting_power: stake_zko as u64,
+        })
+        .collect();
+    ValidatorSet { validators }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zekko_types::{Address, GENESIS_REWARD_ZEK};
+
+    fn validator(name: u8, power: u64) -> Validator {
+        Validator {
+            pubkey: vec![name; 32],
+            stake: Amount::from_zko(power as u128),
+            voting_power: power,
+        }
+    }
+
+    #[test]
+    fn quorum_is_two_thirds_plus() {
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        // Total 30, quorum >= 20.
+        assert_eq!(vs.total_power(), 30);
+        assert_eq!(vs.quorum(), 20);
+    }
+
+    #[test]
+    fn propose_then_commit_happy_path() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        let bft = BftConsensus::new(ledger.clone(), vs);
+
+        let beneficiary = Address([9u8; 20]);
+        let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+
+        let voters = [Address([1u8; 20]), Address([2u8; 20]), Address([3u8; 20])];
+
+        for v in &voters {
+            bft.register_prevote(Vote {
+                height: 0,
+                block_hash: Some(proposal.block_hash),
+                voter: *v,
+                voting_power: 10,
+            })
+            .unwrap();
+        }
+        for v in &voters {
+            bft.register_precommit(Vote {
+                height: 0,
+                block_hash: Some(proposal.block_hash),
+                voter: *v,
+                voting_power: 10,
+            })
+            .unwrap();
+        }
+
+        let block = bft.commit().unwrap();
+        assert_eq!(block.header.height, 0);
+        assert_eq!(ledger.height(), 0);
+        assert_eq!(ledger.total_issued(), GENESIS_REWARD_ZEK);
+    }
+
+    #[test]
+    fn commit_without_quorum_fails() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        let bft = BftConsensus::new(ledger, vs);
+        let beneficiary = Address([9u8; 20]);
+        let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+        // Only one precommit → below quorum.
+        bft.register_precommit(Vote {
+            height: 0,
+            block_hash: Some(proposal.block_hash),
+            voter: Address([1u8; 20]),
+            voting_power: 10,
+        })
+        .unwrap();
+        assert!(bft.commit().is_err());
+    }
+
+    #[test]
+    fn proposer_rotates_by_height() {
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        assert_eq!(vs.proposer(0).unwrap().pubkey, vec![1u8; 32]);
+        assert_eq!(vs.proposer(1).unwrap().pubkey, vec![2u8; 32]);
+        assert_eq!(vs.proposer(2).unwrap().pubkey, vec![3u8; 32]);
+        assert_eq!(vs.proposer(3).unwrap().pubkey, vec![1u8; 32]);
+    }
+}

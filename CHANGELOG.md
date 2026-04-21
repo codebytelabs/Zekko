@@ -1,0 +1,82 @@
+# Changelog
+
+All notable changes to Zekko will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [Unreleased] — v0.2.0-dev (S1 — Persistence, RPC, Brand)
+
+### Added
+- **New crate `zekko-rpc`** — HTTP server + typed async client for running nodes.
+  - `GET /health` — liveness probe.
+  - `GET /v1/info` — version, network, monetary-policy constants.
+  - `GET /v1/ledger/tip` — current height, state root, cumulative issuance.
+  - `GET /v1/ledger/utxo/:txid/:idx` — UTXO lookup; 404 on miss.
+  - `GET /v1/policy/block_reward/:height` — deterministic reward at a given height.
+  - 5 unit tests (all endpoints round-tripped against a live ephemeral server).
+- **`zekko-node run`** — long-lived daemon: produces blocks on a configurable timer and serves the RPC until SIGINT.
+- **`zekko-node devnet --rpc <addr>`** — one-shot devnet optionally exposes the RPC for the duration of the run.
+- **`zekko-cli` goes online:** new `status` / `info` / `tip` / `get-utxo` / `block-reward` subcommands target a running node via RPC. Offline commands (`keygen`, `send`, `policy`) are unchanged.
+- **Brand kit vendored in-repo** at `docs/assets/logo/` with 64 / 128 / 256 / 512 px PNG variants (color + gray). `docs/assets/logo/README.md` documents the vendored set, and `BRAND.md` at the repo root is the canonical brand / press-kit page.
+- `.gitignore` now excludes the `ZEKKO-logo/` raw asset source (masters live outside Git).
+
+### Changed
+- **Ticker renamed `ZKK` → `ZKO`** across the entire workspace to match `Zekko_MASTER.md` and both whitepapers (which always said `ZKO`). 55 occurrences rewritten in 11 files, zero functional changes.
+- **README.md** rewritten to industry-standard form with centered logo, navigation strip, updated status matrix (S0 done, S1 in progress), and fixed paths (the integration test now lives under `crates/zekko-node/tests/`).
+- **Docs get a consistent logo header:** `ARCHITECTURE.md`, `CONTRIBUTING.md`, `LLM.md`.
+- **Workspace `rust-version`** bumped from `1.78` → `1.87` to match the local toolchain actually in use.
+
+### Verification
+- `cargo check --workspace --all-targets` — **green**.
+- `cargo test --workspace --all-targets` — **green** (65+ tests; zekko-rpc adds 5 new RPC tests).
+- `cargo clippy --workspace --all-targets -- -D warnings` — **green**.
+- `cargo fmt --all --check` — **green**.
+- End-to-end smoke: `zekko-node run` with `--rpc 127.0.0.1:26657` produces a block every 250 ms; `curl` against every endpoint succeeds; `zekko-cli {status,info,tip,block-reward}` all return correctly; 404 is correctly emitted for a missing UTXO.
+
+---
+
+## [0.1.0] — 2026-04-22 — **Foundation**
+
+### Added
+- `Zekko_MASTER.md` — canonical specification: product + tech + OSS + architecture + mermaid diagrams + feature catalog.
+- `SPRINT_PLAN.md` — PM sprint tracker with 4‑phase roadmap, epics, sprint backlog, KPIs, risk register, agent ownership.
+- `README.md` — industry‑standard README with badges, quickstart, architecture summary, contributing and licensing.
+- `CONTRIBUTING.md`, `ARCHITECTURE.md`, `LLM.md` — contributor and agent guides.
+- Dual licensing: `LICENSE-MIT` and `LICENSE-APACHE` (project is MIT OR Apache‑2.0).
+- `.gitignore`, `.cargo/config.toml`, `rust-toolchain.toml` — workspace hygiene.
+- Cargo workspace skeleton with **13 crates**:
+  - `zekko-types` — shared primitives (Hash, Address, Amount, Block, Tx, UTXO, proof).
+  - `zekko-crypto` — hashing (BLAKE3 + SHA‑256), Ed25519, BLS12‑381, threshold‑BLS stubs.
+  - `zekko-ledger` — UTXO state + **21 trillion ZKO supply cap enforcement** + halving schedule.
+  - `zekko-stark` (M2) — `Prover`/`Verifier`/`Aggregator` traits + mock STARK implementation.
+  - `zekko-zkvm` (M3) — zkVM trait + wasmtime‑backed execution.
+  - `zekko-mempool` (M4) — encrypted mempool + threshold decrypt pipeline.
+  - `zekko-consensus` (M1) — Tendermint‑lite BFT state machine.
+  - `zekko-evm` (M5) — revm wrapper with batch execution + validity‑proof placeholder.
+  - `zekko-prover-market` (M6) — job lifecycle, bidding, slashing.
+  - `zekko-p2p` (M7) — libp2p‑based networking (GossipSub + Kademlia + Noise).
+  - `zekko-node` — node binary wiring all modules, CLI via `clap`.
+  - `zekko-sdk` — client SDK: keygen, tx building, RPC client.
+  - `zekko-cli` — human‑ops CLI: keygen, send, query.
+- Integration test `tests/e2e_transaction_lifecycle.rs` exercising the full tx path.
+- CI workflow (`.github/workflows/ci.yml`) running `fmt`, `clippy`, `test`, `audit`.
+
+### Changed
+- **Monetary policy:** supply cap updated from 21 million to **21 trillion ZKO** (genesis block reward 50,000,000 ZKO, halving every 210,000 blocks). Same geometric curve as Bitcoin, denomination scaled by 10⁶ for programmable‑finance granularity and population‑scale distribution. Rationale added to `Zekko_MASTER.md §3.1` and `01 Zekko_ProductPaper.md §7.2.1`.
+
+### Security
+- Monetary‑policy invariant now enforced at the ledger layer and checked by every block application; a property‑test suite guards the halving curve.
+
+### Verification
+- `cargo check --workspace --all-targets` — **green**.
+- `cargo test --workspace --all-targets` — **green** (60+ tests across 11 crates; 1 integration test).
+- `cargo clippy --workspace --all-targets -- -D warnings` — **green**.
+- `cargo fmt --all --check` — **green**.
+- Smoke test: `cargo run -p zekko-node -- devnet --validators 3 --blocks 5` produces 5 signed, BFT‑finalised blocks; issuance matches the 21T halving schedule exactly.
+
+---
+
+[Unreleased]: https://github.com/zekko/zekko/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/zekko/zekko/releases/tag/v0.1.0

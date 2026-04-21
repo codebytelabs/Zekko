@@ -1,0 +1,32 @@
+[package]
+name        = "zekko-zkvm"
+description = "Module M3 — privacy-native contract execution layer (zkVM) for Zekko."
+version     = { workspace = true }
+edition     = { workspace = true }
+license     = { workspace = true }
+authors     = { workspace = true }
+repository  = { workspace = true }
+readme      = { workspace = true }
+rust-version = { workspace = true }
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+zekko-types   = { workspace = true }
+zekko-stark   = { workspace = true }
+serde         = { workspace = true }
+bincode       = { workspace = true }
+thiserror     = { workspace = true }
+tracing       = { workspace = true }
+blake3        = { workspace = true }
+
+# Optional WASM runtime back-end (production path).
+wasmtime      = { workspace = true, optional = true }
+
+[features]
+default = []
+wasmtime-backend = ["dep:wasmtime"]
+
+[dev-dependencies]
+proptest = { workspace = true }

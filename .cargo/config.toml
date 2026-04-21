@@ -1,0 +1,16 @@
+# Workspace-wide cargo config.
+
+[build]
+# Keep default target; node binary is a Rust host binary.
+
+[net]
+git-fetch-with-cli = true
+
+# Lints enforced by CI (`cargo clippy --workspace --all-targets -- -D warnings`)
+# are configured per-crate via `#![deny(...)]` and via `clippy.toml`.
+
+[alias]
+ck       = "check --workspace --all-targets"
+t        = "test --workspace"
+fmt-all  = "fmt --all"
+clippy-all = "clippy --workspace --all-targets -- -D warnings"
