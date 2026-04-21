@@ -150,28 +150,43 @@ pub fn build_router(ledger: Arc<InMemoryLedger>, network: impl Into<String>) -> 
         .with_state(state)
 }
 
+/// Handle returned by [`serve`] so the caller can observe the server task.
+///
+/// Drop it to detach; `.await` it to block until the server exits; or
+/// `select!` on it alongside other node-level tasks so a panic or unexpected
+/// exit in the RPC layer propagates as a node-level shutdown signal.
+pub type ServeHandle = tokio::task::JoinHandle<()>;
+
 /// Bind and serve the RPC over HTTP. Runs until the provided shutdown signal
-/// fires. Returns the address actually bound (useful for `0` → ephemeral port).
+/// fires. Returns the address actually bound (useful for `0` → ephemeral port)
+/// and the `JoinHandle` of the background task hosting the server.
+///
+/// The spawned task is configured to *propagate* errors: if `axum::serve`
+/// returns an error or panics, the `JoinHandle` will resolve with `is_panic()`
+/// or `is_err()`, so the node supervisor can react instead of silently losing
+/// its RPC surface.
 pub async fn serve(
     ledger: Arc<InMemoryLedger>,
     network: impl Into<String>,
     bind: SocketAddr,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
-) -> anyhow::Result<SocketAddr> {
+) -> anyhow::Result<(SocketAddr, ServeHandle)> {
     let app = build_router(ledger, network);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let local = listener.local_addr()?;
     info!(target = "zekko-rpc", %local, "rpc listening");
 
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app)
             .with_graceful_shutdown(shutdown)
             .await
         {
             tracing::error!(target = "zekko-rpc", "rpc serve error: {e}");
+            // Surface the failure to the supervisor via a panic on the task.
+            panic!("rpc server terminated unexpectedly: {e}");
         }
     });
-    Ok(local)
+    Ok((local, handle))
 }
 
 // ---------------------------------------------------------------------------
@@ -354,7 +369,7 @@ mod tests {
         let ledger = InMemoryLedger::new();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-        let bound = serve(ledger, "devnet", addr, async move {
+        let (bound, _handle) = serve(ledger, "devnet", addr, async move {
             let _ = shutdown_rx.await;
         })
         .await

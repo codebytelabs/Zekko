@@ -34,15 +34,19 @@ enum Command {
     /// Generate a fresh wallet and print its secret seed + address.
     Keygen {
         /// Deterministic seed as 64-char hex. If omitted, OS randomness is used.
-        #[arg(long)]
+        /// Falls back to `ZEKKO_WALLET_SEED` env if set.
+        #[arg(long, env = "ZEKKO_WALLET_SEED")]
         seed: Option<String>,
     },
 
     /// Build and sign a transfer tx locally. Prints the hex-encoded bincode bytes.
     Send {
         /// 64-char hex seed of the sending wallet.
-        #[arg(long)]
-        seed: String,
+        ///
+        /// If omitted, falls back to `ZEKKO_WALLET_SEED` env, then prompts
+        /// securely on stdin (characters are hidden).
+        #[arg(long, env = "ZEKKO_WALLET_SEED")]
+        seed: Option<String>,
         /// 40-char hex recipient address (20 bytes).
         #[arg(long)]
         to: String,
@@ -165,18 +169,25 @@ fn run_keygen(seed: Option<String>) -> Result<()> {
 }
 
 fn run_send(
-    seed: String,
+    seed: Option<String>,
     to: String,
     amount_zko: u128,
     expires_at: u64,
     fee_zek: u128,
     spend: Vec<String>,
 ) -> Result<()> {
+    let seed = match seed {
+        Some(s) => s,
+        None => {
+            let prompt = "Wallet seed (64-char hex): ";
+            rpassword::prompt_password(prompt)?
+        }
+    };
     let seed_bytes: [u8; 32] = hex::decode(&seed)
-        .context("--seed must be hex")?
+        .context("seed must be hex")?
         .as_slice()
         .try_into()
-        .map_err(|_| anyhow::anyhow!("--seed must decode to 32 bytes"))?;
+        .map_err(|_| anyhow::anyhow!("seed must decode to 32 bytes (64 hex chars)"))?;
     let wallet = Wallet::from_seed(seed_bytes);
 
     let to_bytes: [u8; 20] = hex::decode(&to)

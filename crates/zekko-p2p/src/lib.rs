@@ -137,9 +137,21 @@ impl Network for InProcessNetwork {
             topic: topic.clone(),
             payload,
         };
-        // Errors on send mean no subscribers — that's fine, not an error.
-        let _ = sender.send(message);
-        debug!(target = "zekko-p2p", topic = %topic.0, "broadcast");
+        // `tokio::sync::broadcast::Sender::send` only fails when there are no
+        // active receivers — not a hard error, but worth surfacing so operators
+        // can notice when a subscriber task has died and nobody is listening.
+        match sender.send(message) {
+            Ok(n) => {
+                debug!(target = "zekko-p2p", topic = %topic.0, subscribers = n, "broadcast");
+            }
+            Err(_) => {
+                debug!(
+                    target = "zekko-p2p",
+                    topic = %topic.0,
+                    "broadcast dropped: no active subscribers",
+                );
+            }
+        }
         Ok(())
     }
 

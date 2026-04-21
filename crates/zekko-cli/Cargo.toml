@@ -24,5 +24,6 @@ tokio        = { workspace = true }
 tracing      = { workspace = true }
 tracing-subscriber = { workspace = true }
 hex          = { workspace = true }
+rpassword    = { workspace = true }
 bincode      = { workspace = true }
 serde_json   = { workspace = true }

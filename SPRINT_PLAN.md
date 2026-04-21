@@ -16,7 +16,7 @@ Living PM document. One canonical artifact for every sprint, epic, milestone, ow
 | --------------- | -------------------------------------------------------- |
 | Sprint          | **S0 — Foundation Sprint**                               |
 | Dates           | 2026‑04‑22 → 2026‑05‑06                                  |
-| Goal            | Ship a compiling Cargo workspace with 13 crates, each with stub‑but‑real implementations and passing unit tests. Land monetary policy (21T cap) as first hard‑enforced invariant. |
+| Goal            | Ship a compiling Cargo workspace with 14 crates (13 foundation + `zekko-rpc` added in S1), each with stub‑but‑real implementations and passing unit tests. Land monetary policy (21T cap) as first hard‑enforced invariant. |
 | Owners          | Agents A–E (see §6)                                      |
 | Risk            | ZK libs (SP1, RISC Zero, plonky3) are moving targets — mitigated by feature‑gating. |
 | Demo Artifacts  | `cargo test` green, `zekko-node devnet --validators 1` runs for 10 blocks |
@@ -256,7 +256,7 @@ Agents are workstreams — not necessarily individual humans. Each agent owns it
 
 ### S0 — Foundation Sprint (2026-04-22 → 2026-04-22)
 
-- Compiling Cargo workspace with **13 crates** shipped.
+- Compiling Cargo workspace with **14 crates** shipped (13 foundation + `zekko-rpc` added in S1).
 - 21T monetary policy enforced at the ledger layer, guarded by property tests.
 - Full tx lifecycle (submit → encrypt → order → decrypt → propose → vote → commit → gossip) green in integration test.
 - All CI gates (fmt, clippy `-D warnings`, test, build) green on local stable Rust 1.87.

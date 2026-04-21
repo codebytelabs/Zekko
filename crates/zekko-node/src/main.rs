@@ -200,12 +200,14 @@ async fn run_devnet(validators: u32, blocks: u64, rpc: Option<SocketAddr>) -> Re
     // Optional RPC server for the lifetime of the devnet run.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let mut rpc_shutdown = Some(shutdown_tx);
+    let mut rpc_handle: Option<zekko_rpc::ServeHandle> = None;
     if let Some(bind) = rpc {
-        let bound = zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
+        let (bound, handle) = zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
             let _ = shutdown_rx.await;
         })
         .await?;
         info!(%bound, "rpc enabled");
+        rpc_handle = Some(handle);
     }
 
     for height in 0..blocks {
@@ -227,6 +229,17 @@ async fn run_devnet(validators: u32, blocks: u64, rpc: Option<SocketAddr>) -> Re
     if let Some(tx) = rpc_shutdown.take() {
         let _ = tx.send(());
     }
+    if let Some(handle) = rpc_handle.take() {
+        // Give the server a brief moment to drain; if it panicked we surface it.
+        match tokio::time::timeout(Duration::from_millis(200), handle).await {
+            Ok(Ok(())) => {}
+            Ok(Err(join_err)) if join_err.is_panic() => {
+                return Err(anyhow::anyhow!("rpc server panicked: {join_err}"));
+            }
+            Ok(Err(join_err)) => warn!("rpc server joined with error: {join_err}"),
+            Err(_) => warn!("rpc server did not shut down within 200ms"),
+        }
+    }
     info!("devnet run complete");
     Ok(())
 }
@@ -239,16 +252,18 @@ async fn run_long(validators: u32, block_time_ms: u64, bind: SocketAddr) -> Resu
 
     // Start the RPC server; it shuts down when we drop `shutdown_tx`.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    let bound = zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
-        let _ = shutdown_rx.await;
-    })
-    .await?;
+    let (bound, mut rpc_handle) =
+        zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await?;
     info!(%bound, "rpc listening");
 
-    // Block production loop — halts cleanly on ctrl-c.
+    // Block production loop — halts cleanly on ctrl-c or RPC failure.
     let mut height = 0u64;
     let mut ticker = tokio::time::interval(Duration::from_millis(block_time_ms));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut rpc_failure: Option<anyhow::Error> = None;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
@@ -259,10 +274,23 @@ async fn run_long(validators: u32, block_time_ms: u64, bind: SocketAddr) -> Resu
                 info!("ctrl-c received, shutting down");
                 break;
             }
+            join = &mut rpc_handle => {
+                // RPC exited unexpectedly — treat as a fatal supervisor event.
+                match join {
+                    Ok(()) => info!("rpc task exited cleanly before node shutdown"),
+                    Err(e) => {
+                        rpc_failure = Some(anyhow::anyhow!("rpc server failed: {e}"));
+                    }
+                }
+                break;
+            }
         }
     }
 
     let _ = shutdown_tx.send(());
     info!("node stopped");
+    if let Some(err) = rpc_failure {
+        return Err(err);
+    }
     Ok(())
 }

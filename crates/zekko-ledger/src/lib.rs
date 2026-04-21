@@ -212,6 +212,11 @@ impl InMemoryLedger {
         self.recompute_root_from_entries(&entries, head)
     }
 
+    // TODO(S2): Replace this O(n log n) sort-then-hash roll-up with a proper
+    // authenticated data structure (Merkle Patricia Trie or binary Merkle tree
+    // over the UTXO set). The current scheme is deterministic and sufficient
+    // for devnet / consensus-hash stability, but it prevents efficient UTXO
+    // inclusion proofs and forces a full scan on every block.
     fn recompute_root_from_entries(&self, entries: &[(Utxo, UtxoEntry)], head: &Head) -> Hash {
         use blake3::Hasher;
         let mut hasher = Hasher::new();
