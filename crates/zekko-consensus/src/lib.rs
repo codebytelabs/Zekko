@@ -72,11 +72,15 @@ impl ValidatorSet {
         self.validators.iter().map(|v| v.voting_power).sum()
     }
 
-    /// Two-thirds threshold + 1 (integer ceiling of `2 * total / 3`).
+    /// Tendermint-style strict `> 2/3` voting-power threshold.
+    ///
+    /// Returns the smallest integer `q` such that `q / total > 2/3`, i.e.
+    /// `q = floor(2 * total / 3) + 1`. This is the canonical safety bound:
+    /// any two such quorums intersect in at least one honest validator under
+    /// the standard `f < n/3` Byzantine assumption.
     pub fn quorum(&self) -> u64 {
-        // Ceil(2/3 * total) is (2 * total + 2) / 3
         let total = self.total_power();
-        (2 * total).div_ceil(3)
+        (2 * total) / 3 + 1
     }
 
     /// Pick the proposer for a given height (round-robin deterministic).
@@ -224,17 +228,24 @@ impl BftConsensus {
             parent,
             timestamp: 0,
             txs_root,
-            // state_root is finalised after the block is applied; placeholder here.
+            // Filled in below once we know the post-apply root.
             state_root: Hash::ZERO,
             validators_root: self.validators.root(),
             proof_hash: Hash::of(&proof.bytes),
         };
 
-        let block = Block {
-            header: header.clone(),
+        let mut block = Block {
+            header,
             txs: all_txs,
             proof,
         };
+
+        // Ask the ledger what the post-apply state_root will be, seal it into
+        // the header, THEN hash. This guarantees `block.hash()` stays stable
+        // after `commit()` applies the block (BUG #4 fix).
+        let final_state_root = self.ledger.preview_block(&block)?;
+        block.header.state_root = final_state_root;
+
         let block_hash = block.hash();
         let proposal = BlockProposal {
             height,
@@ -321,9 +332,12 @@ impl BftConsensus {
             });
         }
 
-        let mut block = proposal.block;
-        let new_root = self.ledger.apply_block(&block)?;
-        block.header.state_root = new_root;
+        let block = proposal.block;
+        let applied_root = self.ledger.apply_block(&block)?;
+        debug_assert_eq!(
+            applied_root, block.header.state_root,
+            "ledger non-determinism between preview_block and apply_block",
+        );
 
         {
             let mut state = self.state.write();
@@ -371,13 +385,24 @@ mod tests {
     }
 
     #[test]
-    fn quorum_is_two_thirds_plus() {
+    fn quorum_is_strictly_greater_than_two_thirds() {
+        // Total 30 → 2/3 == 20 exactly; strict-> requires 21.
         let vs = ValidatorSet {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
-        // Total 30, quorum >= 20.
         assert_eq!(vs.total_power(), 30);
-        assert_eq!(vs.quorum(), 20);
+        assert_eq!(vs.quorum(), 21, "quorum must be > 2/3 of 30");
+
+        // Edge cases.
+        let vs3 = ValidatorSet {
+            validators: vec![validator(1, 1), validator(2, 1), validator(3, 1)],
+        };
+        assert_eq!(vs3.quorum(), 3, "3-validator network needs unanimity");
+
+        let vs100 = ValidatorSet {
+            validators: (0..100).map(|i| validator(i as u8, 1)).collect::<Vec<_>>(),
+        };
+        assert_eq!(vs100.quorum(), 67, "100-validator quorum is 67");
     }
 
     #[test]
@@ -416,6 +441,52 @@ mod tests {
         assert_eq!(block.header.height, 0);
         assert_eq!(ledger.height(), 0);
         assert_eq!(ledger.total_issued(), GENESIS_REWARD_ZEK);
+    }
+
+    /// Regression: the hash validators voted on at propose time must equal the
+    /// hash of the block returned by commit. Before the fix, propose set
+    /// `state_root = Hash::ZERO` in the header and commit overwrote it post-hoc,
+    /// silently changing `block.hash()` — breaking accountability.
+    #[test]
+    fn block_hash_is_stable_across_propose_and_commit() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        let bft = BftConsensus::new(ledger, vs);
+
+        let beneficiary = Address([9u8; 20]);
+        let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+
+        let voters = [Address([1u8; 20]), Address([2u8; 20]), Address([3u8; 20])];
+        for v in &voters {
+            bft.register_prevote(Vote {
+                height: 0,
+                block_hash: Some(proposal.block_hash),
+                voter: *v,
+                voting_power: 10,
+            })
+            .unwrap();
+            bft.register_precommit(Vote {
+                height: 0,
+                block_hash: Some(proposal.block_hash),
+                voter: *v,
+                voting_power: 10,
+            })
+            .unwrap();
+        }
+        let finalised = bft.commit().unwrap();
+
+        assert_eq!(
+            finalised.hash(),
+            proposal.block_hash,
+            "finalised block hash drifted from proposed block hash"
+        );
+        assert_ne!(
+            finalised.header.state_root,
+            Hash::ZERO,
+            "state_root must be populated in the proposal"
+        );
     }
 
     #[test]

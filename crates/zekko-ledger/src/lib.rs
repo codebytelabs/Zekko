@@ -21,11 +21,12 @@
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use thiserror::Error;
 use tracing::{debug, warn};
 use zekko_types::{
-    Amount, Block, Hash, TxId, TxKind, Utxo, GENESIS_REWARD_ZEK, HALVING_INTERVAL, MAX_HALVINGS,
+    Amount, Block, Hash, TxKind, Utxo, GENESIS_REWARD_ZEK, HALVING_INTERVAL, MAX_HALVINGS,
     MAX_SUPPLY_ZEK,
 };
 
@@ -83,6 +84,13 @@ pub enum LedgerError {
     /// Arithmetic overflow during ledger apply.
     #[error("arithmetic overflow applying block")]
     Overflow,
+
+    /// A transaction other than the coinbase has no inputs.
+    #[error("non-coinbase transaction with empty inputs at index {index}")]
+    NonCoinbaseEmptyInputs {
+        /// Index of the offending transaction in the block.
+        index: usize,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +142,11 @@ pub struct UtxoEntry {
 pub trait Ledger: Send + Sync {
     /// Apply a block to the ledger, producing the post-state root.
     fn apply_block(&self, block: &Block) -> Result<Hash, LedgerError>;
+
+    /// Preview what the state root would be after applying `block`, without
+    /// persisting any side-effects. This is used by the consensus proposer to
+    /// seal the correct `state_root` into the block header before voting.
+    fn preview_block(&self, block: &Block) -> Result<Hash, LedgerError>;
 
     /// Current state root.
     fn state_root(&self) -> Hash;
@@ -191,17 +204,22 @@ impl InMemoryLedger {
     /// this is a BLAKE3 roll-up of the sorted UTXO set plus counters. The value
     /// is still deterministic across identical ledgers.
     fn recompute_root(&self, head: &Head) -> Hash {
-        use blake3::Hasher;
-        let mut hasher = Hasher::new();
-
-        let mut entries: Vec<_> = self
+        let entries: Vec<_> = self
             .utxos
             .iter()
             .map(|e| (*e.key(), e.value().clone()))
             .collect();
-        entries.sort_by(|a, b| a.0.tx.0.cmp(&b.0.tx.0).then_with(|| a.0.idx.cmp(&b.0.idx)));
+        self.recompute_root_from_entries(&entries, head)
+    }
 
-        for (u, v) in entries {
+    fn recompute_root_from_entries(&self, entries: &[(Utxo, UtxoEntry)], head: &Head) -> Hash {
+        use blake3::Hasher;
+        let mut hasher = Hasher::new();
+
+        let mut sorted = entries.to_vec();
+        sorted.sort_by(|a, b| a.0.tx.0.cmp(&b.0.tx.0).then_with(|| a.0.idx.cmp(&b.0.idx)));
+
+        for (u, v) in sorted {
             hasher.update(&u.tx.0);
             hasher.update(&u.idx.to_le_bytes());
             hasher.update(&v.owner.0);
@@ -218,11 +236,26 @@ impl InMemoryLedger {
     }
 }
 
-impl Ledger for InMemoryLedger {
-    fn apply_block(&self, block: &Block) -> Result<Hash, LedgerError> {
-        let mut head = self.head.write();
+/// Delta produced by validating a block against a head + UTXO set snapshot.
+/// Both [`InMemoryLedger::apply_block`] and [`InMemoryLedger::preview_block`]
+/// go through this to guarantee identical validation semantics.
+#[derive(Debug)]
+struct BlockDelta {
+    post_head: Head,
+    consumed: Vec<Utxo>,
+    created: HashMap<Utxo, UtxoEntry>,
+}
 
-        // 1) Height check (genesis is height 0, and starts from an empty ledger).
+impl InMemoryLedger {
+    /// Shared validation + delta extraction. Runs against the current `head`
+    /// and a map representing the live UTXO set.
+    fn validate_and_delta(
+        &self,
+        block: &Block,
+        head: &Head,
+        utxos: &DashMap<Utxo, UtxoEntry>,
+    ) -> Result<BlockDelta, LedgerError> {
+        // 1) Height check.
         let expected_height = if head.height == 0 && head.total_issued == 0 {
             0
         } else {
@@ -235,7 +268,7 @@ impl Ledger for InMemoryLedger {
             });
         }
 
-        // 2) Compute expected reward and validate coinbase.
+        // 2) Reward check.
         let expected_reward = block_reward(block.header.height);
         let declared_reward = block_coinbase_reward(block);
         if declared_reward != expected_reward {
@@ -246,7 +279,7 @@ impl Ledger for InMemoryLedger {
             });
         }
 
-        // 3) Supply cap check.
+        // 3) Supply cap.
         let next_total = head
             .total_issued
             .checked_add(expected_reward)
@@ -258,11 +291,14 @@ impl Ledger for InMemoryLedger {
             });
         }
 
-        // 4) Value conservation (per-tx) and UTXO updates.
-        let mut spent_this_block: std::collections::HashSet<Utxo> = Default::default();
-        for tx in &block.txs {
-            // Inputs: must exist, unspent, not double-spent in this block.
+        // 4) Per-tx validation and delta extraction.
+        let mut consumed = Vec::<Utxo>::new();
+        let mut created = HashMap::<Utxo, UtxoEntry>::new();
+        let mut spent_this_block = HashSet::<Utxo>::new();
+
+        for (idx, tx) in block.txs.iter().enumerate() {
             let mut sum_in: u128 = 0;
+
             for input in &tx.inputs {
                 let u = Utxo {
                     tx: input.prev_tx,
@@ -271,15 +307,18 @@ impl Ledger for InMemoryLedger {
                 if !spent_this_block.insert(u) {
                     return Err(LedgerError::DoubleSpend(u));
                 }
-                let entry = self.utxos.remove(&u).ok_or(LedgerError::UnknownUtxo(u))?;
+                let entry = created.remove(&u).or_else(|| {
+                    utxos.get(&u).map(|e| {
+                        consumed.push(u);
+                        e.value().clone()
+                    })
+                });
+                let entry = entry.ok_or(LedgerError::UnknownUtxo(u))?;
                 sum_in = sum_in
-                    .checked_add(entry.1.value.0)
+                    .checked_add(entry.value.0)
                     .ok_or(LedgerError::Overflow)?;
             }
 
-            // For coinbase-like txs with no inputs, sum_in = declared reward contribution.
-            // Here we keep value conservation tight: outputs <= inputs + fee for normal txs,
-            // and for the implicit coinbase we model reward in `block_coinbase_reward`.
             let mut sum_out: u128 = 0;
             for out in &tx.outputs {
                 sum_out = sum_out
@@ -287,9 +326,14 @@ impl Ledger for InMemoryLedger {
                     .ok_or(LedgerError::Overflow)?;
             }
 
-            // Normal txs: sum_out + fee <= sum_in. Mint-from-thin-air is only allowed
-            // for the coinbase tx, identified as the unique tx with no inputs.
-            if !tx.inputs.is_empty() {
+            if tx.inputs.is_empty() {
+                // Only the first tx may be a coinbase (no inputs).
+                if idx != 0 || !matches!(tx.kind, TxKind::Transfer) {
+                    return Err(LedgerError::NonCoinbaseEmptyInputs { index: idx });
+                }
+                // Coinbase value is already checked against the schedule above;
+                // no per-tx conservation needed.
+            } else {
                 let total_out = sum_out.checked_add(tx.fee.0).ok_or(LedgerError::Overflow)?;
                 if total_out > sum_in {
                     return Err(LedgerError::ValueConservation {
@@ -300,14 +344,14 @@ impl Ledger for InMemoryLedger {
                 }
             }
 
-            // Insert outputs as new live UTXOs.
-            let txid: TxId = tx.id();
+            let txid = tx.id();
             for (i, out) in tx.outputs.iter().enumerate() {
-                self.utxos.insert(
-                    Utxo {
-                        tx: txid,
-                        idx: i as u32,
-                    },
+                let u = Utxo {
+                    tx: txid,
+                    idx: i as u32,
+                };
+                created.insert(
+                    u,
                     UtxoEntry {
                         owner: out.owner,
                         value: out.value,
@@ -317,20 +361,81 @@ impl Ledger for InMemoryLedger {
             }
         }
 
-        // 5) Roll head forward.
-        head.height = block.header.height;
-        head.total_issued = next_total;
-        head.state_root = self.recompute_root(&head);
+        let post_head = Head {
+            height: block.header.height,
+            total_issued: next_total,
+            state_root: Hash::ZERO, // computed separately
+        };
+        Ok(BlockDelta {
+            post_head,
+            consumed,
+            created,
+        })
+    }
+}
+
+impl Ledger for InMemoryLedger {
+    fn apply_block(&self, block: &Block) -> Result<Hash, LedgerError> {
+        let head = self.head.read().clone();
+        let BlockDelta {
+            mut post_head,
+            consumed,
+            created,
+        } = self.validate_and_delta(block, &head, &self.utxos)?;
+
+        // Apply mutations.
+        for u in consumed {
+            self.utxos.remove(&u);
+        }
+        for (u, entry) in created {
+            self.utxos.insert(u, entry);
+        }
+
+        post_head.state_root = self.recompute_root(&post_head);
+        let root = post_head.state_root;
+
+        *self.head.write() = post_head;
 
         debug!(
             target = "zekko-ledger",
-            height = head.height,
-            total_issued_zek = head.total_issued,
-            root = %head.state_root,
+            height = self.head.read().height,
+            total_issued_zek = self.head.read().total_issued,
+            root = %root,
             "applied block"
         );
 
-        Ok(head.state_root)
+        Ok(root)
+    }
+
+    fn preview_block(&self, block: &Block) -> Result<Hash, LedgerError> {
+        let head = self.head.read().clone();
+        let BlockDelta {
+            mut post_head,
+            consumed,
+            created,
+        } = self.validate_and_delta(block, &head, &self.utxos)?;
+
+        // Build a temporary post-apply view of the UTXO set:
+        //   live  = (current utxos \ consumed) ∪ created
+        let consumed_set: HashSet<Utxo> = consumed.into_iter().collect();
+        let mut entries: Vec<_> = self
+            .utxos
+            .iter()
+            .filter_map(|e| {
+                let u = *e.key();
+                if consumed_set.contains(&u) {
+                    None
+                } else {
+                    Some((u, e.value().clone()))
+                }
+            })
+            .collect();
+        for (u, entry) in created {
+            entries.push((u, entry));
+        }
+
+        post_head.state_root = self.recompute_root_from_entries(&entries, &post_head);
+        Ok(post_head.state_root)
     }
 
     fn state_root(&self) -> Hash {
@@ -375,10 +480,10 @@ fn block_coinbase_reward(block: &Block) -> u128 {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use zekko_types::{Address, BlockHeader, Proof, Tx, TxOut};
+    use zekko_types::{Address, BlockHeader, Proof, Tx, TxIn, TxOut};
 
-    fn coinbase_block(height: u64, reward: u128, to: Address) -> Block {
-        let cb = Tx {
+    fn coinbase_tx(height: u64, reward: u128, to: Address) -> Tx {
+        Tx {
             version: 1,
             kind: TxKind::Transfer,
             inputs: vec![],
@@ -388,7 +493,10 @@ mod tests {
             }],
             fee: Amount::from_zek(0),
             valid_until: height + 1000,
-        };
+        }
+    }
+
+    fn wrap_block(height: u64, txs: Vec<Tx>) -> Block {
         Block {
             header: BlockHeader {
                 version: 1,
@@ -400,9 +508,13 @@ mod tests {
                 validators_root: Hash::ZERO,
                 proof_hash: Hash::ZERO,
             },
-            txs: vec![cb],
+            txs,
             proof: Proof::default(),
         }
+    }
+
+    fn coinbase_block(height: u64, reward: u128, to: Address) -> Block {
+        wrap_block(height, vec![coinbase_tx(height, reward, to)])
     }
 
     #[test]
@@ -486,6 +598,92 @@ mod tests {
     fn cap_is_21_trillion_zko() {
         let ledger = InMemoryLedger::new();
         assert_eq!(ledger.supply_cap(), 21_000_000_000_000 * 100_000_000);
+    }
+
+    // --- Regression: non-coinbase empty-input txs cannot mint (BUG #1) -------
+    #[test]
+    fn non_coinbase_empty_input_tx_is_rejected() {
+        let ledger = InMemoryLedger::new();
+        let addr = Address([1u8; 20]);
+
+        let cb = coinbase_tx(0, GENESIS_REWARD_ZEK, addr);
+        // A second tx with no inputs would previously mint value silently.
+        let sneaky = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(100),
+                owner: Address([7u8; 20]),
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: 1_000,
+        };
+        let block = wrap_block(0, vec![cb, sneaky]);
+        let err = ledger.apply_block(&block).unwrap_err();
+        assert!(
+            matches!(err, LedgerError::NonCoinbaseEmptyInputs { index: 1 }),
+            "wrong error: {err:?}"
+        );
+    }
+
+    // --- Regression: preview_block matches apply_block (BUG #4) --------------
+    #[test]
+    fn preview_block_matches_apply_block_root() {
+        let ledger = InMemoryLedger::new();
+        let addr = Address([1u8; 20]);
+        let block = coinbase_block(0, GENESIS_REWARD_ZEK, addr);
+
+        let previewed = ledger.preview_block(&block).unwrap();
+        assert_eq!(ledger.state_root(), Hash::ZERO, "preview must be pure");
+        assert_eq!(ledger.height(), 0);
+        assert_eq!(ledger.total_issued(), 0);
+
+        let applied = ledger.apply_block(&block).unwrap();
+        assert_eq!(previewed, applied, "preview root must equal apply root");
+    }
+
+    // --- Regression: legit same-block spend from the coinbase ----------------
+    #[test]
+    fn same_block_spend_of_coinbase_output_is_valid_and_preserves_money() {
+        let ledger = InMemoryLedger::new();
+        let miner = Address([1u8; 20]);
+        let alice = Address([2u8; 20]);
+        let bob = Address([3u8; 20]);
+
+        let cb = coinbase_tx(0, GENESIS_REWARD_ZEK, miner);
+        let cb_id = cb.id();
+
+        // Spend the coinbase output in the same block: split across Alice/Bob.
+        let split = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: cb_id,
+                prev_idx: 0,
+                signature: vec![],
+            }],
+            outputs: vec![
+                TxOut {
+                    value: Amount::from_zek(GENESIS_REWARD_ZEK / 2),
+                    owner: alice,
+                },
+                TxOut {
+                    value: Amount::from_zek(GENESIS_REWARD_ZEK - GENESIS_REWARD_ZEK / 2),
+                    owner: bob,
+                },
+            ],
+            fee: Amount::from_zek(0),
+            valid_until: 1_000,
+        };
+        let block = wrap_block(0, vec![cb, split]);
+
+        ledger.apply_block(&block).unwrap();
+
+        // Money invariant: sum of live UTXO values == total issued (fee = 0).
+        let live_sum: u128 = ledger.utxos.iter().map(|e| e.value().value.0).sum();
+        assert_eq!(live_sum, ledger.total_issued());
+        assert_eq!(ledger.total_issued(), GENESIS_REWARD_ZEK);
     }
 
     proptest! {

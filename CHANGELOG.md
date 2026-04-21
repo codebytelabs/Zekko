@@ -28,9 +28,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Docs get a consistent logo header:** `ARCHITECTURE.md`, `CONTRIBUTING.md`, `LLM.md`.
 - **Workspace `rust-version`** bumped from `1.78` → `1.87` to match the local toolchain actually in use.
 
+### Fixed (correctness pass after external code review)
+- **Ledger — closed the infinite-mint side door** (CVSS-equivalent: critical). `apply_block` previously skipped value conservation for *any* transaction with empty inputs, letting a block author include `[coinbase, { inputs: [], outputs: [1 ZKO → attacker] }]` and silently create ZKO that was not tracked by `total_issued`. Non-coinbase transactions with empty inputs are now rejected with `LedgerError::NonCoinbaseEmptyInputs { index }`. Regression test: `tests::non_coinbase_empty_input_tx_is_rejected`.
+- **Ledger — `preview_block` trait method.** Pure two-phase validator: computes the post-apply state root without mutating the ledger, so the consensus proposer can seal the correct `state_root` into the block header *before* hashing. Determinism guarded by `tests::preview_block_matches_apply_block_root`.
+- **Consensus — strict `> 2/3` BFT quorum** (Tendermint convention). Previous formula `ceil(2n/3)` produced `20` for `n = 30` (exactly 2/3, not strictly greater). Now `(2 * total) / 3 + 1` — e.g. 21/30, 3/3, 67/100. Regression test: `tests::quorum_is_strictly_greater_than_two_thirds`.
+- **Consensus — block hash stability** across propose → commit. The proposer now uses `Ledger::preview_block` to compute the real post-state root, seals it into `header.state_root`, and only then hashes the header. The hash validators voted on is identical to `finalised.hash()` returned by `commit()`. Regression test: `tests::block_hash_is_stable_across_propose_and_commit`.
+- **E2E test hardened** to a two-block flow where block 1 contains a user tx that spends block 0's coinbase, exercising the UTXO spend path and proving the money invariant (`sum(live utxo values) == total_issued`) end-to-end through the mempool → consensus → ledger pipeline.
+
 ### Verification
 - `cargo check --workspace --all-targets` — **green**.
-- `cargo test --workspace --all-targets` — **green** (65+ tests; zekko-rpc adds 5 new RPC tests).
+- `cargo test --workspace --all-targets` — **green** (69 tests, +4 regressions vs the previous commit).
 - `cargo clippy --workspace --all-targets -- -D warnings` — **green**.
 - `cargo fmt --all --check` — **green**.
 - End-to-end smoke: `zekko-node run` with `--rpc 127.0.0.1:26657` produces a block every 250 ms; `curl` against every endpoint succeeds; `zekko-cli {status,info,tip,block-reward}` all return correctly; 404 is correctly emitted for a missing UTXO.
