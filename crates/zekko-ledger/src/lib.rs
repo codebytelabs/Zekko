@@ -463,9 +463,13 @@ impl Ledger for InMemoryLedger {
 /// Determine the coinbase reward declared inside a block.
 ///
 /// Convention: the **first** transaction in a block is the coinbase. It has no
-/// inputs and emits the block reward to a designated beneficiary. If no such tx
-/// exists the reward is treated as zero (only valid on heights where
-/// `block_reward == 0`).
+/// inputs and emits the block reward. If no such tx exists the reward is
+/// treated as zero (only valid on heights where `block_reward == 0`).
+///
+/// The sum of **all** outputs of the coinbase tx counts toward the declared
+/// reward. This is intentional: a miner may split the reward across multiple
+/// beneficiaries (e.g. pool payout + donation address) as long as the total
+/// exactly matches the scheduled `block_reward(height)`.
 fn block_coinbase_reward(block: &Block) -> u128 {
     let Some(first) = block.txs.first() else {
         return 0;

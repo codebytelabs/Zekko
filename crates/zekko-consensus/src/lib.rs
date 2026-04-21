@@ -80,6 +80,9 @@ impl ValidatorSet {
     /// the standard `f < n/3` Byzantine assumption.
     pub fn quorum(&self) -> u64 {
         let total = self.total_power();
+        if total == 0 {
+            return 0;
+        }
         (2 * total) / 3 + 1
     }
 
@@ -403,6 +406,11 @@ mod tests {
             validators: (0..100).map(|i| validator(i as u8, 1)).collect::<Vec<_>>(),
         };
         assert_eq!(vs100.quorum(), 67, "100-validator quorum is 67");
+
+        // Empty set: quorum must be 0 (consistent with proposer() returning None).
+        let empty = ValidatorSet::default();
+        assert_eq!(empty.quorum(), 0);
+        assert!(empty.proposer(0).is_none());
     }
 
     #[test]
