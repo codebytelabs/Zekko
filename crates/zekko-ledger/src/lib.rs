@@ -72,6 +72,10 @@ pub enum LedgerError {
         cap: u128,
     },
 
+    /// Internal storage error (e.g. redb I/O failure).
+    #[error("internal ledger error: {0}")]
+    Internal(String),
+
     /// Block height does not strictly follow the chain head.
     #[error("block height {got} does not extend head at {expected}")]
     BadHeight {
@@ -185,7 +189,7 @@ pub struct InMemoryLedger {
     head: RwLock<Head>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Head {
     height: u64,
     total_issued: u128,
@@ -709,3 +713,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "persistent")]
+pub mod persistent;

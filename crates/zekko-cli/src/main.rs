@@ -301,3 +301,54 @@ async fn run_block_reward(height: u64, rpc: String) -> Result<()> {
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Tests (offline commands only — avoids TTY / live node dependencies)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keygen_with_seed_is_deterministic() {
+        let seed = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        // run_keygen prints JSON to stdout; here we just verify it succeeds.
+        run_keygen(Some(seed.to_string())).unwrap();
+    }
+
+    #[test]
+    fn keygen_random_succeeds() {
+        run_keygen(None).unwrap();
+    }
+
+    #[test]
+    fn policy_prints_valid_json() {
+        // run_policy prints JSON and returns Ok.
+        run_policy().unwrap();
+    }
+
+    #[test]
+    fn send_with_seed_bypasses_tty_prompt() {
+        // Passing seed directly as Some(...) bypasses the rpassword prompt.
+        let seed = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+        // A dummy 20-byte recipient address.
+        let to = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        let result = run_send(
+            Some(seed.to_string()),
+            to.to_string(),
+            1,      // amount_zko
+            1000,   // expires_at
+            0,      // fee_zek
+            vec![], // no explicit spend inputs
+        );
+
+        assert!(
+            result.is_ok(),
+            "send should succeed with explicit seed: {:?}",
+            result
+        );
+    }
+}

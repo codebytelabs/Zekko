@@ -17,7 +17,9 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use serde::Deserialize;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -26,6 +28,64 @@ use zekko_consensus::{genesis_validators, BftConsensus, Vote};
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
 use zekko_types::{Address, Hash};
+
+// ---------------------------------------------------------------------------
+// Genesis config (TOML)
+// ---------------------------------------------------------------------------
+
+/// Top-level genesis configuration loaded from `genesis.toml`.
+#[derive(Debug, Deserialize)]
+struct GenesisConfig {
+    /// Network identifier (e.g. "devnet", "testnet").
+    #[serde(default = "default_network")]
+    network: String,
+    /// Validator roster.
+    #[serde(rename = "validator")]
+    validators: Vec<GenesisValidator>,
+}
+
+fn default_network() -> String {
+    "devnet".into()
+}
+
+/// One validator entry in genesis.toml.
+#[derive(Debug, Deserialize)]
+struct GenesisValidator {
+    /// 64-char hex Ed25519 public key (32 bytes).
+    pubkey: String,
+    /// Stake in whole ZKO (determines voting power 1:1).
+    #[serde(rename = "stake_zko")]
+    stake_zko: u128,
+}
+
+impl GenesisConfig {
+    /// Load from a TOML file.
+    fn from_file(path: &std::path::Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading genesis file: {}", path.display()))?;
+        let cfg: GenesisConfig = toml::from_str(&text)
+            .with_context(|| format!("parsing genesis TOML: {}", path.display()))?;
+        if cfg.validators.is_empty() {
+            anyhow::bail!("genesis.toml must contain at least one validator");
+        }
+        Ok(cfg)
+    }
+
+    /// Convert to the internal `(pubkey_bytes, stake_zko)` pairs.
+    fn validator_entries(&self) -> Result<Vec<(Vec<u8>, u128)>> {
+        self.validators
+            .iter()
+            .map(|v| {
+                let pk = hex::decode(&v.pubkey)
+                    .with_context(|| format!("invalid pubkey hex: {}", v.pubkey))?
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("pubkey must be 32 bytes (64 hex chars)"))
+                    .map(|arr: [u8; 32]| arr.to_vec())?;
+                Ok((pk, v.stake_zko))
+            })
+            .collect::<Result<Vec<_>>>()
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "zekko-node", version, about = "Zekko node binary")]
@@ -43,6 +103,7 @@ enum Command {
     /// Run a local, in-process devnet of N validators and produce M blocks.
     Devnet {
         /// Number of validators in the single-process devnet.
+        /// Ignored if `--genesis` is provided (validator count comes from file).
         #[arg(long, default_value_t = 1)]
         validators: u32,
         /// Number of blocks to produce then exit.
@@ -52,10 +113,14 @@ enum Command {
         /// If set, the RPC stays open until block production completes.
         #[arg(long)]
         rpc: Option<SocketAddr>,
+        /// Path to a genesis.toml file. Overrides the hard-coded validator roster.
+        #[arg(long)]
+        genesis: Option<PathBuf>,
     },
     /// Run a long-lived node: produce blocks on a timer, serve the RPC until SIGINT.
     Run {
         /// Number of validators in the single-process devnet.
+        /// Ignored if `--genesis` is provided.
         #[arg(long, default_value_t = 1)]
         validators: u32,
         /// Block time in milliseconds.
@@ -64,6 +129,9 @@ enum Command {
         /// Socket address for the HTTP RPC.
         #[arg(long, default_value = "127.0.0.1:26657")]
         rpc: SocketAddr,
+        /// Path to a genesis.toml file. Overrides the hard-coded validator roster.
+        #[arg(long)]
+        genesis: Option<PathBuf>,
     },
     /// Print node information (version, enabled features, monetary policy).
     Info,
@@ -82,12 +150,14 @@ async fn main() -> Result<()> {
             validators,
             blocks,
             rpc,
-        } => run_devnet(validators, blocks, rpc).await,
+            genesis,
+        } => run_devnet(validators, blocks, rpc, genesis).await,
         Command::Run {
             validators,
             block_time_ms,
             rpc,
-        } => run_long(validators, block_time_ms, rpc).await,
+            genesis,
+        } => run_long(validators, block_time_ms, rpc, genesis).await,
         Command::Info => run_info(),
     }
 }
@@ -110,14 +180,25 @@ fn run_info() -> Result<()> {
 
 /// Construct a ledger, validator set, consensus engine, and in-process gossip bus.
 /// Returned components are shared between the one-shot and long-running modes.
-fn bootstrap(validators: u32) -> Result<Node> {
-    if validators == 0 {
-        anyhow::bail!("--validators must be >= 1");
-    }
+///
+/// If `genesis` is provided, validator roster is read from the TOML file.
+/// Otherwise a deterministic hard-coded roster of `validators` entries is used.
+fn bootstrap(validators: u32, genesis: Option<&std::path::Path>) -> Result<Node> {
     let ledger = InMemoryLedger::new();
-    let validator_entries: Vec<(Vec<u8>, u128)> = (0..validators)
-        .map(|i| (vec![i as u8 + 1; 32], 100))
-        .collect();
+    let validator_entries: Vec<(Vec<u8>, u128)> = match genesis {
+        Some(path) => {
+            let cfg = GenesisConfig::from_file(path)?;
+            cfg.validator_entries()?
+        }
+        None => {
+            if validators == 0 {
+                anyhow::bail!("--validators must be >= 1 when no genesis file is provided");
+            }
+            (0..validators)
+                .map(|i| (vec![i as u8 + 1; 32], 100))
+                .collect()
+        }
+    };
     let validator_set = genesis_validators(validator_entries.clone());
     let bft = Arc::new(BftConsensus::new(ledger.clone(), validator_set));
     let network = InProcessNetwork::new();
@@ -186,14 +267,19 @@ fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize
     Ok(size)
 }
 
-async fn run_devnet(validators: u32, blocks: u64, rpc: Option<SocketAddr>) -> Result<()> {
+async fn run_devnet(
+    validators: u32,
+    blocks: u64,
+    rpc: Option<SocketAddr>,
+    genesis: Option<PathBuf>,
+) -> Result<()> {
     if blocks == 0 {
         warn!("--blocks == 0, nothing to produce");
         return Ok(());
     }
     info!(validators, blocks, "starting in-process devnet");
 
-    let node = bootstrap(validators)?;
+    let node = bootstrap(validators, genesis.as_deref())?;
     let mut stream = node.network.subscribe(&node.topic);
     let beneficiary = Address([42u8; 20]);
 
@@ -244,10 +330,15 @@ async fn run_devnet(validators: u32, blocks: u64, rpc: Option<SocketAddr>) -> Re
     Ok(())
 }
 
-async fn run_long(validators: u32, block_time_ms: u64, bind: SocketAddr) -> Result<()> {
+async fn run_long(
+    validators: u32,
+    block_time_ms: u64,
+    bind: SocketAddr,
+    genesis: Option<PathBuf>,
+) -> Result<()> {
     info!(validators, block_time_ms, %bind, "starting long-running node");
 
-    let node = bootstrap(validators)?;
+    let node = bootstrap(validators, genesis.as_deref())?;
     let beneficiary = Address([42u8; 20]);
 
     // Start the RPC server; it shuts down when we drop `shutdown_tx`.

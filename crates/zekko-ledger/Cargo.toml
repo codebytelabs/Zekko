@@ -22,6 +22,11 @@ parking_lot   = { workspace = true }
 dashmap       = { workspace = true }
 tracing       = { workspace = true }
 blake3        = { workspace = true }
+redb          = { workspace = true, optional = true }
+hex           = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+
+[features]
+persistent = ["redb"]

@@ -16,6 +16,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use tracing::{debug, warn};
 use zekko_ledger::{InMemoryLedger, Ledger};
@@ -37,6 +38,15 @@ pub enum ConsensusError {
     #[error("vote for unknown proposal")]
     UnknownProposal,
 
+    /// Vote refers to a stale round (not the current one).
+    #[error("stale vote: round {vote_round}, current {current_round}")]
+    StaleVote {
+        /// Round in the vote.
+        vote_round: u64,
+        /// Round the engine is currently on.
+        current_round: u64,
+    },
+
     /// Insufficient voting power to reach the `>2/3` threshold.
     #[error("insufficient voting power: have {have}, need {need}")]
     InsufficientPower {
@@ -53,6 +63,66 @@ pub enum ConsensusError {
     /// Wrapped proof error.
     #[error("stark: {0}")]
     Stark(#[from] zekko_stark::ProofError),
+}
+
+// ---------------------------------------------------------------------------
+// Round / step configuration
+// ---------------------------------------------------------------------------
+
+/// Current step within a Tendermint round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Waiting for the proposer's block proposal.
+    Propose,
+    /// Collecting prevotes.
+    Prevote,
+    /// Collecting precommits.
+    Precommit,
+}
+
+impl Default for Step {
+    fn default() -> Self {
+        Step::Propose
+    }
+}
+
+/// Timeout configuration for each step. Durations increase with round number
+/// to give slower networks / Byzantine proposers time to recover.
+#[derive(Debug, Clone)]
+pub struct RoundConfig {
+    /// Base timeout for the Propose step (ms).
+    pub propose_base_ms: u64,
+    /// Base timeout for the Prevote step (ms).
+    pub prevote_base_ms: u64,
+    /// Base timeout for the Precommit step (ms).
+    pub precommit_base_ms: u64,
+    /// Multiplier applied each round: `timeout = base * (round + 1)`.
+    pub round_multiplier: u64,
+}
+
+impl Default for RoundConfig {
+    fn default() -> Self {
+        Self {
+            propose_base_ms: 3_000,
+            prevote_base_ms: 1_000,
+            precommit_base_ms: 1_000,
+            round_multiplier: 1,
+        }
+    }
+}
+
+impl RoundConfig {
+    /// Duration for the given step at the given round.
+    pub fn timeout(&self, step: Step, round: u64) -> Duration {
+        let base = match step {
+            Step::Propose => self.propose_base_ms,
+            Step::Prevote => self.prevote_base_ms,
+            Step::Precommit => self.precommit_base_ms,
+        };
+        let mult = self.round_multiplier.saturating_mul(round + 1);
+        let ms = base.saturating_mul(mult.max(1));
+        Duration::from_millis(ms)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -144,9 +214,12 @@ pub struct BftConsensus {
 #[derive(Debug, Default)]
 struct EngineState {
     current_height: u64,
+    round: u64,
+    step: Step,
     current_proposal: Option<BlockProposal>,
-    prevotes: BTreeMap<Hash, (u64, HashSet<Address>)>,
-    precommits: BTreeMap<Hash, (u64, HashSet<Address>)>,
+    /// Votes scoped by round: outer key is round number.
+    prevotes: BTreeMap<u64, BTreeMap<Hash, (u64, HashSet<Address>)>>,
+    precommits: BTreeMap<u64, BTreeMap<Hash, (u64, HashSet<Address>)>>,
 }
 
 impl std::fmt::Debug for BftConsensus {
@@ -168,13 +241,67 @@ impl BftConsensus {
         }
     }
 
+    /// Current consensus round for the active height.
+    pub fn round(&self) -> u64 {
+        self.state.read().round
+    }
+
+    /// Current step (Propose / Prevote / Precommit).
+    pub fn step(&self) -> Step {
+        self.state.read().step
+    }
+
+    /// Handle a step timeout. If `round` and `step` still match the current
+    /// state, advance to the next step (or next round if already at Precommit).
+    ///
+    /// Returns `true` if the timeout was applied (state advanced).
+    pub fn on_timeout(&self, round: u64, step: Step) -> bool {
+        let mut state = self.state.write();
+        if state.round != round || state.step != step {
+            return false; // stale timeout
+        }
+        match step {
+            Step::Propose | Step::Prevote => {
+                state.step = match step {
+                    Step::Propose => Step::Prevote,
+                    Step::Prevote => Step::Precommit,
+                    _ => unreachable!(),
+                };
+                debug!(
+                    target = "zekko-consensus",
+                    height = state.current_height,
+                    round,
+                    ?step,
+                    next = ?state.step,
+                    "step timeout"
+                );
+            }
+            Step::Precommit => {
+                // Precommit timed out → move to next round, reset state.
+                let new_round = round.saturating_add(1);
+                warn!(
+                    target = "zekko-consensus",
+                    height = state.current_height,
+                    old_round = round,
+                    new_round,
+                    "round timeout — advancing round"
+                );
+                state.round = new_round;
+                state.step = Step::Propose;
+                state.current_proposal = None;
+            }
+        }
+        true
+    }
+
     /// Return a snapshot of the validator set.
     pub fn validator_set(&self) -> &ValidatorSet {
         &self.validators
     }
 
-    /// Produce a proposal for `height` with the provided plaintext `txs`
-    /// (the caller is expected to have already decrypted these via M4).
+    /// Produce a proposal for `height` at the current round with the provided
+    /// plaintext `txs` (the caller is expected to have already decrypted these
+    /// via M4).
     pub fn propose(
         &self,
         height: u64,
@@ -259,42 +386,70 @@ impl BftConsensus {
         {
             let mut state = self.state.write();
             state.current_height = height;
+            state.round = 0;
+            state.step = Step::Propose;
             state.current_proposal = Some(proposal.clone());
             state.prevotes.clear();
+            state.prevotes.insert(0, BTreeMap::new());
             state.precommits.clear();
+            state.precommits.insert(0, BTreeMap::new());
         }
 
         debug!(target = "zekko-consensus", height, %block_hash, reward_zek = reward, "proposed");
         Ok(proposal)
     }
 
-    /// Register a prevote.
+    /// Register a prevote. Only accepted if the vote matches the current round.
     pub fn register_prevote(&self, vote: Vote) -> Result<bool, ConsensusError> {
         let mut state = self.state.write();
+        let round = state.round;
+        let current_round = state.round;
         let Some(hash) = vote.block_hash else {
             return Ok(false);
         };
 
-        let entry = state.prevotes.entry(hash).or_default();
+        let round_map = state
+            .prevotes
+            .get_mut(&round)
+            .ok_or(ConsensusError::StaleVote {
+                vote_round: round,
+                current_round,
+            })?;
+        let entry = round_map.entry(hash).or_default();
         if entry.1.insert(vote.voter) {
             entry.0 = entry.0.saturating_add(vote.voting_power);
         }
         let reached = entry.0 >= self.validators.quorum();
+        if reached && state.step == Step::Prevote {
+            state.step = Step::Precommit;
+        }
         Ok(reached)
     }
 
-    /// Register a precommit.
+    /// Register a precommit. Only accepted if the vote matches the current round.
     pub fn register_precommit(&self, vote: Vote) -> Result<bool, ConsensusError> {
         let mut state = self.state.write();
+        let round = state.round;
+        let current_round = state.round;
         let Some(hash) = vote.block_hash else {
             return Ok(false);
         };
 
-        let entry = state.precommits.entry(hash).or_default();
+        let round_map = state
+            .precommits
+            .get_mut(&round)
+            .ok_or(ConsensusError::StaleVote {
+                vote_round: round,
+                current_round,
+            })?;
+        let entry = round_map.entry(hash).or_default();
         if entry.1.insert(vote.voter) {
             entry.0 = entry.0.saturating_add(vote.voting_power);
         }
         let reached = entry.0 >= self.validators.quorum();
+        if reached && state.step == Step::Precommit {
+            state.step = Step::Precommit; // stays until commit()
+        }
         Ok(reached)
     }
 
@@ -311,8 +466,10 @@ impl BftConsensus {
 
         let (hash_agreed, power) = {
             let state = self.state.read();
-            let (h, (p, _)) = state
-                .precommits
+            let round_map = state.precommits.get(&state.round).ok_or_else(|| {
+                ConsensusError::InvalidProposal("no precommits for current round".into())
+            })?;
+            let (h, (p, _)) = round_map
                 .iter()
                 .max_by_key(|(_, (power, _))| *power)
                 .ok_or_else(|| ConsensusError::InvalidProposal("no precommits".into()))?;
@@ -347,6 +504,8 @@ impl BftConsensus {
             state.current_proposal = None;
             state.prevotes.clear();
             state.precommits.clear();
+            state.round = 0;
+            state.step = Step::Propose;
         }
         Ok(block)
     }
@@ -526,5 +685,56 @@ mod tests {
         assert_eq!(vs.proposer(1).unwrap().pubkey, vec![2u8; 32]);
         assert_eq!(vs.proposer(2).unwrap().pubkey, vec![3u8; 32]);
         assert_eq!(vs.proposer(3).unwrap().pubkey, vec![1u8; 32]);
+    }
+
+    #[test]
+    fn timeout_advances_step_or_round() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        let bft = BftConsensus::new(ledger, vs);
+        let beneficiary = Address([9u8; 20]);
+
+        // Propose starts at round=0, step=Propose.
+        let _proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+        assert_eq!(bft.round(), 0);
+        assert_eq!(bft.step(), Step::Propose);
+
+        // Propose timeout → Prevote.
+        assert!(bft.on_timeout(0, Step::Propose));
+        assert_eq!(bft.step(), Step::Prevote);
+
+        // Prevote timeout → Precommit.
+        assert!(bft.on_timeout(0, Step::Prevote));
+        assert_eq!(bft.step(), Step::Precommit);
+
+        // Precommit timeout → round 1, reset to Propose.
+        assert!(bft.on_timeout(0, Step::Precommit));
+        assert_eq!(bft.round(), 1);
+        assert_eq!(bft.step(), Step::Propose);
+        // Proposal was cleared on round advance.
+        assert!(bft.commit().is_err());
+    }
+
+    #[test]
+    fn stale_timeout_is_ignored() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10)],
+        };
+        let bft = BftConsensus::new(ledger, vs);
+        let beneficiary = Address([9u8; 20]);
+
+        let _proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+        assert_eq!(bft.step(), Step::Propose);
+
+        // Timeout for wrong step is ignored.
+        assert!(!bft.on_timeout(0, Step::Prevote));
+        assert_eq!(bft.step(), Step::Propose);
+
+        // Timeout for wrong round is ignored.
+        assert!(!bft.on_timeout(1, Step::Propose));
+        assert_eq!(bft.step(), Step::Propose);
     }
 }

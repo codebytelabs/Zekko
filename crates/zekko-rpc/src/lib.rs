@@ -1,31 +1,32 @@
-//! HTTP RPC surface for a Zekko node.
+//! HTTP JSON-RPC 2.0 surface for a Zekko node.
 //!
-//! Exposes the ledger's read-only view plus a `/health` endpoint. Uses **axum**
-//! under the hood; serves plain JSON (not batched JSON-RPC 2.0 — intentionally
-//! simple for S1). A `Client` helper provides a typed, `async` client for the
-//! CLI and external dApps.
+//! A single POST endpoint (`/`) accepts JSON-RPC 2.0 requests. Uses **axum**
+//! under the hood; the wire format is standard JSON-RPC 2.0 so any generic
+//! client (curl, ethers.js, etc.) can talk to it without bespoke URL
+//! parsing.
 //!
-//! Endpoints (all methods: `GET` unless noted):
+//! Methods:
 //!
-//! | Path                           | Purpose                                   |
-//! | ------------------------------ | ----------------------------------------- |
-//! | `/health`                      | Liveness probe. Returns `{"ok": true}`.   |
-//! | `/v1/info`                     | Node version + monetary policy constants. |
-//! | `/v1/ledger/tip`               | Current height, state root, issuance.     |
-//! | `/v1/ledger/utxo/:txid/:idx`   | UTXO lookup by (txid hex, index).         |
-//! | `/v1/policy/block_reward/:h`   | Deterministic reward at a given height.   |
+//! | Method              | Params                              | Returns               |
+//! | ------------------- | ----------------------------------- | --------------------- |
+//! | `health`            | none                                | `{"ok": true}`        |
+//! | `info`              | none                                | `NodeInfo`            |
+//! | `tip`               | none                                | `TipInfo`             |
+//! | `utxo`              | `{"txid": "hex", "idx": u32}`       | `UtxoInfo`            |
+//! | `block_reward`      | `{"height": u64}`                   | `{"height", "reward_zek"}` |
 //!
-//! Endpoints are stable within a major version; breaking changes require a
-//! version bump of the `/v1` prefix.
+//! Error codes follow the JSON-RPC 2.0 spec:
+//! `-32600` invalid request, `-32601` method not found,
+//! `-32602` invalid params, `-32603` internal error.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
 
 use axum::{
-    extract::{Path, State},
+    extract::State,
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::post,
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -37,10 +38,91 @@ use zekko_ledger::{InMemoryLedger, Ledger, UtxoEntry};
 use zekko_types::{Hash, Utxo};
 
 // ---------------------------------------------------------------------------
-// Errors
+// JSON-RPC 2.0 wire types
 // ---------------------------------------------------------------------------
 
-/// Errors surfaced to the HTTP layer.
+/// A JSON-RPC 2.0 request object.
+#[derive(Debug, Clone, Deserialize)]
+struct JsonRpcRequest {
+    jsonrpc: String,
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+    id: serde_json::Value,
+}
+
+/// A JSON-RPC 2.0 success response.
+#[derive(Debug, Clone, Serialize)]
+struct JsonRpcSuccess {
+    jsonrpc: &'static str,
+    result: serde_json::Value,
+    id: serde_json::Value,
+}
+
+/// A JSON-RPC 2.0 error response.
+#[derive(Debug, Clone, Serialize)]
+struct JsonRpcError {
+    jsonrpc: &'static str,
+    error: JsonRpcErrorObj,
+    id: serde_json::Value,
+}
+
+/// Error object inside a JSON-RPC error response.
+#[derive(Debug, Clone, Serialize)]
+struct JsonRpcErrorObj {
+    code: i32,
+    message: String,
+}
+
+impl JsonRpcErrorObj {
+    fn invalid_request(msg: impl Into<String>) -> Self {
+        Self {
+            code: -32600,
+            message: msg.into(),
+        }
+    }
+    fn method_not_found(method: &str) -> Self {
+        Self {
+            code: -32601,
+            message: format!("method not found: {method}"),
+        }
+    }
+    fn invalid_params(msg: impl Into<String>) -> Self {
+        Self {
+            code: -32602,
+            message: msg.into(),
+        }
+    }
+    fn internal(msg: impl Into<String>) -> Self {
+        Self {
+            code: -32603,
+            message: msg.into(),
+        }
+    }
+}
+
+enum JsonRpcResponse {
+    Ok(JsonRpcSuccess),
+    Err(JsonRpcError),
+}
+
+impl IntoResponse for JsonRpcResponse {
+    fn into_response(self) -> Response {
+        match self {
+            JsonRpcResponse::Ok(r) => (StatusCode::OK, Json(r)).into_response(),
+            JsonRpcResponse::Err(e) => {
+                // JSON-RPC errors still return HTTP 200 per spec.
+                (StatusCode::OK, Json(e)).into_response()
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Application errors (mapped to JSON-RPC codes)
+// ---------------------------------------------------------------------------
+
+/// Errors surfaced to the JSON-RPC layer.
 #[derive(Debug, Error)]
 pub enum RpcError {
     /// Resource not found.
@@ -56,15 +138,18 @@ pub enum RpcError {
     Internal(String),
 }
 
-impl IntoResponse for RpcError {
-    fn into_response(self) -> Response {
-        let (code, message) = match &self {
-            RpcError::NotFound => (StatusCode::NOT_FOUND, self.to_string()),
-            RpcError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
-            RpcError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, self.to_string()),
+impl RpcError {
+    fn to_json_rpc(&self, id: serde_json::Value) -> JsonRpcResponse {
+        let err = match self {
+            RpcError::NotFound => JsonRpcErrorObj::invalid_params(self.to_string()),
+            RpcError::BadRequest(_) => JsonRpcErrorObj::invalid_params(self.to_string()),
+            RpcError::Internal(_) => JsonRpcErrorObj::internal(self.to_string()),
         };
-        let body = Json(serde_json::json!({ "error": message }));
-        (code, body).into_response()
+        JsonRpcResponse::Err(JsonRpcError {
+            jsonrpc: "2.0",
+            error: err,
+            id,
+        })
     }
 }
 
@@ -83,7 +168,7 @@ pub struct NodeInfo {
     pub policy: PolicyInfo,
 }
 
-/// Monetary policy constants, echoed in `/v1/info`.
+/// Monetary policy constants, echoed in `info`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyInfo {
     /// Max supply in whole ZKO.
@@ -142,11 +227,7 @@ pub fn build_router(ledger: Arc<InMemoryLedger>, network: impl Into<String>) -> 
         network: network.into(),
     };
     Router::new()
-        .route("/health", get(health))
-        .route("/v1/info", get(info))
-        .route("/v1/ledger/tip", get(tip))
-        .route("/v1/ledger/utxo/:txid/:idx", get(utxo))
-        .route("/v1/policy/block_reward/:height", get(block_reward))
+        .route("/", post(rpc_dispatch))
         .with_state(state)
 }
 
@@ -157,9 +238,10 @@ pub fn build_router(ledger: Arc<InMemoryLedger>, network: impl Into<String>) -> 
 /// exit in the RPC layer propagates as a node-level shutdown signal.
 pub type ServeHandle = tokio::task::JoinHandle<()>;
 
-/// Bind and serve the RPC over HTTP. Runs until the provided shutdown signal
-/// fires. Returns the address actually bound (useful for `0` → ephemeral port)
-/// and the `JoinHandle` of the background task hosting the server.
+/// Bind and serve the JSON-RPC 2.0 endpoint over HTTP. Runs until the provided
+/// shutdown signal fires. Returns the address actually bound (useful for `0`
+/// → ephemeral port) and the `JoinHandle` of the background task hosting the
+/// server.
 ///
 /// The spawned task is configured to *propagate* errors: if `axum::serve`
 /// returns an error or panics, the `JoinHandle` will resolve with `is_panic()`
@@ -190,18 +272,55 @@ pub async fn serve(
 }
 
 // ---------------------------------------------------------------------------
-// Handlers
+// JSON-RPC dispatch
 // ---------------------------------------------------------------------------
 
-async fn health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "ok": true }))
+#[instrument(skip(state, body), fields(method = %body.method))]
+async fn rpc_dispatch(
+    State(state): State<AppState>,
+    Json(body): Json<JsonRpcRequest>,
+) -> JsonRpcResponse {
+    if body.jsonrpc != "2.0" {
+        return JsonRpcResponse::Err(JsonRpcError {
+            jsonrpc: "2.0",
+            error: JsonRpcErrorObj::invalid_request("jsonrpc must be 2.0"),
+            id: body.id,
+        });
+    }
+
+    let result = match body.method.as_str() {
+        "health" => handle_health(),
+        "info" => handle_info(&state),
+        "tip" => handle_tip(&state),
+        "utxo" => handle_utxo(&state, body.params),
+        "block_reward" => handle_block_reward(&state, body.params),
+        _ => {
+            return JsonRpcResponse::Err(JsonRpcError {
+                jsonrpc: "2.0",
+                error: JsonRpcErrorObj::method_not_found(&body.method),
+                id: body.id,
+            });
+        }
+    };
+
+    match result {
+        Ok(val) => JsonRpcResponse::Ok(JsonRpcSuccess {
+            jsonrpc: "2.0",
+            result: val,
+            id: body.id,
+        }),
+        Err(e) => e.to_json_rpc(body.id),
+    }
 }
 
-#[instrument(skip(state))]
-async fn info(State(state): State<AppState>) -> Json<NodeInfo> {
-    Json(NodeInfo {
+fn handle_health() -> Result<serde_json::Value, RpcError> {
+    Ok(serde_json::json!({ "ok": true }))
+}
+
+fn handle_info(state: &AppState) -> Result<serde_json::Value, RpcError> {
+    serde_json::to_value(NodeInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        network: state.network,
+        network: state.network.clone(),
         policy: PolicyInfo {
             max_supply_zko: zekko_types::MAX_SUPPLY_ZKO.to_string(),
             max_supply_zek: zekko_types::MAX_SUPPLY_ZEK.to_string(),
@@ -210,24 +329,31 @@ async fn info(State(state): State<AppState>) -> Json<NodeInfo> {
             zek_per_zko: zekko_types::ZEK_PER_ZKO.to_string(),
         },
     })
+    .map_err(|e| RpcError::Internal(e.to_string()))
 }
 
-#[instrument(skip(state))]
-async fn tip(State(state): State<AppState>) -> Json<TipInfo> {
-    Json(TipInfo {
+fn handle_tip(state: &AppState) -> Result<serde_json::Value, RpcError> {
+    serde_json::to_value(TipInfo {
         height: state.ledger.height(),
         state_root: state.ledger.state_root().to_hex(),
         total_issued_zek: state.ledger.total_issued().to_string(),
         supply_cap_zek: state.ledger.supply_cap().to_string(),
     })
+    .map_err(|e| RpcError::Internal(e.to_string()))
 }
 
-#[instrument(skip(state))]
-async fn utxo(
-    State(state): State<AppState>,
-    Path((txid, idx)): Path<(String, u32)>,
-) -> Result<Json<UtxoInfo>, RpcError> {
-    let txid_bytes = hex::decode(&txid).map_err(|e| RpcError::BadRequest(e.to_string()))?;
+fn handle_utxo(state: &AppState, params: serde_json::Value) -> Result<serde_json::Value, RpcError> {
+    let txid_hex = params
+        .get("txid")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: txid".into()))?;
+    let idx = params
+        .get("idx")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| RpcError::BadRequest("missing param: idx".into()))? as u32;
+
+    let txid_bytes = hex::decode(txid_hex)
+        .map_err(|e| RpcError::BadRequest(format!("invalid txid hex: {e}")))?;
     let txid_arr: [u8; 32] = txid_bytes
         .as_slice()
         .try_into()
@@ -237,21 +363,25 @@ async fn utxo(
         idx,
     };
     let entry: UtxoEntry = state.ledger.get_utxo(&lookup).ok_or(RpcError::NotFound)?;
-    Ok(Json(UtxoInfo {
+    serde_json::to_value(UtxoInfo {
         owner: entry.owner.to_string(),
         owner_hex: entry.owner.to_hex(),
         value_zek: entry.value.0.to_string(),
         height: entry.height,
-    }))
+    })
+    .map_err(|e| RpcError::Internal(e.to_string()))
 }
 
-#[instrument(skip(state))]
-async fn block_reward(
-    State(state): State<AppState>,
-    Path(height): Path<u64>,
-) -> Json<serde_json::Value> {
+fn handle_block_reward(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let height = params
+        .get("height")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| RpcError::BadRequest("missing param: height".into()))?;
     let reward = state.ledger.block_reward(height);
-    Json(serde_json::json!({
+    Ok(serde_json::json!({
         "height": height,
         "reward_zek": reward.to_string(),
     }))
@@ -261,12 +391,25 @@ async fn block_reward(
 // Client
 // ---------------------------------------------------------------------------
 
-/// Thin typed async client targeting the endpoints above. Used by `zekko-cli`
-/// and any external Rust caller.
-#[derive(Debug, Clone)]
+/// Thin typed async JSON-RPC 2.0 client. Used by `zekko-cli` and any external
+/// Rust caller.
+#[derive(Debug)]
 pub struct Client {
     http: reqwest::Client,
     base: String,
+    id: std::sync::atomic::AtomicU64,
+}
+
+impl Clone for Client {
+    fn clone(&self) -> Self {
+        Self {
+            http: self.http.clone(),
+            base: self.base.clone(),
+            id: std::sync::atomic::AtomicU64::new(
+                self.id.load(std::sync::atomic::Ordering::SeqCst),
+            ),
+        }
+    }
 }
 
 impl Client {
@@ -277,19 +420,52 @@ impl Client {
                 .user_agent(concat!("zekko-rpc/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             base: base.into().trim_end_matches('/').to_owned(),
+            id: std::sync::atomic::AtomicU64::new(1),
         })
     }
 
-    /// GET `/health`. Returns `Ok(())` iff the node responds OK.
-    pub async fn health(&self) -> anyhow::Result<()> {
-        let body: serde_json::Value = self
+    fn next_id(&self) -> u64 {
+        self.id.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+            "id": self.next_id(),
+        });
+        let resp: serde_json::Value = self
             .http
-            .get(format!("{}/health", self.base))
+            .post(&self.base)
+            .json(&req)
             .send()
             .await?
             .error_for_status()?
             .json()
             .await?;
+
+        if let Some(err) = resp.get("error") {
+            let code = err.get("code").and_then(|v| v.as_i64()).unwrap_or(-32603);
+            let msg = err
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown error");
+            anyhow::bail!("jsonrpc error {code}: {msg}");
+        }
+
+        resp.get("result")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("jsonrpc response missing result field"))
+    }
+
+    /// `health` — liveness probe.
+    pub async fn health(&self) -> anyhow::Result<()> {
+        let body = self.call("health", serde_json::json!({})).await?;
         if body.get("ok").and_then(|v| v.as_bool()) == Some(true) {
             Ok(())
         } else {
@@ -297,39 +473,22 @@ impl Client {
         }
     }
 
-    /// GET `/v1/info`.
+    /// `info` — node version + monetary policy constants.
     pub async fn info(&self) -> anyhow::Result<NodeInfo> {
-        Ok(self
-            .http
-            .get(format!("{}/v1/info", self.base))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+        let body = self.call("info", serde_json::json!({})).await?;
+        Ok(serde_json::from_value(body)?)
     }
 
-    /// GET `/v1/ledger/tip`.
+    /// `tip` — current ledger head.
     pub async fn tip(&self) -> anyhow::Result<TipInfo> {
-        Ok(self
-            .http
-            .get(format!("{}/v1/ledger/tip", self.base))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+        let body = self.call("tip", serde_json::json!({})).await?;
+        Ok(serde_json::from_value(body)?)
     }
 
-    /// GET `/v1/policy/block_reward/:height`.
+    /// `block_reward` — deterministic reward at a given height.
     pub async fn block_reward(&self, height: u64) -> anyhow::Result<u128> {
-        let body: serde_json::Value = self
-            .http
-            .get(format!("{}/v1/policy/block_reward/{height}", self.base))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
+        let body = self
+            .call("block_reward", serde_json::json!({"height": height}))
             .await?;
         Ok(body
             .get("reward_zek")
@@ -338,21 +497,29 @@ impl Client {
             .parse()?)
     }
 
-    /// GET `/v1/ledger/utxo/:txid/:idx`. Returns `Ok(None)` on 404.
+    /// `utxo` — UTXO lookup by (txid, idx). Returns `Ok(None)` on 404.
     pub async fn get_utxo(&self, txid: Hash, idx: u32) -> anyhow::Result<Option<UtxoInfo>> {
         let resp = self
-            .http
-            .get(format!(
-                "{}/v1/ledger/utxo/{}/{idx}",
-                self.base,
-                hex::encode(txid.0)
-            ))
-            .send()
-            .await?;
-        if resp.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
+            .call(
+                "utxo",
+                serde_json::json!({
+                    "txid": hex::encode(txid.0),
+                    "idx": idx,
+                }),
+            )
+            .await;
+        match resp {
+            Ok(body) => Ok(Some(serde_json::from_value(body)?)),
+            Err(e) => {
+                // Heuristic: -32602 (invalid params) from NotFound means 404.
+                let msg = e.to_string();
+                if msg.contains("not found") || msg.contains("invalid params") {
+                    Ok(None)
+                } else {
+                    Err(e)
+                }
+            }
         }
-        Ok(Some(resp.error_for_status()?.json().await?))
     }
 }
 
@@ -420,5 +587,33 @@ mod tests {
         let missing = client.get_utxo(Hash::ZERO, 0).await.unwrap();
         assert!(missing.is_none());
         let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn unknown_method_returns_jsonrpc_error() {
+        let (client, _shutdown) = spawn_test_server().await;
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "no_such_method",
+            "params": {},
+            "id": 42,
+        });
+        let resp: serde_json::Value = reqwest::Client::new()
+            .post(&client.base)
+            .json(&req)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        assert!(resp.get("error").is_some());
+        assert_eq!(
+            resp["error"]["code"].as_i64(),
+            Some(-32601),
+            "expected method not found"
+        );
+        assert_eq!(resp["id"], 42);
     }
 }
