@@ -36,7 +36,7 @@ cargo install cargo-audit cargo-deny cargo-nextest
 Clone the repo and build:
 
 ```bash
-git clone https://github.com/zekko/zekko && cd zekko
+git clone https://github.com/codebytelabs/Zekko && cd zekko
 cargo build --workspace
 cargo test --workspace
 ```

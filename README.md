@@ -101,7 +101,7 @@ Zekko/
 
 ```bash
 # Clone
-git clone https://github.com/zekko/zekko
+git clone https://github.com/codebytelabs/Zekko
 cd zekko
 
 # Build everything (default features — fast)

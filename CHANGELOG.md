@@ -78,5 +78,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-[Unreleased]: https://github.com/zekko/zekko/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/zekko/zekko/releases/tag/v0.1.0
+[Unreleased]: https://github.com/codebytelabs/Zekko/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0

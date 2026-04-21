@@ -42,7 +42,7 @@ Relative paths for in-repo Markdown:
 Absolute URL (raw GitHub) for external sites:
 
 ```
-https://raw.githubusercontent.com/zekko/zekko/main/docs/assets/logo/zekko-logo-256.png
+https://raw.githubusercontent.com/codebytelabs/Zekko/main/docs/assets/logo/zekko-logo-256.png
 ```
 
 ## Re-exporting
