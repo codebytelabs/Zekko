@@ -250,6 +250,63 @@ impl EncryptedMempool for InMemoryMempool {
 }
 
 // ---------------------------------------------------------------------------
+// Plaintext mempool (S2 scaffold — replaced by encrypted path in S7)
+// ---------------------------------------------------------------------------
+
+/// Simple plaintext-mempool interface.
+///
+/// In S7 this will be superseded by [`EncryptedMempool`] once the BLS threshold
+/// DKG is wired. The plaintext path exists so that the node can already process
+/// real user transactions in the devnet.
+pub trait PlaintextMempool: Send + Sync {
+    /// Submit a plaintext transaction. Returns the stable tx id.
+    fn submit(&self, tx: Tx) -> Result<Hash, MempoolError>;
+
+    /// Drain up to `max` pending transactions, removing them from the pool.
+    fn drain(&self, max: usize) -> Vec<Tx>;
+
+    /// Number of pending transactions.
+    fn pending(&self) -> usize;
+}
+
+/// Thread-safe in-memory plaintext mempool.
+#[derive(Debug, Default)]
+pub struct InMemoryPlainMempool {
+    pending: DashMap<Hash, Tx>,
+}
+
+impl InMemoryPlainMempool {
+    /// Create a new empty pool wrapped in `Arc`.
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+}
+
+impl PlaintextMempool for InMemoryPlainMempool {
+    fn submit(&self, tx: Tx) -> Result<Hash, MempoolError> {
+        let id = tx.id();
+        self.pending.insert(id, tx);
+        debug!(target = "zekko-mempool", %id, "submitted plaintext tx");
+        Ok(id)
+    }
+
+    fn drain(&self, max: usize) -> Vec<Tx> {
+        let keys: Vec<_> = self.pending.iter().take(max).map(|e| *e.key()).collect();
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some((_, tx)) = self.pending.remove(&key) {
+                out.push(tx);
+            }
+        }
+        out
+    }
+
+    fn pending(&self) -> usize {
+        self.pending.len()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -347,5 +404,44 @@ mod tests {
         let c1_dup = OrderCommitment::new(vec![Hash([1u8; 32])], 6);
         mp.commit_order(c1).unwrap();
         mp.commit_order(c1_dup).unwrap();
+    }
+
+    // -----------------------------------------------------------------------
+    // Plaintext mempool tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn plain_submit_and_drain() {
+        let mp = InMemoryPlainMempool::new();
+        let tx = sample_tx(1);
+        let id = mp.submit(tx.clone()).unwrap();
+        assert_eq!(mp.pending(), 1);
+
+        let drained = mp.drain(10);
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].id(), id);
+        assert_eq!(mp.pending(), 0);
+    }
+
+    #[test]
+    fn plain_drain_respects_max() {
+        let mp = InMemoryPlainMempool::new();
+        mp.submit(sample_tx(1)).unwrap();
+        mp.submit(sample_tx(2)).unwrap();
+        mp.submit(sample_tx(3)).unwrap();
+
+        let drained = mp.drain(2);
+        assert_eq!(drained.len(), 2);
+        assert_eq!(mp.pending(), 1);
+    }
+
+    #[test]
+    fn plain_dedupes_by_id() {
+        let mp = InMemoryPlainMempool::new();
+        let tx = sample_tx(1);
+        let id1 = mp.submit(tx.clone()).unwrap();
+        let id2 = mp.submit(tx.clone()).unwrap(); // same tx, same id
+        assert_eq!(id1, id2);
+        assert_eq!(mp.pending(), 1);
     }
 }

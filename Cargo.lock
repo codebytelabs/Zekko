@@ -6136,6 +6136,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "zekko-ledger",
+ "zekko-mempool",
  "zekko-types",
 ]
 

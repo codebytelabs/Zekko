@@ -15,6 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 zekko-types   = { workspace = true }
 zekko-ledger  = { workspace = true }
+zekko-mempool = { workspace = true }
 serde         = { workspace = true }
 serde_json    = { workspace = true }
 bincode       = { workspace = true }

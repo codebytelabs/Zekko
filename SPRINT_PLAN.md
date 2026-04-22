@@ -14,89 +14,32 @@ Living PM document. One canonical artifact for every sprint, epic, milestone, ow
 
 | Field           | Value                                                    |
 | --------------- | -------------------------------------------------------- |
-| Sprint          | **S0 — Foundation Sprint**                               |
-| Dates           | 2026‑04‑22 → 2026‑05‑06                                  |
-| Goal            | Ship a compiling Cargo workspace with 14 crates (13 foundation + `zekko-rpc` added in S1), each with stub‑but‑real implementations and passing unit tests. Land monetary policy (21T cap) as first hard‑enforced invariant. |
-| Owners          | Agents A–E (see §6)                                      |
-| Risk            | ZK libs (SP1, RISC Zero, plonky3) are moving targets — mitigated by feature‑gating. |
-| Demo Artifacts  | `cargo test` green, `zekko-node devnet --validators 1` runs for 10 blocks |
+| Sprint          | **S2 — Transactions, Mempool & Devnet Hardening**       |
+| Dates           | 2026-04-22 → 2026-05-06                                  |
+| Goal            | Blocks carry real transactions. Mempool is wired into the node and the RPC surface. Devnet produces non-empty blocks with ≥1 tx. |
+| Owners          | Agent E (node + p2p + cli), Agent A (ledger integration) |
+| Risk            | Encrypted mempool decrypt path is stub-only; S9 will replace with threshold DKG. For S2 we run plaintext mempool. |
+| Demo Artifacts  | `zekko-node devnet --blocks 10 --rpc 127.0.0.1:26657` + `zekko-cli send --to <addr> --amount-zko 1` results in a tx that lands in the next block, spendable in the following block. |
 
-### S0 Scope (Checklist)
+### S2 Scope (Checklist)
 
-- [x] Zekko_MASTER.md — canonical spec
-- [x] SPRINT_PLAN.md — this file
-- [x] CHANGELOG.md
-- [x] README.md (industry standard)
-- [x] CONTRIBUTING.md, ARCHITECTURE.md, LLM.md
-- [x] LICENSE‑MIT + LICENSE‑APACHE + .gitignore
-- [x] Workspace skeleton (root `Cargo.toml`, `rust-toolchain.toml`, `.cargo/config.toml`)
-- [x] **M‑support:** `zekko-types` (primitives + tests)
-- [x] **M‑support:** `zekko-crypto` (hash/sig/threshold wrappers + tests)
-- [x] **M‑support:** `zekko-ledger` (UTXO + **21T monetary policy** + tests)
-- [x] **M1:** `zekko-consensus` (BFT state machine + tests)
-- [x] **M4:** `zekko-mempool` (encrypted + threshold decrypt + tests)
-- [x] **M2:** `zekko-stark` (Prover/Verifier trait + mock impl + tests)
-- [x] **M3:** `zekko-zkvm` (wasmtime-feature-gated, mock default + tests)
-- [x] **M5:** `zekko-evm` (revm-feature-gated, mock default + tests)
-- [x] **M6:** `zekko-prover-market` (job lifecycle + tests)
-- [x] **M7:** `zekko-p2p` (in-process + libp2p feature-gated + tests)
-- [x] `zekko-node` binary (wires everything, devnet verified)
-- [x] `zekko-sdk` + `zekko-cli`
-- [x] CI (GitHub Actions): fmt, clippy, test, audit
-- [x] Integration test `crates/zekko-node/tests/e2e_transaction_lifecycle.rs`
+- [ ] **Mempool v0 (plaintext)** — wire `InMemoryMempool` into `Node`. `submit_tx` RPC endpoint accepts bincode-serialised `Tx`. Node drains mempool into `produce_block`.
+- [ ] **P2P tx gossip** — broadcast submitted txs on `Topic("txs")`; nodes subscribe and inject into local mempool.
+- [ ] **Block production loop v1** — `propose()` receives real tx list from mempool instead of `vec![]`. Mempool commits the ordering after successful `commit()`.
+- [ ] **Coinbase tx routing** — block producer reward is the first tx in every block, minted by the ledger's existing monetary policy.
+- [ ] **Devnet transaction smoke** — integration test: start node, submit tx via RPC, poll `tip` until block height advances, verify UTXO exists.
+- [ ] **BLS aggregation / threshold DKG stub** in `zekko-crypto`. *(Agent B workstream; can land in parallel)*
+- [ ] **Docs & CHANGELOG** — update `ARCHITECTURE.md` node section; add S2 entry to `CHANGELOG.md`.
 
-### S0 Verification (run on 2026-04-22)
+### S2 Verification (target)
 
-| Gate                                            | Result |
-| ----------------------------------------------- | ------ |
-| `cargo check --workspace --all-targets`         | ✅ green |
-| `cargo test --workspace --all-targets`          | ✅ 60+ tests green |
-| `cargo clippy --workspace --all-targets -D warnings` | ✅ green |
-| `cargo fmt --all --check`                       | ✅ green |
-| Devnet smoke: 3 validators × 5 blocks           | ✅ issuance matches 21T schedule |
-
----
-
-## S1 — Persistence, RPC, Brand (in progress)
-
-| Field           | Value                                                                                |
-| --------------- | ------------------------------------------------------------------------------------ |
-| Sprint          | **S1 — Persistence, RPC, Brand**                                                     |
-| Dates           | 2026-04-22 → 2026-05-06                                                              |
-| Goal            | Nodes become inspectable live (HTTP RPC), documents adopt the vendor brand kit, ticker is synced with the papers, and the on-disk path is unblocked for the next sprint. |
-| Demo Artifacts  | `curl 127.0.0.1:26657/v1/ledger/tip` against a long-running `zekko-node run` daemon produces a JSON snapshot of the chain head; `zekko-cli tip/info/status` print the same data. |
-
-### S1 Scope (Checklist)
-
-- [x] **Ticker sync** — canonical `ZKO` applied across code, docs, and tests; all `ZKK` artefacts retired.
-- [x] **Brand kit** — 64/128/256/512 PNG variants vendored at `docs/assets/logo/`; `BRAND.md` + `docs/assets/logo/README.md` authored; `.gitignore` excludes `ZEKKO-logo/` masters.
-- [x] **README.md overhaul** — industry-standard header (centered logo, badge strip, navigation, status matrix, quickstart, architecture summary).
-- [x] **Doc headers** — `ARCHITECTURE.md`, `CONTRIBUTING.md`, `LLM.md` adopt the vendored logo.
-- [x] **Rust toolchain** — workspace `rust-version` synced to the `1.87` that S0 was verified on.
-- [x] **New crate `zekko-rpc`** — axum-based HTTP server + typed `reqwest` client. Endpoints: `/health`, `/v1/info`, `/v1/ledger/tip`, `/v1/ledger/utxo/:txid/:idx`, `/v1/policy/block_reward/:height`. 5 unit tests.
-- [x] **Node integration** — `zekko-node run` long-lived daemon; `zekko-node devnet --rpc <addr>` optional on the one-shot path.
-- [x] **CLI integration** — `status` / `info` / `tip` / `get-utxo` / `block-reward` commands; default RPC `http://127.0.0.1:26657` overridable via `--rpc` or `ZEKKO_RPC` env.
-- [x] **End-to-end smoke** — `zekko-node run` + curl every endpoint + every `zekko-cli` RPC command.
-- [x] **Consensus round timeouts** — `Step` enum (`Propose`/`Prevote`/`Precommit`), `RoundConfig`, `on_timeout()` hook, round-scoped vote storage.
-- [x] **JSON-RPC 2.0 migration** — single `POST /` endpoint, `JsonRpcRequest`/`JsonRpcResponse` wire types, client with atomic ID counter.
-- [x] **redb-backed `PersistentLedger`** behind `zekko-ledger --features persistent` — UTXO table + head singleton, `preview_block`/`apply_block` parity verified.
-- [x] **`genesis.toml` loader** for the node, replacing the hard-coded 3-validator default.
-- [x] **rpassword integration tests** — offline CLI tests (`keygen`, `policy`, `send`) bypassing TTY prompt via explicit seed.
-- [x] **libp2p placeholder** — feature-gated `LibP2pNetwork` stub compiles under `--features libp2p-backend`.
-- [ ] **BLS aggregation** in `zekko-crypto` (threshold DKG stub upgrade). *(moved to S2 as Agent B workstream)*
-
-### S1 Verification (run 2026-04-22)
-
-| Gate                                                                 | Result |
+| Gate                                                                 | Target |
 | -------------------------------------------------------------------- | ------ |
 | `cargo check --workspace --all-targets`                               | ✅ green |
-| `cargo test --workspace --all-targets`                                | ✅ 70+ tests green (incl. 5 `zekko-rpc`, 4 `zekko-cli`, 2 `zekko-ledger` persistent) |
+| `cargo test --workspace --all-targets`                                | ✅ 75+ tests green |
 | `cargo clippy --workspace --all-targets -- -D warnings`              | ✅ green |
 | `cargo fmt --all --check`                                            | ✅ green |
-| `cargo test -p zekko-ledger --features persistent`                   | ✅ green |
-| `cargo test -p zekko-p2p --features libp2p-backend`                  | ✅ green |
-| `zekko-node run --rpc 127.0.0.1:26657` + all 5 endpoints via `curl` | ✅ green |
-| `zekko-cli {status,info,tip,block-reward}` against the live node     | ✅ green |
+| Devnet smoke: submit 1 tx → mined in next block → UTXO queryable     | ✅ |
 
 ---
 
@@ -153,19 +96,17 @@ gantt
 
 | Sprint | Theme                              | Deliverable                                                         |
 | ------ | ---------------------------------- | ------------------------------------------------------------------- |
-| S0     | Foundation                         | Compiling workspace + all module stubs + passing tests              |
-| S1     | Types & Crypto                     | Finalize `zekko-types`, `zekko-crypto`; BLS agg + threshold DKG stub |
-| S2     | Ledger & Monetary Policy           | UTXO state machine, halving circuit spec, 21T cap regression tests  |
-| S3     | P2P Layer                          | libp2p gossip + Kademlia + peer scoring; 100‑node local sim         |
-| S4     | Consensus state machine            | Tendermint‑style BFT: propose/prevote/precommit/commit, fork choice  |
-| S5     | Block production loop              | Propose → mempool → execute → build → broadcast                     |
-| S6     | STARK prover integration (SP1)     | Wire SP1 behind feature; prove simple block                         |
-| S7     | Devnet bring‑up                    | 10‑node internal devnet, metrics, chaos tests                       |
-| S8     | Mempool v1 (plaintext)             | Mempool validation + eviction + prioritization                      |
-| S9     | Encrypted mempool v0               | BLS DKG + threshold decrypt happy path                              |
-| S10    | Slashing + staking                 | Validator slashing (double sign, downtime), redelegation            |
-| S11    | Block proof aggregation            | Recursive aggregator (periodic checkpoint)                          |
-| S12    | Hardening & 50‑node devnet gate    | Zero invalid blocks across 72 h, Phase 1 done                       |
+| S0     | Foundation                         | Compiling workspace + all module stubs + passing tests               |
+| S1     | Persistence, RPC, Brand            | JSON-RPC 2.0, redb ledger, genesis.toml, round timeouts, CLI tests    |
+| **S2** | **Mempool & Transaction Flow**       | Wire plaintext mempool into node, tx gossip, blocks with real txs    |
+| S3     | P2P Layer (real)                   | libp2p gossip + Kademlia + peer scoring; multi-node local sim        |
+| S4     | Consensus hardening                | Fork choice, slashing conditions, validator set changes              |
+| S5     | STARK prover integration (SP1)     | Wire SP1 behind feature; prove simple block                         |
+| S6     | Devnet bring‑up                    | 10‑node internal devnet, metrics, chaos tests                       |
+| S7     | Encrypted mempool v0               | BLS DKG + threshold decrypt happy path                              |
+| S8     | Slashing + staking                 | Validator slashing (double sign, downtime), redelegation            |
+| S9     | Block proof aggregation            | Recursive aggregator (periodic checkpoint)                          |
+| S10    | Hardening & 50‑node devnet gate    | Zero invalid blocks across 72 h, Phase 1 close                      |
 
 ---
 
@@ -260,12 +201,22 @@ Agents are workstreams — not necessarily individual humans. Each agent owns it
 
 ## 10. History (Completed Sprints)
 
-### S0 — Foundation Sprint (2026-04-22 → 2026-04-22)
+### S0 — Foundation Sprint (2026-04-22)
 
-- Compiling Cargo workspace with **14 crates** shipped (13 foundation + `zekko-rpc` added in S1).
+- Compiling Cargo workspace with **14 crates** shipped.
 - 21T monetary policy enforced at the ledger layer, guarded by property tests.
 - Full tx lifecycle (submit → encrypt → order → decrypt → propose → vote → commit → gossip) green in integration test.
 - All CI gates (fmt, clippy `-D warnings`, test, build) green on local stable Rust 1.87.
+
+### S1 — Persistence, RPC, Brand (2026-04-22)
+
+- **Consensus round timeouts** — `Step` enum, `RoundConfig`, round-scoped prevotes/precommits, `on_timeout()` hook.
+- **JSON-RPC 2.0 migration** — single `POST /` endpoint, typed wire format, atomic ID counter client.
+- **redb `PersistentLedger`** — feature-gated behind `--features persistent`, UTXO table + head singleton, `preview_block`/`apply_block` root parity verified.
+- **`genesis.toml` loader** — CLI `--genesis <path>` replaces hard-coded validator defaults.
+- **Offline CLI tests** — `keygen`, `policy`, `send` integration tests bypass TTY via explicit seed.
+- **libp2p placeholder** — feature-gated `LibP2pNetwork` stub compiles under `--features libp2p-backend`.
+- All CI gates green. Workspace: **70+ tests**, `cargo clippy -D warnings` clean.
 
 ---
 

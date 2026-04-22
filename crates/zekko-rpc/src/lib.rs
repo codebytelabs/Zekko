@@ -14,6 +14,7 @@
 //! | `tip`               | none                                | `TipInfo`             |
 //! | `utxo`              | `{"txid": "hex", "idx": u32}`       | `UtxoInfo`            |
 //! | `block_reward`      | `{"height": u64}`                   | `{"height", "reward_zek"}` |
+//! | `submit_tx`         | `{"tx_hex": "hex-encoded bincode"}` | `{"tx_id": "hex"}`    |
 //!
 //! Error codes follow the JSON-RPC 2.0 spec:
 //! `-32600` invalid request, `-32601` method not found,
@@ -22,6 +23,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
 
+use anyhow::Context;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -35,7 +37,8 @@ use std::sync::Arc;
 use thiserror::Error;
 use tracing::{info, instrument};
 use zekko_ledger::{InMemoryLedger, Ledger, UtxoEntry};
-use zekko_types::{Hash, Utxo};
+use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
+use zekko_types::{Hash, Tx, Utxo};
 
 // ---------------------------------------------------------------------------
 // JSON-RPC 2.0 wire types
@@ -217,13 +220,19 @@ pub struct UtxoInfo {
 #[derive(Clone)]
 struct AppState {
     ledger: Arc<InMemoryLedger>,
+    mempool: Arc<InMemoryPlainMempool>,
     network: String,
 }
 
 /// Build the axum `Router` without binding to a socket (useful for tests).
-pub fn build_router(ledger: Arc<InMemoryLedger>, network: impl Into<String>) -> Router {
+pub fn build_router(
+    ledger: Arc<InMemoryLedger>,
+    mempool: Arc<InMemoryPlainMempool>,
+    network: impl Into<String>,
+) -> Router {
     let state = AppState {
         ledger,
+        mempool,
         network: network.into(),
     };
     Router::new()
@@ -249,11 +258,12 @@ pub type ServeHandle = tokio::task::JoinHandle<()>;
 /// its RPC surface.
 pub async fn serve(
     ledger: Arc<InMemoryLedger>,
+    mempool: Arc<InMemoryPlainMempool>,
     network: impl Into<String>,
     bind: SocketAddr,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<(SocketAddr, ServeHandle)> {
-    let app = build_router(ledger, network);
+    let app = build_router(ledger, mempool, network);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let local = listener.local_addr()?;
     info!(target = "zekko-rpc", %local, "rpc listening");
@@ -294,6 +304,7 @@ async fn rpc_dispatch(
         "tip" => handle_tip(&state),
         "utxo" => handle_utxo(&state, body.params),
         "block_reward" => handle_block_reward(&state, body.params),
+        "submit_tx" => handle_submit_tx(&state, body.params),
         _ => {
             return JsonRpcResponse::Err(JsonRpcError {
                 jsonrpc: "2.0",
@@ -384,6 +395,28 @@ fn handle_block_reward(
     Ok(serde_json::json!({
         "height": height,
         "reward_zek": reward.to_string(),
+    }))
+}
+
+fn handle_submit_tx(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let tx_hex = params
+        .get("tx_hex")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: tx_hex".into()))?;
+    let tx_bytes =
+        hex::decode(tx_hex).map_err(|e| RpcError::BadRequest(format!("invalid tx_hex: {e}")))?;
+    let tx: Tx = bincode::deserialize(&tx_bytes)
+        .map_err(|e| RpcError::BadRequest(format!("tx deserialization failed: {e}")))?;
+    let id = state
+        .mempool
+        .submit(tx)
+        .map_err(|e| RpcError::Internal(format!("mempool submit: {e}")))?;
+    Ok(serde_json::json!({
+        "tx_id": id.to_hex(),
+        "pending": state.mempool.pending(),
     }))
 }
 
@@ -521,6 +554,21 @@ impl Client {
             }
         }
     }
+
+    /// `submit_tx` — send a raw transaction to the node's mempool.
+    pub async fn submit_tx(&self, tx: &Tx) -> anyhow::Result<String> {
+        let bytes = bincode::serialize(tx).context("serialize tx")?;
+        let body = self
+            .call(
+                "submit_tx",
+                serde_json::json!({"tx_hex": hex::encode(bytes)}),
+            )
+            .await?;
+        body.get("tx_id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| anyhow::anyhow!("submit_tx response missing tx_id"))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -534,9 +582,10 @@ mod tests {
 
     async fn spawn_test_server() -> (Client, tokio::sync::oneshot::Sender<()>) {
         let ledger = InMemoryLedger::new();
+        let mempool = InMemoryPlainMempool::new();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-        let (bound, _handle) = serve(ledger, "devnet", addr, async move {
+        let (bound, _handle) = serve(ledger, mempool, "devnet", addr, async move {
             let _ = shutdown_rx.await;
         })
         .await
@@ -615,5 +664,25 @@ mod tests {
             "expected method not found"
         );
         assert_eq!(resp["id"], 42);
+    }
+
+    #[tokio::test]
+    async fn submit_tx_accepts_valid_tx() {
+        use zekko_types::{Address, Amount, TxKind, TxOut};
+        let (client, shutdown) = spawn_test_server().await;
+        let tx = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![],
+            outputs: vec![TxOut {
+                owner: Address([1u8; 20]),
+                value: Amount::from_zek(10),
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: 1000,
+        };
+        let id = client.submit_tx(&tx).await.unwrap();
+        assert!(!id.is_empty());
+        let _ = shutdown.send(());
     }
 }

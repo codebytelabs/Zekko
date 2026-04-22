@@ -26,8 +26,9 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 use zekko_consensus::{genesis_validators, BftConsensus, Vote};
 use zekko_ledger::{InMemoryLedger, Ledger};
+use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
-use zekko_types::{Address, Hash};
+use zekko_types::{Address, Amount, Hash, Tx, TxKind, TxOut};
 
 // ---------------------------------------------------------------------------
 // Genesis config (TOML)
@@ -38,6 +39,7 @@ use zekko_types::{Address, Hash};
 struct GenesisConfig {
     /// Network identifier (e.g. "devnet", "testnet").
     #[serde(default = "default_network")]
+    #[allow(dead_code)]
     network: String,
     /// Validator roster.
     #[serde(rename = "validator")]
@@ -185,6 +187,7 @@ fn run_info() -> Result<()> {
 /// Otherwise a deterministic hard-coded roster of `validators` entries is used.
 fn bootstrap(validators: u32, genesis: Option<&std::path::Path>) -> Result<Node> {
     let ledger = InMemoryLedger::new();
+    let mempool = InMemoryPlainMempool::new();
     let validator_entries: Vec<(Vec<u8>, u128)> = match genesis {
         Some(path) => {
             let cfg = GenesisConfig::from_file(path)?;
@@ -204,19 +207,23 @@ fn bootstrap(validators: u32, genesis: Option<&std::path::Path>) -> Result<Node>
     let network = InProcessNetwork::new();
     Ok(Node {
         ledger,
+        mempool,
         validator_entries,
         bft,
         network,
-        topic: Topic::new("blocks"),
+        block_topic: Topic::new("blocks"),
+        tx_topic: Topic::new("txs"),
     })
 }
 
 struct Node {
     ledger: Arc<InMemoryLedger>,
+    mempool: Arc<InMemoryPlainMempool>,
     validator_entries: Vec<(Vec<u8>, u128)>,
     bft: Arc<BftConsensus>,
     network: Arc<InProcessNetwork>,
-    topic: Topic,
+    block_topic: Topic,
+    tx_topic: Topic,
 }
 
 /// Produce one block at `height` using the supplied node. Broadcasts on the
@@ -227,9 +234,31 @@ fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize
     } else {
         node.ledger.state_root()
     };
+
+    // Build coinbase tx (first in block, no inputs, mints the block reward).
+    let reward = node.ledger.block_reward(height);
+    let coinbase = Tx {
+        version: 1,
+        kind: TxKind::Transfer,
+        inputs: vec![],
+        outputs: vec![TxOut {
+            owner: beneficiary,
+            value: Amount(reward),
+        }],
+        fee: Amount::from_zek(0),
+        valid_until: height + 1_000,
+    };
+
+    // Drain mempool (max 99 user txs so coinbase stays first).
+    let mempool_txs = node.mempool.drain(99);
+    let mut txs = Vec::with_capacity(1 + mempool_txs.len());
+    txs.push(coinbase);
+    txs.extend(mempool_txs);
+
+    let n_txs = txs.len();
     let proposal = node
         .bft
-        .propose(height, parent, beneficiary, vec![])
+        .propose(height, parent, beneficiary, txs)
         .context("proposal")?;
 
     for (idx, _entry) in node.validator_entries.iter().enumerate() {
@@ -256,10 +285,11 @@ fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize
     let bytes = bincode::serialize(&block).context("block serialization")?;
     let size = bytes.len();
     node.network
-        .broadcast(&node.topic, bytes)
+        .broadcast(&node.block_topic, bytes)
         .context("broadcast block")?;
     info!(
         height,
+        txs = n_txs,
         total_issued_zek = node.ledger.total_issued(),
         state_root = %node.ledger.state_root(),
         "finalised"
@@ -280,7 +310,7 @@ async fn run_devnet(
     info!(validators, blocks, "starting in-process devnet");
 
     let node = bootstrap(validators, genesis.as_deref())?;
-    let mut stream = node.network.subscribe(&node.topic);
+    let mut stream = node.network.subscribe(&node.block_topic);
     let beneficiary = Address([42u8; 20]);
 
     // Optional RPC server for the lifetime of the devnet run.
@@ -288,9 +318,15 @@ async fn run_devnet(
     let mut rpc_shutdown = Some(shutdown_tx);
     let mut rpc_handle: Option<zekko_rpc::ServeHandle> = None;
     if let Some(bind) = rpc {
-        let (bound, handle) = zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
-            let _ = shutdown_rx.await;
-        })
+        let (bound, handle) = zekko_rpc::serve(
+            node.ledger.clone(),
+            node.mempool.clone(),
+            "devnet",
+            bind,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
         .await?;
         info!(%bound, "rpc enabled");
         rpc_handle = Some(handle);
@@ -341,13 +377,21 @@ async fn run_long(
     let node = bootstrap(validators, genesis.as_deref())?;
     let beneficiary = Address([42u8; 20]);
 
+    // Subscribe to tx gossip so foreign peers can populate our mempool.
+    let mut tx_stream = node.network.subscribe(&node.tx_topic);
+
     // Start the RPC server; it shuts down when we drop `shutdown_tx`.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    let (bound, mut rpc_handle) =
-        zekko_rpc::serve(node.ledger.clone(), "devnet", bind, async move {
+    let (bound, mut rpc_handle) = zekko_rpc::serve(
+        node.ledger.clone(),
+        node.mempool.clone(),
+        "devnet",
+        bind,
+        async move {
             let _ = shutdown_rx.await;
-        })
-        .await?;
+        },
+    )
+    .await?;
     info!(%bound, "rpc listening");
 
     // Block production loop — halts cleanly on ctrl-c or RPC failure.
@@ -364,6 +408,13 @@ async fn run_long(
             _ = tokio::signal::ctrl_c() => {
                 info!("ctrl-c received, shutting down");
                 break;
+            }
+            gossip = tx_stream.recv() => {
+                if let Ok(msg) = gossip {
+                    if let Ok(tx) = bincode::deserialize::<Tx>(&msg.payload) {
+                        let _ = node.mempool.submit(tx);
+                    }
+                }
             }
             join = &mut rpc_handle => {
                 // RPC exited unexpectedly — treat as a fatal supervisor event.

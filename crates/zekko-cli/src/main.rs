@@ -62,6 +62,9 @@ enum Command {
         /// Optional UTXO reference to spend (hex txid + comma-separated index). Repeatable.
         #[arg(long)]
         spend: Vec<String>,
+        /// RPC URL to submit the signed tx to (if omitted, tx is printed offline).
+        #[arg(long, default_value = DEFAULT_RPC, env = "ZEKKO_RPC")]
+        rpc: String,
     },
 
     /// Print the 21T monetary policy parameters (offline; compiled-in constants).
@@ -129,7 +132,8 @@ async fn main() -> Result<()> {
             expires_at,
             fee_zek,
             spend,
-        } => run_send(seed, to, amount_zko, expires_at, fee_zek, spend),
+            rpc,
+        } => run_send(seed, to, amount_zko, expires_at, fee_zek, spend, rpc).await,
         Command::Policy => run_policy(),
         Command::Status { rpc } => run_status(rpc).await,
         Command::Info { rpc } => run_info(rpc).await,
@@ -168,13 +172,14 @@ fn run_keygen(seed: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn run_send(
+async fn run_send(
     seed: Option<String>,
     to: String,
     amount_zko: u128,
     expires_at: u64,
     fee_zek: u128,
     spend: Vec<String>,
+    rpc: String,
 ) -> Result<()> {
     let seed = match seed {
         Some(s) => s,
@@ -219,13 +224,35 @@ fn run_send(
         .build_and_sign(&wallet)
         .context("failed to sign tx")?;
     let bytes = bincode::serialize(&tx).context("failed to serialize tx")?;
-    println!(
-        "{}",
-        serde_json::json!({
-            "tx_id": tx.id().to_hex(),
-            "bytes_hex": hex::encode(&bytes),
-        })
-    );
+
+    // Attempt to submit to the node; fall back to offline print on failure.
+    match zekko_rpc::Client::new(&rpc)
+        .context("build rpc client")?
+        .submit_tx(&tx)
+        .await
+    {
+        Ok(id) => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "status": "submitted",
+                    "tx_id": id,
+                    "rpc": rpc,
+                })
+            );
+        }
+        Err(e) => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "status": "offline",
+                    "tx_id": tx.id().to_hex(),
+                    "bytes_hex": hex::encode(&bytes),
+                    "error": e.to_string(),
+                })
+            );
+        }
+    }
     Ok(())
 }
 
@@ -328,22 +355,26 @@ mod tests {
         run_policy().unwrap();
     }
 
-    #[test]
-    fn send_with_seed_bypasses_tty_prompt() {
+    #[tokio::test]
+    async fn send_with_seed_bypasses_tty_prompt() {
         // Passing seed directly as Some(...) bypasses the rpassword prompt.
         let seed = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
         // A dummy 20-byte recipient address.
         let to = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+        // Use a dummy RPC endpoint so the submission fails and we exercise
+        // the offline fallback print path.
         let result = run_send(
             Some(seed.to_string()),
             to.to_string(),
-            1,      // amount_zko
-            1000,   // expires_at
-            0,      // fee_zek
-            vec![], // no explicit spend inputs
-        );
+            1,                                    // amount_zko
+            1000,                                 // expires_at
+            0,                                    // fee_zek
+            vec![],                               // no explicit spend inputs
+            "http://127.0.0.1:59999".to_string(), // dummy — no node listening
+        )
+        .await;
 
         assert!(
             result.is_ok(),
