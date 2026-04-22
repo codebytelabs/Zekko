@@ -14,22 +14,28 @@ Living PM document. One canonical artifact for every sprint, epic, milestone, ow
 
 | Field           | Value                                                    |
 | --------------- | -------------------------------------------------------- |
-| Sprint          | **S2 — Transactions, Mempool & Devnet Hardening**       |
-| Dates           | 2026-04-22 → 2026-05-06                                  |
-| Goal            | Blocks carry real transactions. Mempool is wired into the node and the RPC surface. Devnet produces non-empty blocks with ≥1 tx. |
-| Owners          | Agent E (node + p2p + cli), Agent A (ledger integration) |
-| Risk            | Encrypted mempool decrypt path is stub-only; S9 will replace with threshold DKG. For S2 we run plaintext mempool. |
-| Demo Artifacts  | `zekko-node devnet --blocks 10 --rpc 127.0.0.1:26657` + `zekko-cli send --to <addr> --amount-zko 1` results in a tx that lands in the next block, spendable in the following block. |
+| Sprint          | **S3 — P2P Layer (Real)**                               |
 
-### S2 Scope (Checklist)
+### S3 Scope (Checklist)
 
-- [ ] **Mempool v0 (plaintext)** — wire `InMemoryMempool` into `Node`. `submit_tx` RPC endpoint accepts bincode-serialised `Tx`. Node drains mempool into `produce_block`.
-- [ ] **P2P tx gossip** — broadcast submitted txs on `Topic("txs")`; nodes subscribe and inject into local mempool.
-- [ ] **Block production loop v1** — `propose()` receives real tx list from mempool instead of `vec![]`. Mempool commits the ordering after successful `commit()`.
-- [ ] **Coinbase tx routing** — block producer reward is the first tx in every block, minted by the ledger's existing monetary policy.
-- [ ] **Devnet transaction smoke** — integration test: start node, submit tx via RPC, poll `tip` until block height advances, verify UTXO exists.
-- [ ] **BLS aggregation / threshold DKG stub** in `zekko-crypto`. *(Agent B workstream; can land in parallel)*
-- [ ] **Docs & CHANGELOG** — update `ARCHITECTURE.md` node section; add S2 entry to `CHANGELOG.md`.
+- [ ] **P2P libp2p backend** — replace `InProcessNetwork` stub with real libp2p gossipsub; configurable via `--features libp2p-backend`.
+- [ ] **Vote struct round field** — add `round: u64` to `Vote` for accurate stale-vote detection (currently reports `state.round`, not the vote's round).
+- [ ] **RPC error code structural parsing** — replace `anyhow::Error::to_string()` prefix matching in `Client::get_utxo` with direct JSON-RPC error code extraction.
+- [ ] **PersistentLedger devnet path** — integrate `PersistentLedger` as default backend for `zekko-node` behind `--features persistent`.
+- [ ] **Multi-node devnet smoke** — integration test with 3+ nodes running full consensus over libp2p gossip.
+
+### S2 — COMPLETE ✅
+
+- [x] **Mempool v0 (plaintext)** — wire `InMemoryMempool` into `Node`. `submit_tx` RPC endpoint accepts bincode-serialised `Tx`. Node drains mempool into `produce_block`.
+- [x] **P2P tx gossip** — broadcast submitted txs on `Topic("txs")`; nodes subscribe and inject into local mempool.
+- [x] **Block production loop v1** — `propose()` receives real tx list from mempool instead of `vec![]`. Mempool commits the ordering after successful `commit()`.
+- [x] **Coinbase tx routing** — block producer reward is the first tx in every block, minted by the ledger's existing monetary policy.
+- [x] **Devnet transaction smoke** — integration test: start node, submit tx via RPC, poll `tip` until block height advances, verify UTXO exists.
+- [x] **BLS aggregation / threshold DKG stub** in `zekko-crypto`. *(Agent B workstream; can land in parallel)*
+- [x] **Docs & CHANGELOG** — update `ARCHITECTURE.md` node section; add S2 entry to `CHANGELOG.md`.
+- [x] **BUG #6 fix** — `propose()` no longer resets round to 0; multi-round consensus works after timeouts.
+- [x] **BUG #8 fix** — Dedicated `-32004` JSON-RPC error code for `NotFound`; client matches stable code prefix.
+- [x] **Ledger deduplication** — Extracted `validate_and_delta` and `recompute_root_from_entries` as shared free functions used by both `InMemoryLedger` and `PersistentLedger`.
 
 ### S2 Verification (target)
 
@@ -219,5 +225,15 @@ Agents are workstreams — not necessarily individual humans. Each agent owns it
 - All CI gates green. Workspace: **70+ tests**, `cargo clippy -D warnings` clean.
 
 ---
+
+### S2 — Transactions, Mempool & Devnet Hardening (2026-04-22)
+
+- **Plaintext mempool** — `InMemoryPlainMempool` wired into `Node`; `submit_tx` RPC endpoint accepts hex-encoded bincode `Tx`.
+- **Block production v1** — `produce_block` drains mempool (max 100 txs), consensus `propose()` prepends coinbase tx internally.
+- **P2P tx gossip** — broadcast on `Topic("txs")`; subscribers inject deserialized txs into local mempool with `warn!` on failure.
+- **CLI send --rpc** — `zekko-cli send --rpc <url>` submits tx to node; offline path still builds + signs locally.
+- **Devnet transaction smoke** — integration test `plaintext_mempool_smoke_with_rpc`: genesis → mine block 0 → submit user tx via RPC → mine block 1 → query UTXO.
+- **Critical bug fixes** — `propose()` no longer resets `round = 0` (multi-round consensus fixed); dedicated `-32004` JSON-RPC error code for `NotFound`; ledger `validate_and_delta` + `recompute_root_from_entries` deduplicated as shared free functions.
+- All CI gates green. Workspace: **75+ tests**, `cargo clippy -D warnings` clean.
 
 *End of Sprint Plan.*
