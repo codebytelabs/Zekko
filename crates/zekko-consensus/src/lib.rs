@@ -328,9 +328,9 @@ impl BftConsensus {
         all_txs.push(coinbase);
         all_txs.extend(txs);
 
-        // 2) Build a throwaway header with zeroed roots so we can populate them
-        //    after applying against a dry-run ledger. In the real path we'd
-        //    apply against a cloned state; here we accept an optimistic shortcut.
+        // 2) Compute txs_root from the full tx list, then ask the ledger for
+        //    the real post-apply state_root via preview_block so the header
+        //    hash is stable across propose → commit.
         let txs_root = {
             let mut hasher = blake3::Hasher::new();
             for t in &all_txs {
@@ -386,13 +386,15 @@ impl BftConsensus {
         {
             let mut state = self.state.write();
             state.current_height = height;
-            state.round = 0;
+            // Preserve current round (may be > 0 after a timeout).
             state.step = Step::Propose;
             state.current_proposal = Some(proposal.clone());
+            // Start fresh vote maps for the current round.
+            let current_round = state.round;
             state.prevotes.clear();
-            state.prevotes.insert(0, BTreeMap::new());
+            state.prevotes.insert(current_round, BTreeMap::new());
             state.precommits.clear();
-            state.precommits.insert(0, BTreeMap::new());
+            state.precommits.insert(current_round, BTreeMap::new());
         }
 
         debug!(target = "zekko-consensus", height, %block_hash, reward_zek = reward, "proposed");
@@ -447,9 +449,8 @@ impl BftConsensus {
             entry.0 = entry.0.saturating_add(vote.voting_power);
         }
         let reached = entry.0 >= self.validators.quorum();
-        if reached && state.step == Step::Precommit {
-            state.step = Step::Precommit; // stays until commit()
-        }
+        // If quorum reached while in Precommit step, we remain in Precommit
+        // until commit() finalises the block.
         Ok(reached)
     }
 

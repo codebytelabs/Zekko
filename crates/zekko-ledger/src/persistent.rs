@@ -156,151 +156,17 @@ impl PersistentLedger {
         })
     }
 
-    // -- validation (shared logic with InMemoryLedger) ----------------------
+    // -- validation (shared with InMemoryLedger via free function) --------
 
     fn validate_and_delta(&self, block: &Block, head: &Head) -> Result<BlockDelta, LedgerError> {
-        // 1) Height check.
-        let expected_height = if head.height == 0 && head.total_issued == 0 {
-            0
-        } else {
-            head.height + 1
-        };
-        if block.header.height != expected_height {
-            return Err(LedgerError::BadHeight {
-                got: block.header.height,
-                expected: expected_height,
-            });
-        }
-
-        // 2) Reward check.
-        let expected_reward = block_reward(block.header.height);
-        let declared_reward = block_coinbase_reward(block);
-        if declared_reward != expected_reward {
-            return Err(LedgerError::InvalidReward {
-                height: block.header.height,
-                declared: declared_reward,
-                expected: expected_reward,
-            });
-        }
-
-        // 3) Supply cap.
-        let next_total = head
-            .total_issued
-            .checked_add(expected_reward)
-            .ok_or(LedgerError::Overflow)?;
-        if next_total > crate::MAX_SUPPLY_ZEK {
-            return Err(LedgerError::SupplyCapExceeded {
-                total: next_total,
-                cap: crate::MAX_SUPPLY_ZEK,
-            });
-        }
-
-        // 4) Per-tx validation and delta extraction.
-        let mut consumed = Vec::<Utxo>::new();
-        let mut created = HashMap::<Utxo, UtxoEntry>::new();
-        let mut spent_this_block = HashSet::<Utxo>::new();
-
-        for (idx, tx) in block.txs.iter().enumerate() {
-            let mut sum_in: u128 = 0;
-
-            for input in &tx.inputs {
-                let u = Utxo {
-                    tx: input.prev_tx,
-                    idx: input.prev_idx,
-                };
-                if !spent_this_block.insert(u) {
-                    return Err(LedgerError::DoubleSpend(u));
-                }
-                let entry = created.remove(&u).or_else(|| {
-                    let e = self.read_utxo(&u)?;
-                    consumed.push(u);
-                    Some(e)
-                });
-                let entry = entry.ok_or(LedgerError::UnknownUtxo(u))?;
-                sum_in = sum_in
-                    .checked_add(entry.value.0)
-                    .ok_or(LedgerError::Overflow)?;
-            }
-
-            let mut sum_out: u128 = 0;
-            for out in &tx.outputs {
-                sum_out = sum_out
-                    .checked_add(out.value.0)
-                    .ok_or(LedgerError::Overflow)?;
-            }
-
-            if tx.inputs.is_empty() {
-                if idx != 0 || !matches!(tx.kind, TxKind::Transfer) {
-                    return Err(LedgerError::NonCoinbaseEmptyInputs { index: idx });
-                }
-            } else {
-                let total_out = sum_out.checked_add(tx.fee.0).ok_or(LedgerError::Overflow)?;
-                if total_out > sum_in {
-                    return Err(LedgerError::ValueConservation {
-                        sum_in,
-                        sum_out: total_out,
-                        reward: 0,
-                    });
-                }
-            }
-
-            let txid = tx.id();
-            for (i, out) in tx.outputs.iter().enumerate() {
-                let u = Utxo {
-                    tx: txid,
-                    idx: i as u32,
-                };
-                created.insert(
-                    u,
-                    UtxoEntry {
-                        owner: out.owner,
-                        value: out.value,
-                        height: block.header.height,
-                    },
-                );
-            }
-        }
-
-        let post_head = Head {
-            height: block.header.height,
-            total_issued: next_total,
-            state_root: Hash::ZERO, // computed separately
-        };
-        Ok(BlockDelta {
-            post_head,
-            consumed,
-            created,
-        })
+        crate::validate_and_delta(block, head, |u| self.read_utxo(u))
     }
 
     // -- root computation ---------------------------------------------------
 
     fn recompute_root(&self, head: &Head) -> Hash {
         let entries = self.all_utxos().unwrap_or_default();
-        self.recompute_root_from_entries(&entries, head)
-    }
-
-    fn recompute_root_from_entries(&self, entries: &[(Utxo, UtxoEntry)], head: &Head) -> Hash {
-        use blake3::Hasher;
-        let mut hasher = Hasher::new();
-
-        let mut sorted = entries.to_vec();
-        sorted.sort_by(|a, b| a.0.tx.0.cmp(&b.0.tx.0).then_with(|| a.0.idx.cmp(&b.0.idx)));
-
-        for (u, v) in sorted {
-            hasher.update(&u.tx.0);
-            hasher.update(&u.idx.to_le_bytes());
-            hasher.update(&v.owner.0);
-            hasher.update(&v.value.0.to_le_bytes());
-            hasher.update(&v.height.to_le_bytes());
-        }
-        hasher.update(&head.height.to_le_bytes());
-        hasher.update(&head.total_issued.to_le_bytes());
-
-        let digest = hasher.finalize();
-        let mut out = [0u8; 32];
-        out.copy_from_slice(digest.as_bytes());
-        Hash(out)
+        crate::recompute_root_from_entries(&entries, head)
     }
 }
 
@@ -326,7 +192,7 @@ impl Ledger for PersistentLedger {
         for (u, entry) in &created {
             entries.push((*u, entry.clone()));
         }
-        post_head.state_root = self.recompute_root_from_entries(&entries, &post_head);
+        post_head.state_root = crate::recompute_root_from_entries(&entries, &post_head);
         let root = post_head.state_root;
 
         // Apply mutations inside a single write transaction.
@@ -393,7 +259,7 @@ impl Ledger for PersistentLedger {
             entries.push((u, entry));
         }
 
-        post_head.state_root = self.recompute_root_from_entries(&entries, &post_head);
+        post_head.state_root = crate::recompute_root_from_entries(&entries, &post_head);
         Ok(post_head.state_root)
     }
 

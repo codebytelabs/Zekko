@@ -102,6 +102,12 @@ impl JsonRpcErrorObj {
             message: msg.into(),
         }
     }
+    fn not_found(msg: impl Into<String>) -> Self {
+        Self {
+            code: -32004,
+            message: msg.into(),
+        }
+    }
 }
 
 enum JsonRpcResponse {
@@ -144,7 +150,7 @@ pub enum RpcError {
 impl RpcError {
     fn to_json_rpc(&self, id: serde_json::Value) -> JsonRpcResponse {
         let err = match self {
-            RpcError::NotFound => JsonRpcErrorObj::invalid_params(self.to_string()),
+            RpcError::NotFound => JsonRpcErrorObj::not_found(self.to_string()),
             RpcError::BadRequest(_) => JsonRpcErrorObj::invalid_params(self.to_string()),
             RpcError::Internal(_) => JsonRpcErrorObj::internal(self.to_string()),
         };
@@ -544,9 +550,8 @@ impl Client {
         match resp {
             Ok(body) => Ok(Some(serde_json::from_value(body)?)),
             Err(e) => {
-                // Heuristic: -32602 (invalid params) from NotFound means 404.
-                let msg = e.to_string();
-                if msg.contains("not found") || msg.contains("invalid params") {
+                // NotFound is emitted as JSON-RPC error code -32004.
+                if e.to_string().starts_with("jsonrpc error -32004:") {
                     Ok(None)
                 } else {
                     Err(e)

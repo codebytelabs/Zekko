@@ -28,7 +28,7 @@ use zekko_consensus::{genesis_validators, BftConsensus, Vote};
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
-use zekko_types::{Address, Amount, Hash, Tx, TxKind, TxOut};
+use zekko_types::{Address, Hash, Tx};
 
 // ---------------------------------------------------------------------------
 // Genesis config (TOML)
@@ -393,9 +393,19 @@ async fn run_long(
                 break;
             }
             gossip = tx_stream.recv() => {
-                if let Ok(msg) = gossip {
-                    if let Ok(tx) = bincode::deserialize::<Tx>(&msg.payload) {
-                        let _ = node.mempool.submit(tx);
+                match gossip {
+                    Ok(msg) => {
+                        match bincode::deserialize::<Tx>(&msg.payload) {
+                            Ok(tx) => {
+                                let _ = node.mempool.submit(tx);
+                            }
+                            Err(e) => {
+                                warn!(target = "zekko-node", "dropping malformed tx gossip: {e}");
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        warn!(target = "zekko-node", "tx gossip stream error: {e}");
                     }
                 }
             }

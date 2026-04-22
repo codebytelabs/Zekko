@@ -210,7 +210,7 @@ Agents are workstreams — not necessarily individual humans. Each agent owns it
 
 ### S1 — Persistence, RPC, Brand (2026-04-22)
 
-- **Consensus round timeouts** — `Step` enum, `RoundConfig`, round-scoped prevotes/precommits, `on_timeout()` hook.
+- **Consensus round timeouts** — `Step` enum, `RoundConfig`, round-scoped prevotes/precommits, `on_timeout()` hook. *(Note: `propose()` unconditionally reset `round = 0`, breaking multi-round consensus; fixed in S2 review.)*
 - **JSON-RPC 2.0 migration** — single `POST /` endpoint, typed wire format, atomic ID counter client.
 - **redb `PersistentLedger`** — feature-gated behind `--features persistent`, UTXO table + head singleton, `preview_block`/`apply_block` root parity verified.
 - **`genesis.toml` loader** — CLI `--genesis <path>` replaces hard-coded validator defaults.

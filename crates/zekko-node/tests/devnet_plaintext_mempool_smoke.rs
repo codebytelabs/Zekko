@@ -9,14 +9,12 @@
 //!   5. `get_utxo` RPC query returns the live entries.
 
 use axum::body::Body;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use tower::ServiceExt;
 use zekko_consensus::{genesis_validators, BftConsensus, Vote};
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
-use zekko_rpc::{build_router, Client};
+use zekko_rpc::build_router;
 use zekko_types::{Address, Amount, Hash, Tx, TxIn, TxKind, TxOut, Utxo};
 
 const VALIDATOR_POWER: u64 = 100;
