@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased] — v0.2.0-dev (S2 — Mempool & Transaction Flow)
+
+### Added
+- **Plaintext mempool (`PlaintextMempool` trait + `InMemoryPlainMempool`)** in `zekko-mempool` — S2 scaffold for real user txs, superseded by encrypted path in S7.
+- **`submit_tx` RPC endpoint** — accepts hex-encoded bincode-serialised `Tx`, injects into node's plaintext mempool, returns stable `tx_id`.
+- **CLI `send --rpc <url>`** — builds and signs a transfer tx locally, then submits it to a running node via the new `submit_tx` endpoint; falls back to offline print (with tx bytes) if the node is unreachable.
+- **Block production loop v1** — `produce_block` drains up to 100 pending txs from the plaintext mempool, prepends the coinbase (block reward), and feeds the full list to consensus.
+- **Tx gossip (S2 forward-look)** — `run_long` subscribes to `Topic("txs")` on the in-process network and injects received txs into the local mempool; full libp2p gossip lands in S3.
+- **Integration test `devnet_plaintext_mempool_smoke`** — end-to-end: RPC submit → mempool → block production → ledger UTXO verification, running against the in-memory axum router.
+
+### Changed
+- `zekko-node` `bootstrap()` now instantiates an `InMemoryPlainMempool`; `Node` carries both ledger and mempool.
+- `zekko-rpc::serve` and `build_router` gain a `mempool: Arc<InMemoryPlainMempool>` parameter (breaking API change for direct callers).
+- `zekko-node` `produce_block` no longer produces empty blocks — it always attempts to include mempool txs.
+
+### Verification
+- `cargo check --workspace --all-targets` — **green**.
+- `cargo test --workspace --all-targets` — **green** (76 tests).
+- `cargo clippy --workspace --all-targets -- -D warnings` — **green**.
+- `cargo fmt --all --check` — **green**.
+
+---
+
 ## [Unreleased] — v0.2.0-dev (S1 — Persistence, RPC, Brand)
 
 ### Added

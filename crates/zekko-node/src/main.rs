@@ -235,30 +235,13 @@ fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize
         node.ledger.state_root()
     };
 
-    // Build coinbase tx (first in block, no inputs, mints the block reward).
-    let reward = node.ledger.block_reward(height);
-    let coinbase = Tx {
-        version: 1,
-        kind: TxKind::Transfer,
-        inputs: vec![],
-        outputs: vec![TxOut {
-            owner: beneficiary,
-            value: Amount(reward),
-        }],
-        fee: Amount::from_zek(0),
-        valid_until: height + 1_000,
-    };
-
-    // Drain mempool (max 99 user txs so coinbase stays first).
-    let mempool_txs = node.mempool.drain(99);
-    let mut txs = Vec::with_capacity(1 + mempool_txs.len());
-    txs.push(coinbase);
-    txs.extend(mempool_txs);
-
-    let n_txs = txs.len();
+    // Drain mempool (max 100 user txs). Consensus propose() prepends the
+    // coinbase tx automatically, so we only pass user txs here.
+    let mempool_txs = node.mempool.drain(100);
+    let n_txs = 1 + mempool_txs.len();
     let proposal = node
         .bft
-        .propose(height, parent, beneficiary, txs)
+        .propose(height, parent, beneficiary, mempool_txs)
         .context("proposal")?;
 
     for (idx, _entry) in node.validator_entries.iter().enumerate() {
