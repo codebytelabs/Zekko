@@ -77,20 +77,26 @@ Living PM document. One canonical artifact for every sprint, epic, milestone, ow
 - [x] **Node integration** — `zekko-node run` long-lived daemon; `zekko-node devnet --rpc <addr>` optional on the one-shot path.
 - [x] **CLI integration** — `status` / `info` / `tip` / `get-utxo` / `block-reward` commands; default RPC `http://127.0.0.1:26657` overridable via `--rpc` or `ZEKKO_RPC` env.
 - [x] **End-to-end smoke** — `zekko-node run` + curl every endpoint + every `zekko-cli` RPC command.
-- [ ] **redb-backed `PersistentLedger`** behind `zekko-ledger --features persistent`. *(next slice)*
-- [ ] **`genesis.toml` loader** for the node, replacing the hard-coded 3-validator default. *(next slice)*
+- [x] **Consensus round timeouts** — `Step` enum (`Propose`/`Prevote`/`Precommit`), `RoundConfig`, `on_timeout()` hook, round-scoped vote storage.
+- [x] **JSON-RPC 2.0 migration** — single `POST /` endpoint, `JsonRpcRequest`/`JsonRpcResponse` wire types, client with atomic ID counter.
+- [x] **redb-backed `PersistentLedger`** behind `zekko-ledger --features persistent` — UTXO table + head singleton, `preview_block`/`apply_block` parity verified.
+- [x] **`genesis.toml` loader** for the node, replacing the hard-coded 3-validator default.
+- [x] **rpassword integration tests** — offline CLI tests (`keygen`, `policy`, `send`) bypassing TTY prompt via explicit seed.
+- [x] **libp2p placeholder** — feature-gated `LibP2pNetwork` stub compiles under `--features libp2p-backend`.
 - [ ] **BLS aggregation** in `zekko-crypto` (threshold DKG stub upgrade). *(moved to S2 as Agent B workstream)*
 
-### S1 Verification (partial run 2026-04-22)
+### S1 Verification (run 2026-04-22)
 
 | Gate                                                                 | Result |
 | -------------------------------------------------------------------- | ------ |
-| `cargo check --workspace --all-targets`                              | ✅ green |
-| `cargo test --workspace --all-targets`                               | ✅ 65+ tests green (incl. 5 new `zekko-rpc`) |
+| `cargo check --workspace --all-targets`                               | ✅ green |
+| `cargo test --workspace --all-targets`                                | ✅ 70+ tests green (incl. 5 `zekko-rpc`, 4 `zekko-cli`, 2 `zekko-ledger` persistent) |
 | `cargo clippy --workspace --all-targets -- -D warnings`              | ✅ green |
 | `cargo fmt --all --check`                                            | ✅ green |
-| `zekko-node run --rpc 127.0.0.1:26657` + all 5 endpoints via `curl`  | ✅ green |
-| `zekko-cli {status,info,tip,block-reward}` against the live node    | ✅ green |
+| `cargo test -p zekko-ledger --features persistent`                   | ✅ green |
+| `cargo test -p zekko-p2p --features libp2p-backend`                  | ✅ green |
+| `zekko-node run --rpc 127.0.0.1:26657` + all 5 endpoints via `curl` | ✅ green |
+| `zekko-cli {status,info,tip,block-reward}` against the live node     | ✅ green |
 
 ---
 
