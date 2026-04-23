@@ -45,3 +45,8 @@ __pycache__/
 # Brand source masters — optimized copies live in docs/assets/logo/
 /ZEKKO-logo/
 
+# Node.js dependencies
+node_modules/
+
+# Windsurf IDE
+.windsurf/
