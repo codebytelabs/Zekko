@@ -118,8 +118,13 @@ enum Command {
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
     let args = Cli::parse();
+    // CLI convention: structured output goes to stdout, diagnostics to
+    // stderr. Scripts that pipe `zekko-cli keygen` into `jq` (e.g.
+    // `scripts/wallet.sh`) otherwise see the tracing INFO line bleed into
+    // the JSON stream and emit parse errors.
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(&args.log))
+        .with_writer(std::io::stderr)
         .compact()
         .init();
 

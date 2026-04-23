@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zekko Wallet — MetaMask Snap</title>
+  <style>
+    :root {
+      --bg: #0a0e27;
+      --card: #111936;
+      --border: #1e2d4d;
+      --text: #e0e6ed;
+      --muted: #5a6f8a;
+      --accent: #00d4aa;
+      --danger: #ff4757;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 40px 20px;
+    }
+    h1 {
+      font-size: 28px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 14px;
+      margin-bottom: 32px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      margin: 0 0 16px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 20px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .btn:hover { opacity: 0.9; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: var(--bg); }
+    .btn-secondary { background: var(--border); color: var(--text); }
+    .field {
+      margin-bottom: 16px;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .field input, .field select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      color: var(--text);
+      font-family: 'SF Mono', monospace;
+      font-size: 14px;
+      outline: none;
+    }
+    .field input:focus { border-color: var(--accent); }
+    .result {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: 'SF Mono', monospace;
+      word-break: break-all;
+      display: none;
+    }
+    .result.show { display: block; }
+    .result.ok { background: #1e3f2a; border: 1px solid #00d4aa40; color: var(--accent); }
+    .result.err { background: #3a1f2a; border: 1px solid #ff475740; color: var(--danger); }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--danger);
+    }
+    .dot.connected { background: var(--accent); }
+    .tx-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .tx-row:last-child { border-bottom: none; }
+    .mono { font-family: 'SF Mono', monospace; font-size: 12px; }
+    .muted { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Zekko Wallet</h1>
+    <div class="subtitle">MetaMask Snap for the Zekko blockchain</div>
+
+    <!-- Connection -->
+    <div class="card">
+      <h2>Connection</h2>
+      <div class="status">
+        <div class="dot" id="mm-dot"></div>
+        <span id="mm-status">MetaMask not detected</span>
+      </div>
+      <div style="margin-top: 16px;">
+        <button class="btn btn-primary" id="connect-btn" disabled>Install / Connect Snap</button>
+      </div>
+      <div id="connect-result" class="result"></div>
+    </div>
+
+    <!-- Account -->
+    <div class="card" id="account-card" style="display:none">
+      <h2>Account</h2>
+      <div class="field">
+        <label>Address</label>
+        <input type="text" id="address" readonly>
+      </div>
+      <div class="grid">
+        <div class="field">
+          <label>Balance</label>
+          <input type="text" id="balance" readonly value="—">
+        </div>
+        <div class="field">
+          <label>Public Key</label>
+          <input type="text" id="pubkey" readonly value="—">
+        </div>
+      </div>
+      <div style="margin-top: 12px;">
+        <button class="btn btn-secondary" id="refresh-btn">Refresh</button>
+      </div>
+    </div>
+
+    <!-- Send -->
+    <div class="card" id="send-card" style="display:none">
+      <h2>Send ZKO</h2>
+      <div class="field">
+        <label>Recipient Address</label>
+        <input type="text" id="to" placeholder="0x1234...abcd (40 hex chars)">
+      </div>
+      <div class="grid">
+        <div class="field">
+          <label>Amount (ZKO)</label>
+          <input type="text" id="amount" placeholder="100">
+        </div>
+        <div class="field">
+          <label>Fee (ZKO)</label>
+          <input type="text" id="fee" value="0.001">
+        </div>
+      </div>
+      <button class="btn btn-primary" id="send-btn" disabled>Send Transaction</button>
+      <div id="send-result" class="result"></div>
+    </div>
+
+    <!-- Network -->
+    <div class="card" id="network-card" style="display:none">
+      <h2>Network</h2>
+      <div class="grid">
+        <div class="field">
+          <label>Network</label>
+          <select id="network-select" class="form-select" title="Select network">
+            <option value="local">Local Devnet</option>
+            <option value="custom">Custom RPC</option>
+          </select>
+        </div>
+        <div class="field" id="custom-rpc-field">
+          <label>Custom RPC URL</label>
+          <input type="text" id="rpc-url" value="http://localhost:26657">
+        </div>
+        <div class="field">
+          <label>Block Explorer</label>
+          <input type="text" id="explorer-url" value="http://localhost:8080" readonly>
+        </div>
+      </div>
+    </div>
+
+    <!-- Activity -->
+    <div class="card" id="activity-card" style="display:none">
+      <h2>Recent Blocks</h2>
+      <div id="blocks-list">
+        <div class="tx-row muted">Connect to load activity...</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="index.ts"></script>
+</body>
+</html>

@@ -15,8 +15,9 @@ use thiserror::Error;
 // Monetary constants (enforced by `zekko-ledger`).
 // ---------------------------------------------------------------------------
 
-/// Smallest unit of ZKO. `1 ZKO == 10^8 zek` — identical precision to Bitcoin satoshi.
-pub const ZEK_PER_ZKO: u128 = 100_000_000;
+/// Smallest unit of ZKO. `1 ZKO == 10^18 zek` — 18-decimal precision, compatible with
+/// MetaMask and most EVM tooling.
+pub const ZEK_PER_ZKO: u128 = 1_000_000_000_000_000_000;
 
 /// Total supply cap, expressed in whole ZKO. **21 trillion ZKO.**
 pub const MAX_SUPPLY_ZKO: u128 = 21_000_000_000_000;
@@ -382,7 +383,7 @@ mod tests {
     #[test]
     fn max_supply_is_21_trillion_zko() {
         assert_eq!(MAX_SUPPLY_ZKO, 21_000_000_000_000);
-        assert_eq!(MAX_SUPPLY_ZEK, 21_000_000_000_000 * 100_000_000);
+        assert_eq!(MAX_SUPPLY_ZEK, 21_000_000_000_000 * ZEK_PER_ZKO);
     }
 
     #[test]
@@ -454,5 +455,26 @@ mod tests {
             let decoded: Tx = bincode::deserialize(&bytes).unwrap();
             prop_assert_eq!(tx.id(), decoded.id());
         }
+
+        #[test]
+        fn proof_bincode_roundtrip(scheme in "[a-z0-9-]{1,20}", bytes in proptest::collection::vec(any::<u8>(), 0..1024)) {
+            let proof = Proof { scheme: scheme.clone(), bytes: bytes.clone() };
+            let encoded = bincode::serialize(&proof).unwrap();
+            let decoded: Proof = bincode::deserialize(&encoded).unwrap();
+            prop_assert_eq!(decoded.scheme, proof.scheme);
+            prop_assert_eq!(decoded.bytes, proof.bytes);
+        }
+    }
+
+    #[test]
+    fn proof_serialization_holds_sp1_placeholder() {
+        let proof = Proof {
+            scheme: "sp1-stark".into(),
+            bytes: vec![0u8; 256],
+        };
+        let encoded = bincode::serialize(&proof).unwrap();
+        let decoded: Proof = bincode::deserialize(&encoded).unwrap();
+        assert_eq!(decoded.scheme, "sp1-stark");
+        assert_eq!(decoded.bytes.len(), 256);
     }
 }

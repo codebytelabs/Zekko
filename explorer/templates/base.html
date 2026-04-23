@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Zekko Explorer{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    {% block head %}{% endblock %}
+</head>
+<body>
+    <div class="header">
+        <a href="/" class="logo">Zekko<span>Explorer</span></a>
+        <form class="search-form" action="/search" method="get" onsubmit="return validateSearch()">
+            <input type="text" name="q" id="search-input" placeholder="Search by block height, tx hash, or address..." required>
+            <button type="submit">Search</button>
+        </form>
+        <div class="status">
+            <div class="status-dot" id="status-dot"></div>
+            <span id="status-text">Connecting...</span>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="error-banner" id="error-banner">
+            Unable to connect to Zekko node. Make sure the node is running at the configured RPC endpoint.
+        </div>
+        {% block content %}{% endblock %}
+    </div>
+
+    <script>
+        function validateSearch() {
+            const q = document.getElementById('search-input').value.trim();
+            if (!q) return false;
+            return true;
+        }
+
+        function updateStatus(connected) {
+            const dot = document.getElementById('status-dot');
+            const text = document.getElementById('status-text');
+            if (connected) {
+                dot.classList.add('connected');
+                text.textContent = 'Connected';
+            } else {
+                dot.classList.remove('connected');
+                text.textContent = 'Disconnected';
+            }
+        }
+
+        function showError(show) {
+            document.getElementById('error-banner').classList.toggle('show', show);
+        }
+
+        function truncate(str, len) {
+            if (!str || str.length <= len * 2 + 3) return str || '-';
+            return str.slice(0, len) + '...' + str.slice(-len);
+        }
+
+        function formatZek(val) {
+            if (!val) return '0 ZEK';
+            const n = parseInt(val);
+            if (isNaN(n)) return val;
+            if (n >= 1e12) return (n / 1e12).toFixed(2) + ' TZEK';
+            if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GZEK';
+            if (n >= 1e6) return (n / 1e6).toFixed(2) + ' MZEK';
+            if (n >= 1e3) return (n / 1e3).toFixed(2) + ' KZEK';
+            return n.toLocaleString() + ' ZEK';
+        }
+
+        function timeAgo(ts) {
+            if (!ts) return '-';
+            const diff = Math.floor((Date.now() - ts * 1000) / 1000);
+            if (diff < 60) return diff + 's ago';
+            if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+            if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+            return Math.floor(diff / 86400) + 'd ago';
+        }
+
+        async function checkHealth() {
+            try {
+                const resp = await fetch('/api/health');
+                const data = await resp.json();
+                updateStatus(data.status === 'healthy');
+                showError(data.status !== 'healthy');
+            } catch (e) {
+                updateStatus(false);
+                showError(true);
+            }
+        }
+
+        checkHealth();
+        setInterval(checkHealth, 10000);
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

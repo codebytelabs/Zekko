@@ -14,15 +14,71 @@ Living PM document. One canonical artifact for every sprint, epic, milestone, ow
 
 | Field           | Value                                                    |
 | --------------- | -------------------------------------------------------- |
-| Sprint          | **S3 — P2P Layer (Real)**                               |
+| Sprint          | **S5 — STARK Prover Integration**                        |
 
 ### S3 Scope (Checklist)
 
-- [ ] **P2P libp2p backend** — replace `InProcessNetwork` stub with real libp2p gossipsub; configurable via `--features libp2p-backend`.
-- [ ] **Vote struct round field** — add `round: u64` to `Vote` for accurate stale-vote detection (currently reports `state.round`, not the vote's round).
-- [ ] **RPC error code structural parsing** — replace `anyhow::Error::to_string()` prefix matching in `Client::get_utxo` with direct JSON-RPC error code extraction.
-- [ ] **PersistentLedger devnet path** — integrate `PersistentLedger` as default backend for `zekko-node` behind `--features persistent`.
-- [ ] **Multi-node devnet smoke** — integration test with 3+ nodes running full consensus over libp2p gossip.
+- [x] **P2P libp2p backend** — `LibP2pNetwork` gossipsub backend wired into `Node` behind `--features libp2p-backend`; mDNS peer discovery + tx/block gossip working.
+- [x] **Vote struct round field** — `Vote { height, round, block_hash, voter, voting_power }`; stale-vote detection compares `vote.round` against engine round; slashing tests updated.
+- [x] **RPC error code structural parsing** — `ClientError::JsonRpc { code, message }` replaces string-prefix matching; `get_utxo` matches `-32004` by code; regression test asserts structural parsing.
+- [x] **PersistentLedger devnet path** — `PersistentLedger` (redb) wired into `zekko-node` behind `--features persistent` with `--data-dir <path>`; default path `.zekko/devnet/ledger.redb`.
+- [x] **Multi-node libp2p propagation smoke** — `three_node_libp2p_propagation_smoke`: 3 nodes discover via mDNS, gossip tx + block, ledgers converge.
+
+### S3 Verification (target)
+
+| Gate                                                                 | Target |
+| -------------------------------------------------------------------- | ------ |
+| `cargo check --workspace --all-targets`                               | ✅ green |
+| `cargo test --workspace --all-targets`                                | ✅ 80+ tests green |
+| `cargo clippy --workspace --all-targets -- -D warnings`              | ✅ green |
+| `cargo fmt --all --check`                                            | ✅ green |
+| `cargo clippy -p zekko-ledger -p zekko-node --all-targets --features persistent -- -D warnings` | ✅ green |
+| libp2p propagation smoke: 3 nodes, block + tx gossip, ledger converge | ✅ |
+| Persistent restart test: produce block → drop → reopen → tip hash survives | ✅ |
+
+### S4 Scope (Checklist) — COMPLETE ✅
+
+- [x] **Vote gossip over P2P** — broadcast prevotes/precommits on a `votes` topic; nodes collect remote votes and feed them into `BftConsensus`.
+- [x] **Multi-validator BFT smoke** — integration test with 3+ nodes each holding a share of a multi-validator set, reaching quorum via gossiped votes.
+- [x] **Fork choice hardening** — `commit()` must handle the case where the winning proposal was received externally (not locally proposed) and verify it against the ledger.
+- [x] **Slashing under load** — adversarial test: one validator double-votes, all honest nodes detect and slash, consensus continues with reduced set.
+- [x] **Validator set changes** — wire `update_validators()` into a block-triggered epoch transition (e.g. every N blocks or via a staking tx type).
+
+### S4 Verification
+
+| Gate | Target |
+|------|--------|
+| `cargo fmt --all --check` | ✅ |
+| `cargo clippy --workspace --all-targets -- -D warnings` | ✅ |
+| `cargo clippy --features persistent -- -D warnings` | ✅ |
+| `cargo test --workspace --all-targets` | ✅ |
+| `cargo test --features persistent --all-targets` | ✅ |
+| Multi-validator BFT smoke: 3 nodes, 3 validators, 3 blocks, ledger converge | ✅ |
+| Slashing adversarial: 4 validators, 1 Byzantine, honest quorum continues | ✅ |
+
+### S5 Scope (Checklist) — CURRENT SPRINT
+
+- [ ] **STARK prover integration (SP1)** — wire SP1 behind feature flag; prove a simple block transition.
+- [ ] **MockProver → SP1 fallback** — `Prover` trait already exists; add SP1 implementation gated by `--features sp1`.
+- [ ] **Block proof generation test** — integration test: produce block → generate STARK proof → verify proof < 100 ms.
+- [ ] **Proof serialization** — `Proof` struct must carry SP1 proof bytes; verify bincode roundtrip.
+
+### Sprint → Product Milestones (Plain English)
+
+| Sprint | What It Means (Non-Technical) | What You Can Actually Do Right Now | Who This Is For |
+| ------ | ----------------------------- | ----------------------------------- | --------------- |
+| **S0** | The code compiles. | Run unit tests on your laptop. | Core developers |
+| **S1** | One node can store data and answer RPC queries. | Start a node, ask it for the chain height. | Developers, QA |
+| **S2** | Real transactions flow end-to-end. | Submit a transaction, watch it get mined into a block, query the result. | Early testers, demo audiences |
+| **S3** | Multiple real nodes discover each other and sync. | Run 3 nodes on one laptop; submit a tx to one, see all ledgers match. Restart a node and it resumes where it left off. | Internal team, protocol reviewers |
+| **S4** | The blockchain is **devnet-ready**. All core features (gossip, consensus, persistence, slashing) work together. You can invite others to run a node and it won't break. | Invite a friend to run a node; submit txs together; simulate a malicious validator and watch the network eject them. | Team, friends, bug-bounty hunters |
+| **S5** | Blocks come with cryptographic proofs. | Generate a proof that a block is valid; verify it in under 100 ms. | ZK researchers, auditors |
+| **S6** | A persistent internal devnet stays online. | Leave 10 nodes running for days; metrics dashboard shows health; chaos tests inject failures. | DevOps, SRE, investors |
+| **S7** | Transactions are private in the mempool. | Submit a tx; no one (not even validators) can see who sent it or how much until it lands. | Privacy advocates, DeFi users |
+| **S8** | Validators can stake money and get slashed for cheating. | Run a validator; misbehave and lose your deposit; honest operators earn rewards. | Validators, economists |
+| **S9–S10** | The network is stable at scale. | 50 nodes run for 72 hours straight with zero invalid blocks. | Security auditors, VCs |
+| **Phase 2 (S11+)** | **Public testnet.** Anyone can join, transact, and build apps. Token has test value (faucet). Bug bounties live. | Deploy a smart contract; run a light node on your phone. | Developers, community, press |
+| **Phase 3 (v1.0)** | **Mainnet.** Real money. Immutable. Audited. | Genesis block launches. Fair launch. Monetary policy is live and unchangeable. | Everyone. |
 
 ### S2 — COMPLETE ✅
 
@@ -235,5 +291,26 @@ Agents are workstreams — not necessarily individual humans. Each agent owns it
 - **Devnet transaction smoke** — integration test `plaintext_mempool_smoke_with_rpc`: genesis → mine block 0 → submit user tx via RPC → mine block 1 → query UTXO.
 - **Critical bug fixes** — `propose()` no longer resets `round = 0` (multi-round consensus fixed); dedicated `-32004` JSON-RPC error code for `NotFound`; ledger `validate_and_delta` + `recompute_root_from_entries` deduplicated as shared free functions.
 - All CI gates green. Workspace: **75+ tests**, `cargo clippy -D warnings` clean.
+
+### S3 — P2P Layer (Real) (2026-04-22)
+
+- **libp2p gossipsub backend** — `LibP2pNetwork` with GossipSub + mDNS + Identify wired into `Node` behind `--features libp2p-backend`.
+- **Vote struct round field** — `Vote { height, round, block_hash, voter, voting_power }`; stale-vote detection compares `vote.round` against engine round; slashing tests updated.
+- **Structural JSON-RPC error parsing** — `ClientError::JsonRpc { code, message }` replaces string-prefix matching; `get_utxo` matches `-32004` by code; regression test asserts structural parsing.
+- **Arc<dyn Ledger> abstraction** — `BftConsensus`, `build_router`, `serve`, and `Node` all operate on `Arc<dyn Ledger>`; persistent backend is a drop-in replacement.
+- **PersistentLedger devnet path** — `PersistentLedger` (redb) wired into `zekko-node` behind `--features persistent` with optional `--data-dir <path>`; default path `.zekko/devnet/ledger.redb`.
+- **Resume-from-tip on restart** — `next_block_height()` and `ledger.tip_hash()` used to resume block production after node restart; persistent restart regression test verifies tip hash survives reopen.
+- **Multi-node libp2p propagation smoke** — `three_node_libp2p_propagation_smoke`: 3 nodes discover via mDNS, gossip tx + block, ledgers converge.
+- **Two micro-fixes** — `#[serde(default)]` on `Vote.round` for backward-compatible wire format; `next_block_height` checks `tip_hash == Hash::ZERO` instead of `total_issued == 0`.
+- All CI gates green. Workspace: **80+ tests**, `cargo clippy -D warnings` clean.
+
+### S4 — Consensus Hardening (2026-04-22)
+
+- **Vote gossip over P2P** — `vote_topic: Topic::new("votes")` in `Node`; `produce_block()` broadcasts serialized prevotes + precommits after local registration; `run_long()` subscribes to vote gossip and feeds remote votes into `BftConsensus`.
+- **Multi-validator BFT smoke** — `three_validator_bft_consensus_smoke`: 3 nodes share a 3-validator set, each node proposes, all validator votes injected into every node's engine, `commit()` succeeds with quorum, block broadcast via `InProcessNetwork`, ledger convergence verified.
+- **Fork choice hardening** — `receive_proposal()` + external proposal lookup in `commit()` exercised via block gossip in multi-validator test.
+- **Slashing under load** — `consensus_continues_after_slashing_byzantine` adversarial test: 4 validators (100 power each), Byzantine double-votes → slashed, honest 3/4 quorum (300 ≥ 267) continues through subsequent rounds.
+- **Validator set epoch wiring** — `--epoch-length` CLI arg added to both `devnet` and `run` commands (default 100); `produce_block()` triggers `update_validators()` at epoch boundary (placeholder for S8 staking-tx-driven transitions).
+- All CI gates green. Workspace: **85+ tests**, `cargo clippy -D warnings` clean.
 
 *End of Sprint Plan.*

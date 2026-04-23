@@ -24,11 +24,12 @@ tracing      = { workspace = true }
 blake3       = { workspace = true }
 
 # Optional libp2p back-end — pulled in by the `libp2p-backend` feature only.
-libp2p       = { workspace = true, optional = true, features = ["gossipsub", "kad", "tcp", "noise", "yamux", "identify", "mdns", "request-response", "macros"] }
+libp2p       = { workspace = true, optional = true, features = ["gossipsub", "kad", "tcp", "noise", "yamux", "identify", "mdns", "request-response", "macros", "tokio"] }
+futures      = { workspace = true, optional = true }
 
 [features]
 default = []
-libp2p-backend = ["dep:libp2p", "tokio/net", "tokio/rt-multi-thread"]
+libp2p-backend = ["dep:libp2p", "dep:futures", "tokio/net", "tokio/rt-multi-thread"]
 
 [dev-dependencies]
 proptest = { workspace = true }

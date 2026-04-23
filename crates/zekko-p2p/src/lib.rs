@@ -161,39 +161,12 @@ impl Network for InProcessNetwork {
 }
 
 // ---------------------------------------------------------------------------
-// libp2p back-end placeholder
+// libp2p back-end
 // ---------------------------------------------------------------------------
 
+/// libp2p-backed gossip networking implementation.
 #[cfg(feature = "libp2p-backend")]
-pub mod libp2p_backend {
-    //! Production libp2p back-end (placeholder in the foundation sprint).
-    //!
-    //! Full wiring — Kademlia DHT, GossipSub 1.1, Noise-encrypted transport,
-    //! mDNS local discovery — lands in sprint S3. The placeholder compiles
-    //! under the feature flag so CI can track when the dependency tree works
-    //! on stable Rust.
-
-    use super::*;
-
-    /// Placeholder type — compiles but always fails to start.
-    #[derive(Debug, Default)]
-    pub struct LibP2pNetwork;
-
-    impl Network for LibP2pNetwork {
-        fn backend(&self) -> &'static str {
-            "libp2p"
-        }
-
-        fn broadcast(&self, _topic: &Topic, _payload: Vec<u8>) -> Result<(), NetError> {
-            Err(NetError::Backend("libp2p backend not yet wired".into()))
-        }
-
-        fn subscribe(&self, _topic: &Topic) -> tokio::sync::broadcast::Receiver<GossipMessage> {
-            let (_, rx) = tokio::sync::broadcast::channel(1);
-            rx
-        }
-    }
-}
+pub mod libp2p_backend;
 
 // ---------------------------------------------------------------------------
 // Tests

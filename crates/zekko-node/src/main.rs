@@ -19,13 +19,17 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::{info, warn};
+use tracing::{info, trace, warn};
 use tracing_subscriber::EnvFilter;
 use zekko_consensus::{genesis_validators, BftConsensus, Vote};
-use zekko_ledger::{InMemoryLedger, Ledger};
+#[cfg(feature = "persistent")]
+use zekko_ledger::persistent::PersistentLedger;
+#[cfg(not(feature = "persistent"))]
+use zekko_ledger::InMemoryLedger;
+use zekko_ledger::Ledger;
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
 use zekko_types::{Address, Hash, Tx};
@@ -118,6 +122,11 @@ enum Command {
         /// Path to a genesis.toml file. Overrides the hard-coded validator roster.
         #[arg(long)]
         genesis: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Epoch length in blocks. Validator set updates every N blocks.
+        #[arg(long, default_value_t = 100)]
+        epoch_length: u64,
     },
     /// Run a long-lived node: produce blocks on a timer, serve the RPC until SIGINT.
     Run {
@@ -134,6 +143,11 @@ enum Command {
         /// Path to a genesis.toml file. Overrides the hard-coded validator roster.
         #[arg(long)]
         genesis: Option<PathBuf>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Epoch length in blocks. Validator set updates every N blocks.
+        #[arg(long, default_value_t = 100)]
+        epoch_length: u64,
     },
     /// Print node information (version, enabled features, monetary policy).
     Info,
@@ -153,13 +167,27 @@ async fn main() -> Result<()> {
             blocks,
             rpc,
             genesis,
-        } => run_devnet(validators, blocks, rpc, genesis).await,
+            data_dir,
+            epoch_length,
+        } => run_devnet(validators, blocks, rpc, genesis, data_dir, epoch_length).await,
         Command::Run {
             validators,
             block_time_ms,
             rpc,
             genesis,
-        } => run_long(validators, block_time_ms, rpc, genesis).await,
+            data_dir,
+            epoch_length,
+        } => {
+            run_long(
+                validators,
+                block_time_ms,
+                rpc,
+                genesis,
+                data_dir,
+                epoch_length,
+            )
+            .await
+        }
         Command::Info => run_info(),
     }
 }
@@ -180,13 +208,52 @@ fn run_info() -> Result<()> {
     Ok(())
 }
 
+fn next_block_height(ledger: &dyn Ledger) -> u64 {
+    if ledger.tip_hash() == Hash::ZERO {
+        0
+    } else {
+        ledger.height().saturating_add(1)
+    }
+}
+
+#[cfg(feature = "persistent")]
+fn open_ledger(data_dir: Option<&Path>) -> Result<Arc<dyn Ledger>> {
+    let base_dir = data_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(".zekko/devnet"));
+    std::fs::create_dir_all(&base_dir)
+        .with_context(|| format!("creating data dir: {}", base_dir.display()))?;
+    let path = base_dir.join("ledger.redb");
+    let ledger = PersistentLedger::open(&path)
+        .map_err(|e| anyhow::anyhow!("open persistent ledger {}: {}", path.display(), e))?;
+    let ledger: Arc<dyn Ledger> = ledger;
+    Ok(ledger)
+}
+
+#[cfg(not(feature = "persistent"))]
+fn open_ledger(data_dir: Option<&Path>) -> Result<Arc<dyn Ledger>> {
+    if let Some(path) = data_dir {
+        anyhow::bail!(
+            "--data-dir requires building zekko-node with the `persistent` feature: {}",
+            path.display()
+        );
+    }
+    let ledger: Arc<dyn Ledger> = InMemoryLedger::new();
+    Ok(ledger)
+}
+
 /// Construct a ledger, validator set, consensus engine, and in-process gossip bus.
 /// Returned components are shared between the one-shot and long-running modes.
 ///
 /// If `genesis` is provided, validator roster is read from the TOML file.
 /// Otherwise a deterministic hard-coded roster of `validators` entries is used.
-fn bootstrap(validators: u32, genesis: Option<&std::path::Path>) -> Result<Node> {
-    let ledger = InMemoryLedger::new();
+fn bootstrap(
+    validators: u32,
+    genesis: Option<&Path>,
+    data_dir: Option<&Path>,
+    network: Arc<dyn Network>,
+) -> Result<Node> {
+    let ledger = open_ledger(data_dir)?;
     let mempool = InMemoryPlainMempool::new();
     let validator_entries: Vec<(Vec<u8>, u128)> = match genesis {
         Some(path) => {
@@ -203,8 +270,7 @@ fn bootstrap(validators: u32, genesis: Option<&std::path::Path>) -> Result<Node>
         }
     };
     let validator_set = genesis_validators(validator_entries.clone());
-    let bft = Arc::new(BftConsensus::new(ledger.clone(), validator_set));
-    let network = InProcessNetwork::new();
+    let bft = Arc::new(BftConsensus::new(ledger.clone(), validator_set, None));
     Ok(Node {
         ledger,
         mempool,
@@ -213,28 +279,31 @@ fn bootstrap(validators: u32, genesis: Option<&std::path::Path>) -> Result<Node>
         network,
         block_topic: Topic::new("blocks"),
         tx_topic: Topic::new("txs"),
+        vote_topic: Topic::new("votes"),
     })
 }
 
 struct Node {
-    ledger: Arc<InMemoryLedger>,
+    ledger: Arc<dyn Ledger>,
     mempool: Arc<InMemoryPlainMempool>,
     validator_entries: Vec<(Vec<u8>, u128)>,
     bft: Arc<BftConsensus>,
-    network: Arc<InProcessNetwork>,
+    network: Arc<dyn Network>,
     block_topic: Topic,
     tx_topic: Topic,
+    vote_topic: Topic,
 }
 
-/// Produce one block at `height` using the supplied node. Broadcasts on the
-/// shared topic after commit. Returns the finalised block size.
-fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize> {
-    let parent = if height == 0 {
-        Hash::ZERO
-    } else {
-        node.ledger.state_root()
-    };
-
+/// Produce one block at `height` using the supplied node and parent hash.
+/// Broadcasts on the shared topic after commit and returns the finalised
+/// block hash for the next height.
+fn produce_block(
+    node: &Node,
+    height: u64,
+    parent: Hash,
+    beneficiary: Address,
+    epoch_length: u64,
+) -> Result<Hash> {
     // Drain mempool (max 100 user txs). Consensus propose() prepends the
     // coinbase tx automatically, so we only pass user txs here.
     let mempool_txs = node.mempool.drain(100);
@@ -246,30 +315,56 @@ fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize
 
     for (idx, _entry) in node.validator_entries.iter().enumerate() {
         let voter = Address([idx as u8 + 1; 20]);
+        let prevote = Vote {
+            height,
+            round: node.bft.round(),
+            block_hash: Some(proposal.block_hash),
+            voter,
+            voting_power: 100,
+        };
         node.bft
-            .register_prevote(Vote {
-                height,
-                block_hash: Some(proposal.block_hash),
-                voter,
-                voting_power: 100,
-            })
+            .register_prevote(prevote.clone())
             .context("prevote")?;
+        let prevote_bytes = bincode::serialize(&prevote).context("prevote serialization")?;
+        node.network
+            .broadcast(&node.vote_topic, prevote_bytes)
+            .context("broadcast prevote")?;
+
+        let precommit = Vote {
+            height,
+            round: node.bft.round(),
+            block_hash: Some(proposal.block_hash),
+            voter,
+            voting_power: 100,
+        };
         node.bft
-            .register_precommit(Vote {
-                height,
-                block_hash: Some(proposal.block_hash),
-                voter,
-                voting_power: 100,
-            })
+            .register_precommit(precommit.clone())
             .context("precommit")?;
+        let precommit_bytes = bincode::serialize(&precommit).context("precommit serialization")?;
+        node.network
+            .broadcast(&node.vote_topic, precommit_bytes)
+            .context("broadcast precommit")?;
     }
 
     let block = node.bft.commit().context("commit")?;
+    let block_hash = block.hash();
     let bytes = bincode::serialize(&block).context("block serialization")?;
-    let size = bytes.len();
     node.network
         .broadcast(&node.block_topic, bytes)
         .context("broadcast block")?;
+
+    // Epoch transition: every N blocks, trigger validator set update.
+    // TODO(S8): Parse staking tx events from the committed block and compute new set.
+    // For now we keep the existing set to demonstrate the wiring.
+    if height > 0 && height % epoch_length == 0 {
+        let current_set = node.bft.validator_set();
+        node.bft.update_validators(current_set);
+        info!(
+            height,
+            "epoch transition: validator set refreshed (placeholder)"
+        );
+    }
+
     info!(
         height,
         txs = n_txs,
@@ -277,7 +372,7 @@ fn produce_block(node: &Node, height: u64, beneficiary: Address) -> Result<usize
         state_root = %node.ledger.state_root(),
         "finalised"
     );
-    Ok(size)
+    Ok(block_hash)
 }
 
 async fn run_devnet(
@@ -285,6 +380,8 @@ async fn run_devnet(
     blocks: u64,
     rpc: Option<SocketAddr>,
     genesis: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    epoch_length: u64,
 ) -> Result<()> {
     if blocks == 0 {
         warn!("--blocks == 0, nothing to produce");
@@ -292,7 +389,12 @@ async fn run_devnet(
     }
     info!(validators, blocks, "starting in-process devnet");
 
-    let node = bootstrap(validators, genesis.as_deref())?;
+    let node = bootstrap(
+        validators,
+        genesis.as_deref(),
+        data_dir.as_deref(),
+        InProcessNetwork::new(),
+    )?;
     let mut stream = node.network.subscribe(&node.block_topic);
     let beneficiary = Address([42u8; 20]);
 
@@ -315,11 +417,13 @@ async fn run_devnet(
         rpc_handle = Some(handle);
     }
 
-    for height in 0..blocks {
-        produce_block(&node, height, beneficiary)?;
+    let start_height = next_block_height(node.ledger.as_ref());
+    let mut parent = node.ledger.tip_hash();
+    for height in start_height..start_height.saturating_add(blocks) {
+        parent = produce_block(&node, height, parent, beneficiary, epoch_length)?;
     }
 
-    for expected in 0..blocks {
+    for expected in start_height..start_height.saturating_add(blocks) {
         match tokio::time::timeout(Duration::from_millis(100), stream.recv()).await {
             Ok(Ok(msg)) => info!(
                 height = expected,
@@ -354,14 +458,25 @@ async fn run_long(
     block_time_ms: u64,
     bind: SocketAddr,
     genesis: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    epoch_length: u64,
 ) -> Result<()> {
     info!(validators, block_time_ms, %bind, "starting long-running node");
 
-    let node = bootstrap(validators, genesis.as_deref())?;
+    let node = bootstrap(
+        validators,
+        genesis.as_deref(),
+        data_dir.as_deref(),
+        InProcessNetwork::new(),
+    )?;
     let beneficiary = Address([42u8; 20]);
+    let _block_stream = node.network.subscribe(&node.block_topic);
 
     // Subscribe to tx gossip so foreign peers can populate our mempool.
     let mut tx_stream = node.network.subscribe(&node.tx_topic);
+
+    // Subscribe to vote gossip so we can collect votes from other validators.
+    let mut vote_stream = node.network.subscribe(&node.vote_topic);
 
     // Start the RPC server; it shuts down when we drop `shutdown_tx`.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
@@ -378,14 +493,15 @@ async fn run_long(
     info!(%bound, "rpc listening");
 
     // Block production loop — halts cleanly on ctrl-c or RPC failure.
-    let mut height = 0u64;
+    let mut height = next_block_height(node.ledger.as_ref());
+    let mut parent = node.ledger.tip_hash();
     let mut ticker = tokio::time::interval(Duration::from_millis(block_time_ms));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut rpc_failure: Option<anyhow::Error> = None;
     loop {
         tokio::select! {
             _ = ticker.tick() => {
-                produce_block(&node, height, beneficiary)?;
+                parent = produce_block(&node, height, parent, beneficiary, epoch_length)?;
                 height += 1;
             }
             _ = tokio::signal::ctrl_c() => {
@@ -397,7 +513,9 @@ async fn run_long(
                     Ok(msg) => {
                         match bincode::deserialize::<Tx>(&msg.payload) {
                             Ok(tx) => {
-                                let _ = node.mempool.submit(tx);
+                                if let Err(e) = node.mempool.submit(tx) {
+                                    warn!(target = "zekko-node", "dropping invalid tx gossip: {e}");
+                                }
                             }
                             Err(e) => {
                                 warn!(target = "zekko-node", "dropping malformed tx gossip: {e}");
@@ -406,6 +524,30 @@ async fn run_long(
                     }
                     Err(e) => {
                         warn!(target = "zekko-node", "tx gossip stream error: {e}");
+                    }
+                }
+            }
+            vote_gossip = vote_stream.recv() => {
+                match vote_gossip {
+                    Ok(msg) => {
+                        match bincode::deserialize::<Vote>(&msg.payload) {
+                            Ok(vote) => {
+                                // Determine if it's a prevote or precommit based on context
+                                // For now, try both - the consensus engine will reject invalid ones
+                                if node.bft.register_prevote(vote.clone()).is_err() {
+                                    // Might be a precommit, or already known
+                                    if let Err(e) = node.bft.register_precommit(vote) {
+                                        trace!(target = "zekko-node", "vote registration skipped: {e}");
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                warn!(target = "zekko-node", "dropping malformed vote gossip: {e}");
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        warn!(target = "zekko-node", "vote gossip stream error: {e}");
                     }
                 }
             }
@@ -428,4 +570,37 @@ async fn run_long(
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "persistent"))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_data_dir() -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "zekko-node-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ))
+    }
+
+    #[test]
+    fn persistent_bootstrap_reopens_tip_hash() {
+        let dir = temp_data_dir();
+        let node = bootstrap(1, None, Some(dir.as_path()), InProcessNetwork::new()).unwrap();
+        let beneficiary = Address([42u8; 20]);
+        let tip_hash = produce_block(&node, 0, Hash::ZERO, beneficiary, 100).unwrap();
+        assert_eq!(node.ledger.tip_hash(), tip_hash);
+        drop(node);
+
+        let reopened = bootstrap(1, None, Some(dir.as_path()), InProcessNetwork::new()).unwrap();
+        assert_eq!(reopened.ledger.tip_hash(), tip_hash);
+        assert_eq!(next_block_height(reopened.ledger.as_ref()), 1);
+        drop(reopened);
+
+        let _ = std::fs::remove_file(dir.join("ledger.redb"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -4,28 +4,42 @@
 //! The `Ledger` trait surface is identical to [`InMemoryLedger`](crate::InMemoryLedger),
 //! enabling drop-in replacement for devnet → production transitions.
 
-#![cfg(feature = "persistent")]
-
-use crate::{
-    block_coinbase_reward, block_reward, BlockDelta, Head, Ledger, LedgerError, UtxoEntry,
-};
+use crate::{BlockDelta, Head, Ledger, LedgerError, UtxoEntry};
 use parking_lot::RwLock;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
-use tracing::{debug, info, warn};
-use zekko_types::{Amount, Block, Hash, TxKind, Utxo};
+use tracing::{debug, info};
+use zekko_types::{Address, Block, Hash, Utxo};
 
 // Table definitions ---------------------------------------------------------
 
 /// Key = hex-encoded Utxo (`"txid:idx"` as utf-8 bytes).
 /// Value = bincode-serialized [`UtxoEntry`].
-const UTXO_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("utxos");
+const UTXO_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("utxos");
 
 /// Singleton head record: key is always `b"head"`.
 /// Value = bincode-serialized [`Head`].
-const HEAD_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("head");
+const HEAD_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("head");
+
+// Explorer index tables -----------------------------------------------------
+
+/// Key = 8-byte little-endian block height.
+/// Value = bincode-serialized [`Block`].
+const BLOCKS_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("blocks");
+
+/// Key = 32-byte block hash.
+/// Value = 8-byte little-endian height.
+const BLOCK_HASH_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("block_hashes");
+
+/// Key = 32-byte txid.
+/// Value = bincode-serialized `(height: u64, tx_index: usize)`.
+const TX_INDEX_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("tx_index");
+
+/// Key = 20-byte address.
+/// Value = bincode-serialized `Vec<(height: u64, tx_index: usize)>`.
+const ADDR_TX_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("addr_txs");
 
 // ---------------------------------------------------------------------------
 // PersistentLedger
@@ -56,6 +70,10 @@ impl PersistentLedger {
                 .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
             let _ = tx.open_table(UTXO_TABLE);
             let _ = tx.open_table(HEAD_TABLE);
+            let _ = tx.open_table(BLOCKS_TABLE);
+            let _ = tx.open_table(BLOCK_HASH_TABLE);
+            let _ = tx.open_table(TX_INDEX_TABLE);
+            let _ = tx.open_table(ADDR_TX_TABLE);
             tx.commit()
                 .map_err(|e| LedgerError::Internal(format!("redb commit: {e}")))?;
         }
@@ -161,13 +179,6 @@ impl PersistentLedger {
     fn validate_and_delta(&self, block: &Block, head: &Head) -> Result<BlockDelta, LedgerError> {
         crate::validate_and_delta(block, head, |u| self.read_utxo(u))
     }
-
-    // -- root computation ---------------------------------------------------
-
-    fn recompute_root(&self, head: &Head) -> Hash {
-        let entries = self.all_utxos().unwrap_or_default();
-        crate::recompute_root_from_entries(&entries, head)
-    }
 }
 
 impl Ledger for PersistentLedger {
@@ -193,14 +204,29 @@ impl Ledger for PersistentLedger {
             entries.push((*u, entry.clone()));
         }
         post_head.state_root = crate::recompute_root_from_entries(&entries, &post_head);
+        post_head.tip_hash = block.hash();
         let root = post_head.state_root;
 
-        // Apply mutations inside a single write transaction.
+        // ---- Explorer indexes (read consumed owners before write tx) ----
+        let mut consumed_owners = std::collections::HashMap::<Utxo, UtxoEntry>::new();
+        for u in &consumed {
+            if let Some(entry) = self.read_utxo(u) {
+                consumed_owners.insert(*u, entry);
+            }
+        }
+        let height = block.header.height;
+        let height_key = height.to_le_bytes();
+        let block_bytes = bincode::serialize(block)
+            .map_err(|e| LedgerError::Internal(format!("serialize block: {e}")))?;
+        let hash_key = block.hash().0;
+
+        // Apply mutations + indexes inside a single write transaction.
         let db = self.db.read();
         let tx = db
             .begin_write()
             .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
         {
+            // -- UTXO mutations --
             let mut utxo_table = tx
                 .open_table(UTXO_TABLE)
                 .map_err(|e| LedgerError::Internal(format!("redb open utxos: {e}")))?;
@@ -217,7 +243,7 @@ impl Ledger for PersistentLedger {
                     .map_err(|e| LedgerError::Internal(format!("redb insert utxo: {e}")))?;
             }
 
-            // Update head.
+            // -- Head --
             let head_bytes = bincode::serialize(&post_head)
                 .map_err(|e| LedgerError::Internal(format!("serialize head: {e}")))?;
             let mut head_table = tx
@@ -226,6 +252,67 @@ impl Ledger for PersistentLedger {
             head_table
                 .insert(Self::HEAD_KEY, head_bytes.as_slice())
                 .map_err(|e| LedgerError::Internal(format!("redb insert head: {e}")))?;
+
+            // -- Block indexes --
+            let mut blocks_table = tx
+                .open_table(BLOCKS_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("redb open blocks: {e}")))?;
+            blocks_table
+                .insert(height_key.as_slice(), block_bytes.as_slice())
+                .map_err(|e| LedgerError::Internal(format!("redb insert block: {e}")))?;
+
+            let mut block_hash_table = tx
+                .open_table(BLOCK_HASH_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("redb open block_hashes: {e}")))?;
+            block_hash_table
+                .insert(hash_key.as_slice(), height_key.as_slice())
+                .map_err(|e| LedgerError::Internal(format!("redb insert block_hash: {e}")))?;
+
+            // -- Tx + address indexes --
+            let mut tx_index_table = tx
+                .open_table(TX_INDEX_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("redb open tx_index: {e}")))?;
+            let mut addr_tx_table = tx
+                .open_table(ADDR_TX_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("redb open addr_txs: {e}")))?;
+
+            for (tx_idx, tx) in block.txs.iter().enumerate() {
+                let txid = tx.id();
+                let tx_idx_val = bincode::serialize(&(height, tx_idx))
+                    .map_err(|e| LedgerError::Internal(format!("serialize tx_index: {e}")))?;
+                tx_index_table
+                    .insert(txid.0.as_slice(), tx_idx_val.as_slice())
+                    .map_err(|e| LedgerError::Internal(format!("redb insert tx_index: {e}")))?;
+
+                let mut addrs = HashSet::new();
+                for input in &tx.inputs {
+                    let u = Utxo { tx: input.prev_tx, idx: input.prev_idx };
+                    if let Some(entry) = consumed_owners.get(&u) {
+                        addrs.insert(entry.owner);
+                    }
+                }
+                for out in &tx.outputs {
+                    addrs.insert(out.owner);
+                }
+                for addr in addrs {
+                    let key = addr.0.as_slice();
+                    let mut vec: Vec<(u64, usize)> = {
+                        let existing = addr_tx_table.get(key).ok().flatten();
+                        if let Some(bytes) = existing {
+                            bincode::deserialize(bytes.value())
+                                .map_err(|e| LedgerError::Internal(format!("deserialize addr_tx: {e}")))?
+                        } else {
+                            Vec::new()
+                        }
+                    };
+                    vec.push((height, tx_idx));
+                    let bytes = bincode::serialize(&vec)
+                        .map_err(|e| LedgerError::Internal(format!("serialize addr_tx: {e}")))?;
+                    addr_tx_table
+                        .insert(key, bytes.as_slice())
+                        .map_err(|e| LedgerError::Internal(format!("redb insert addr_tx: {e}")))?;
+                }
+            }
         }
         tx.commit()
             .map_err(|e| LedgerError::Internal(format!("redb commit: {e}")))?;
@@ -275,8 +362,115 @@ impl Ledger for PersistentLedger {
         self.read_head().map(|h| h.height).unwrap_or(0)
     }
 
+    fn tip_hash(&self) -> Hash {
+        self.read_head().map(|h| h.tip_hash).unwrap_or_default()
+    }
+
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
         self.read_utxo(utxo)
+    }
+
+    fn live_utxos(&self) -> Result<Vec<(Utxo, UtxoEntry)>, LedgerError> {
+        self.all_utxos()
+    }
+
+    // -- Explorer indexes (PersistentLedger) --------------------------------
+
+    fn index_block(&self, _block: &Block) -> Result<(), LedgerError> {
+        // apply_block already indexes; no-op.
+        Ok(())
+    }
+
+    fn block_by_height(&self, height: u64) -> Option<Arc<Block>> {
+        let db = self.db.read();
+        let tx = db.begin_read().ok()?;
+        let table = tx.open_table(BLOCKS_TABLE).ok()?;
+        let key = height.to_le_bytes();
+        let bytes = table.get(key.as_slice()).ok()??;
+        bincode::deserialize(bytes.value()).ok().map(Arc::new)
+    }
+
+    fn block_by_hash(&self, hash: &Hash) -> Option<Arc<Block>> {
+        let db = self.db.read();
+        let tx = db.begin_read().ok()?;
+        let hash_table = tx.open_table(BLOCK_HASH_TABLE).ok()?;
+        let height_bytes = hash_table.get(hash.0.as_slice()).ok()??;
+        let height = u64::from_le_bytes(height_bytes.value().try_into().ok()?);
+        drop(hash_table);
+        drop(tx);
+        self.block_by_height(height)
+    }
+
+    fn recent_blocks(&self, n: usize) -> Vec<Arc<Block>> {
+        let height = self.height();
+        let mut out = Vec::with_capacity(n);
+        for h in (0..=height).rev().take(n) {
+            if let Some(b) = self.block_by_height(h) {
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    fn tx_by_id(&self, txid: &Hash) -> Option<(Arc<Block>, usize)> {
+        let db = self.db.read();
+        let tx = db.begin_read().ok()?;
+        let table = tx.open_table(TX_INDEX_TABLE).ok()?;
+        let bytes = table.get(txid.0.as_slice()).ok()??;
+        let (height, tx_idx): (u64, usize) = bincode::deserialize(bytes.value()).ok()?;
+        drop(table);
+        drop(tx);
+        self.block_by_height(height).map(|b| (b, tx_idx))
+    }
+
+    fn address_txs(
+        &self,
+        address: &Address,
+        limit: usize,
+        offset: usize,
+    ) -> Vec<(Arc<Block>, usize)> {
+        let db = self.db.read();
+        let tx = match db.begin_read() {
+            Ok(t) => t,
+            Err(_) => return Vec::new(),
+        };
+        let table = match tx.open_table(ADDR_TX_TABLE) {
+            Ok(t) => t,
+            Err(_) => return Vec::new(),
+        };
+        let bytes = match table.get(address.0.as_slice()) {
+            Ok(Some(v)) => v,
+            _ => return Vec::new(),
+        };
+        let vec: Vec<(u64, usize)> = match bincode::deserialize(bytes.value()) {
+            Ok(v) => v,
+            Err(_) => return Vec::new(),
+        };
+        vec.into_iter()
+            .rev()
+            .skip(offset)
+            .take(limit)
+            .filter_map(|(h, i)| self.block_by_height(h).map(|b| (b, i)))
+            .collect()
+    }
+
+    fn address_tx_count(&self, address: &Address) -> usize {
+        let db = self.db.read();
+        let tx = match db.begin_read() {
+            Ok(t) => t,
+            Err(_) => return 0,
+        };
+        let table = match tx.open_table(ADDR_TX_TABLE) {
+            Ok(t) => t,
+            Err(_) => return 0,
+        };
+        match table.get(address.0.as_slice()) {
+            Ok(Some(v)) => {
+                let vec: Vec<(u64, usize)> = bincode::deserialize(v.value()).unwrap_or_default();
+                vec.len()
+            }
+            _ => 0,
+        }
     }
 }
 
@@ -287,8 +481,7 @@ impl Ledger for PersistentLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zekko_types::{Address, BlockHeader, Tx, TxIn, TxOut};
-
+    use zekko_types::{Address, Amount, BlockHeader, Tx, TxKind, TxOut};
     fn temp_db() -> (Arc<PersistentLedger>, std::path::PathBuf) {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -350,6 +543,7 @@ mod tests {
         assert_ne!(root, Hash::ZERO);
         assert_eq!(ledger.height(), 0);
         assert_eq!(ledger.total_issued(), crate::GENESIS_REWARD_ZEK);
+        assert_eq!(ledger.tip_hash(), block.hash());
 
         // Drop the ledger to release the file lock before reopening.
         drop(ledger);
@@ -358,6 +552,7 @@ mod tests {
         let reopened = PersistentLedger::open(&path).unwrap();
         assert_eq!(reopened.height(), 0);
         assert_eq!(reopened.total_issued(), crate::GENESIS_REWARD_ZEK);
+        assert_eq!(reopened.tip_hash(), block.hash());
     }
 
     #[test]

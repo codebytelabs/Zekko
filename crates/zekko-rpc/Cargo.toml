@@ -16,6 +16,8 @@ path = "src/lib.rs"
 zekko-types   = { workspace = true }
 zekko-ledger  = { workspace = true }
 zekko-mempool = { workspace = true }
+zekko-crypto  = { workspace = true }
+zekko-sdk     = { workspace = true }
 serde         = { workspace = true }
 serde_json    = { workspace = true }
 bincode       = { workspace = true }
@@ -27,6 +29,7 @@ axum          = { workspace = true }
 tower-http    = { workspace = true }
 reqwest       = { workspace = true }
 hex           = { workspace = true }
+tiny-bip39    = "1"
 
 [dev-dependencies]
 tokio = { workspace = true }

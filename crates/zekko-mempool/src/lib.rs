@@ -280,6 +280,16 @@ impl InMemoryPlainMempool {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
+
+    /// Snapshot all currently pending plaintext transactions.
+    pub fn snapshot(&self) -> Vec<Tx> {
+        self.pending.iter().map(|entry| entry.value().clone()).collect()
+    }
+
+    /// Look up a pending transaction by its txid.
+    pub fn get_pending(&self, txid: &Hash) -> Option<Tx> {
+        self.pending.get(txid).map(|entry| entry.value().clone())
+    }
 }
 
 impl PlaintextMempool for InMemoryPlainMempool {

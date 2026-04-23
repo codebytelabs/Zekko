@@ -1,0 +1,34 @@
+{
+  "version": "0.1.0",
+  "description": "Zekko Wallet Snap for MetaMask",
+  "proposedName": "Zekko",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zekko/zekko-snap"
+  },
+  "source": {
+    "shasum": "UTjoivt8DMaMKtVIBH4m4S0phB1cVfMtbgiu85bxDNM=",
+    "location": {
+      "npm": {
+        "filePath": "dist/bundle.js",
+        "packageName": "zekko-snap",
+        "registry": "https://registry.npmjs.org/"
+      }
+    }
+  },
+  "initialPermissions": {
+    "snap_getBip32Entropy": [
+      {
+        "path": ["m", "44'", "1409'", "0'", "0'", "0'"],
+        "curve": "ed25519"
+      }
+    ],
+    "endowment:network-access": {},
+    "snap_dialog": {},
+    "snap_notify": {},
+    "snap_manageState": {},
+    "snap_getEntropy": {}
+  },
+  "platformVersion": "6.24.0",
+  "manifestVersion": "0.1"
+}

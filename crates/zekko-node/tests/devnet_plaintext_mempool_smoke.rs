@@ -27,6 +27,7 @@ fn vote_all(bft: &BftConsensus, height: u64, hash: Hash) {
     for voter in voters() {
         bft.register_prevote(Vote {
             height,
+            round: bft.round(),
             block_hash: Some(hash),
             voter,
             voting_power: VALIDATOR_POWER,
@@ -34,6 +35,7 @@ fn vote_all(bft: &BftConsensus, height: u64, hash: Hash) {
         .unwrap();
         bft.register_precommit(Vote {
             height,
+            round: bft.round(),
             block_hash: Some(hash),
             voter,
             voting_power: VALIDATOR_POWER,
@@ -51,7 +53,7 @@ async fn plaintext_mempool_smoke_with_rpc() {
         (vec![2u8; 32], VALIDATOR_POWER as u128),
         (vec![3u8; 32], VALIDATOR_POWER as u128),
     ]);
-    let bft = BftConsensus::new(ledger.clone(), validator_set);
+    let bft = BftConsensus::new(ledger.clone(), validator_set, None);
     let mempool = InMemoryPlainMempool::new();
 
     let network = InProcessNetwork::new();

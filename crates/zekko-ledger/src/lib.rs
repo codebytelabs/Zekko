@@ -26,8 +26,8 @@ use std::sync::Arc;
 use thiserror::Error;
 use tracing::{debug, warn};
 use zekko_types::{
-    Amount, Block, Hash, TxKind, Utxo, GENESIS_REWARD_ZEK, HALVING_INTERVAL, MAX_HALVINGS,
-    MAX_SUPPLY_ZEK,
+    Address, Amount, Block, Hash, TxKind, Utxo, GENESIS_REWARD_ZEK, HALVING_INTERVAL,
+    MAX_HALVINGS, MAX_SUPPLY_ZEK,
 };
 
 /// Errors emitted by the ledger.
@@ -171,8 +171,61 @@ pub trait Ledger: Send + Sync {
     /// Chain head height (0 when only the genesis block has been applied).
     fn height(&self) -> u64;
 
+    /// Hash of the latest applied block, or zero at genesis.
+    fn tip_hash(&self) -> Hash;
+
     /// Lookup a live UTXO.
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry>;
+
+    /// Snapshot the live UTXO set.
+    fn live_utxos(&self) -> Result<Vec<(Utxo, UtxoEntry)>, LedgerError>;
+
+    // -----------------------------------------------------------------------
+    // Explorer indexes (optional — default to no-op so InMemoryLedger and
+    // early PersistentLedger impls compile).
+    // -----------------------------------------------------------------------
+
+    /// Store a block in the ledger index. Called by the node on successful
+    /// application so RPC layers can query it later.
+    fn index_block(&self, _block: &Block) -> Result<(), LedgerError> {
+        Ok(())
+    }
+
+    /// Retrieve a full block by its height. Returns `None` if not indexed.
+    fn block_by_height(&self, _height: u64) -> Option<Arc<Block>> {
+        None
+    }
+
+    /// Retrieve a block by its hash. Returns `None` if not indexed.
+    fn block_by_hash(&self, _hash: &Hash) -> Option<Arc<Block>> {
+        None
+    }
+
+    /// Fetch the last `n` blocks in descending height order.
+    fn recent_blocks(&self, _n: usize) -> Vec<Arc<Block>> {
+        Vec::new()
+    }
+
+    /// Retrieve a transaction by its txid. Returns the block it was mined in
+    /// and its index within that block.
+    fn tx_by_id(&self, _txid: &Hash) -> Option<(Arc<Block>, usize)> {
+        None
+    }
+
+    /// Retrieve all transactions involving `address`, most recent first.
+    fn address_txs(
+        &self,
+        _address: &Address,
+        _limit: usize,
+        _offset: usize,
+    ) -> Vec<(Arc<Block>, usize)> {
+        Vec::new()
+    }
+
+    /// Number of transactions recorded for an address.
+    fn address_tx_count(&self, _address: &Address) -> usize {
+        0
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +240,15 @@ pub struct InMemoryLedger {
     utxos: DashMap<Utxo, UtxoEntry>,
     /// Chain metadata (head height + cumulative issuance + current state root).
     head: RwLock<Head>,
+    // Explorer indexes (optional — maintained on best-effort basis).
+    /// Blocks keyed by height.
+    blocks_by_height: DashMap<u64, Arc<Block>>,
+    /// Height keyed by block hash.
+    blocks_by_hash: DashMap<Hash, u64>,
+    /// Transaction id → (block, tx_index_in_block).
+    tx_index: DashMap<Hash, (Arc<Block>, usize)>,
+    /// Address → list of (block, tx_index_in_block) descending by height.
+    address_tx_index: DashMap<Address, Vec<(Arc<Block>, usize)>>,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -194,6 +256,7 @@ struct Head {
     height: u64,
     total_issued: u128,
     state_root: Hash,
+    tip_hash: Hash,
 }
 
 impl InMemoryLedger {
@@ -381,6 +444,7 @@ fn validate_and_delta(
         height: block.header.height,
         total_issued: next_total,
         state_root: Hash::ZERO, // computed separately
+        tip_hash: Hash::ZERO,
     };
     Ok(BlockDelta {
         post_head,
@@ -409,7 +473,50 @@ impl Ledger for InMemoryLedger {
             created,
         } = self.validate_and_delta_in_memory(block, &head, &self.utxos)?;
 
-        // Apply mutations.
+        // ---- Explorer indexes (snapshot BEFORE mutating UTXO set) ----
+        let block_arc = Arc::new(block.clone());
+
+        // Resolve owners of consumed outputs while they still live in the map.
+        let mut consumed_owners = std::collections::HashMap::<Utxo, UtxoEntry>::new();
+        for u in &consumed {
+            if let Some(entry) = self.utxos.get(u).map(|e| e.value().clone()) {
+                consumed_owners.insert(*u, entry);
+            }
+        }
+
+        // Index transactions and addresses.
+        for (tx_idx, tx) in block.txs.iter().enumerate() {
+            let txid = tx.id();
+            self.tx_index
+                .insert(txid, (block_arc.clone(), tx_idx));
+
+            let mut addrs = HashSet::new();
+            for input in &tx.inputs {
+                let u = Utxo {
+                    tx: input.prev_tx,
+                    idx: input.prev_idx,
+                };
+                if let Some(entry) = consumed_owners.get(&u) {
+                    addrs.insert(entry.owner);
+                }
+            }
+            for out in &tx.outputs {
+                addrs.insert(out.owner);
+            }
+            for addr in addrs {
+                self.address_tx_index
+                    .entry(addr)
+                    .and_modify(|v| v.push((block_arc.clone(), tx_idx)))
+                    .or_insert_with(|| vec![(block_arc.clone(), tx_idx)]);
+            }
+        }
+
+        self.blocks_by_height
+            .insert(block.header.height, block_arc.clone());
+        self.blocks_by_hash
+            .insert(block.hash(), block.header.height);
+
+        // ---- Apply UTXO mutations ----
         for u in consumed {
             self.utxos.remove(&u);
         }
@@ -418,6 +525,7 @@ impl Ledger for InMemoryLedger {
         }
 
         post_head.state_root = self.recompute_root(&post_head);
+        post_head.tip_hash = block.hash();
         let root = post_head.state_root;
 
         *self.head.write() = post_head;
@@ -476,8 +584,80 @@ impl Ledger for InMemoryLedger {
         self.head.read().height
     }
 
+    fn tip_hash(&self) -> Hash {
+        self.head.read().tip_hash
+    }
+
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
         self.utxos.get(utxo).map(|e| e.value().clone())
+    }
+
+    fn live_utxos(&self) -> Result<Vec<(Utxo, UtxoEntry)>, LedgerError> {
+        Ok(self
+            .utxos
+            .iter()
+            .map(|entry| (*entry.key(), entry.value().clone()))
+            .collect())
+    }
+
+    // -- Explorer indexes (InMemoryLedger) --------------------------------
+
+    fn index_block(&self, block: &Block) -> Result<(), LedgerError> {
+        // apply_block already indexes; this is a no-op for in-memory.
+        let _ = block;
+        Ok(())
+    }
+
+    fn block_by_height(&self, height: u64) -> Option<Arc<Block>> {
+        self.blocks_by_height.get(&height).map(|e| e.value().clone())
+    }
+
+    fn block_by_hash(&self, hash: &Hash) -> Option<Arc<Block>> {
+        self.blocks_by_hash
+            .get(hash)
+            .and_then(|e| self.blocks_by_height.get(e.value()).map(|b| b.value().clone()))
+    }
+
+    fn recent_blocks(&self, n: usize) -> Vec<Arc<Block>> {
+        let height = self.height();
+        let mut out = Vec::with_capacity(n);
+        for h in (0..=height).rev().take(n) {
+            if let Some(b) = self.block_by_height(h) {
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    fn tx_by_id(&self, txid: &Hash) -> Option<(Arc<Block>, usize)> {
+        self.tx_index.get(txid).map(|e| e.value().clone())
+    }
+
+    fn address_txs(
+        &self,
+        address: &Address,
+        limit: usize,
+        offset: usize,
+    ) -> Vec<(Arc<Block>, usize)> {
+        self.address_tx_index
+            .get(address)
+            .map(|e| {
+                let vec = e.value();
+                vec.iter()
+                    .rev()
+                    .skip(offset)
+                    .take(limit)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn address_tx_count(&self, address: &Address) -> usize {
+        self.address_tx_index
+            .get(address)
+            .map(|e| e.value().len())
+            .unwrap_or(0)
     }
 }
 
@@ -583,6 +763,7 @@ mod tests {
         assert_ne!(root, Hash::ZERO);
         assert_eq!(ledger.height(), 0);
         assert_eq!(ledger.total_issued(), GENESIS_REWARD_ZEK);
+        assert_eq!(ledger.tip_hash(), block.hash());
     }
 
     #[test]
@@ -668,9 +849,15 @@ mod tests {
         assert_eq!(ledger.state_root(), Hash::ZERO, "preview must be pure");
         assert_eq!(ledger.height(), 0);
         assert_eq!(ledger.total_issued(), 0);
+        assert_eq!(
+            ledger.tip_hash(),
+            Hash::ZERO,
+            "preview must not set tip hash"
+        );
 
         let applied = ledger.apply_block(&block).unwrap();
         assert_eq!(previewed, applied, "preview root must equal apply root");
+        assert_eq!(ledger.tip_hash(), block.hash());
     }
 
     // --- Regression: legit same-block spend from the coinbase ----------------

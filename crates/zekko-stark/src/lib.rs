@@ -206,6 +206,43 @@ pub mod winterfell_backend {
     }
 }
 
+/// Placeholder module for the SP1 back-end (S5). When the feature is
+/// enabled, a real `Sp1Prover` is compiled here.
+#[cfg(feature = "sp1-backend")]
+pub mod sp1_backend {
+    //! SP1-backed prover (to be implemented in a future sprint;
+    //! see `SPRINT_PLAN.md` S5). Compiled only with `--features sp1-backend`.
+    use super::*;
+
+    /// Placeholder type so downstream crates can `use`-path compile-check.
+    #[derive(Debug, Default)]
+    pub struct Sp1Prover;
+
+    impl Prover for Sp1Prover {
+        fn scheme(&self) -> &'static str {
+            "sp1-stark"
+        }
+
+        fn prove(&self, _stmt: &Statement, _witness: &Witness) -> Result<Proof, ProofError> {
+            Err(ProofError::Prover(
+                "SP1 backend not yet wired — enable this feature once the SP1 SDK is integrated".into(),
+            ))
+        }
+    }
+
+    impl Verifier for Sp1Prover {
+        fn scheme(&self) -> &'static str {
+            "sp1-stark"
+        }
+
+        fn verify(&self, _stmt: &Statement, _proof: &Proof) -> Result<(), ProofError> {
+            Err(ProofError::Prover(
+                "SP1 backend not yet wired".into(),
+            ))
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

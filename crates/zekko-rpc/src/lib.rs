@@ -15,6 +15,8 @@
 //! | `utxo`              | `{"txid": "hex", "idx": u32}`       | `UtxoInfo`            |
 //! | `block_reward`      | `{"height": u64}`                   | `{"height", "reward_zek"}` |
 //! | `submit_tx`         | `{"tx_hex": "hex-encoded bincode"}` | `{"tx_id": "hex"}`    |
+//! | `bip39_from_seed`   | `{"seed_hex": "64-char hex"}`       | `{"mnemonic": "..."}` |
+//! | `bip39_to_seed`     | `{"mnemonic": "24 words"}`          | `{"seed_hex": "..."}` |
 //!
 //! Error codes follow the JSON-RPC 2.0 spec:
 //! `-32600` invalid request, `-32601` method not found,
@@ -31,14 +33,18 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use tower_http::cors::{Any, CorsLayer};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use thiserror::Error;
-use tracing::{info, instrument};
-use zekko_ledger::{InMemoryLedger, Ledger, UtxoEntry};
+use tracing::{info, instrument, warn};
+use zekko_crypto::signing::Keypair;
+use zekko_ledger::{Ledger, UtxoEntry};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
-use zekko_types::{Hash, Tx, Utxo};
+use zekko_types::{Address, Amount, Block, Hash, Tx, TxIn, TxKind, TxOut, Utxo, ZEK_PER_ZKO};
 
 // ---------------------------------------------------------------------------
 // JSON-RPC 2.0 wire types
@@ -71,7 +77,7 @@ struct JsonRpcError {
 }
 
 /// Error object inside a JSON-RPC error response.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct JsonRpcErrorObj {
     code: i32,
     message: String,
@@ -218,6 +224,110 @@ pub struct UtxoInfo {
     pub height: u64,
 }
 
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ pub struct BalanceInfo {
+     pub address: String,
+     pub address_hex: String,
+     pub balance_zek: String,
+     pub utxo_count: usize,
+ }
+
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ pub struct OwnedUtxoInfo {
+     pub txid: String,
+     pub idx: u32,
+     pub owner: String,
+     pub owner_hex: String,
+     pub value_zek: String,
+     pub height: u64,
+ }
+
+ const DEVNET_FAUCET_ADDRESS: Address = Address([42u8; 20]);
+
+/// Devnet faucet rate-limit defaults. The faucet is infinitely funded by
+/// coinbase rewards, so we rely on these caps to prevent accidental /
+/// adversarial supply drain via an unauthenticated RPC.
+const FAUCET_MAX_PER_REQUEST_ZEK: u128 = 10_000 * ZEK_PER_ZKO;
+const FAUCET_MAX_PER_ADDRESS_WINDOW_ZEK: u128 = 10_000 * ZEK_PER_ZKO;
+const FAUCET_MAX_PER_BLOCK_ZEK: u128 = 1_000_000 * ZEK_PER_ZKO;
+const FAUCET_WINDOW: Duration = Duration::from_secs(3600);
+
+/// Per-address and global counters for the devnet faucet. Backed by `Mutex`
+/// because RPC handlers are called from multiple tasks.
+#[derive(Debug, Default)]
+struct FaucetLimiter {
+    per_address: Mutex<HashMap<Address, (Instant, u128)>>,
+    global: Mutex<(u64, u128)>,
+}
+
+impl FaucetLimiter {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Reserve `amount` against the per-address and per-block caps. Rejects
+    /// the request (without mutating state) when any cap would be exceeded.
+    fn try_reserve(&self, who: Address, amount: u128, height: u64) -> Result<(), RpcError> {
+        if amount == 0 {
+            return Err(RpcError::BadRequest(
+                "amount_zek must be greater than zero".into(),
+            ));
+        }
+        if amount > FAUCET_MAX_PER_REQUEST_ZEK {
+            return Err(RpcError::BadRequest(format!(
+                "faucet request exceeds per-request cap of {} zek",
+                FAUCET_MAX_PER_REQUEST_ZEK
+            )));
+        }
+
+        let mut per_addr = self
+            .per_address
+            .lock()
+            .map_err(|_| RpcError::Internal("faucet limiter poisoned".into()))?;
+        let mut global = self
+            .global
+            .lock()
+            .map_err(|_| RpcError::Internal("faucet limiter poisoned".into()))?;
+
+        // Roll the global counter forward if we've moved to a new block.
+        if global.0 != height {
+            *global = (height, 0);
+        }
+        let new_global = global
+            .1
+            .checked_add(amount)
+            .ok_or_else(|| RpcError::Internal("faucet global counter overflow".into()))?;
+        if new_global > FAUCET_MAX_PER_BLOCK_ZEK {
+            return Err(RpcError::BadRequest(format!(
+                "faucet per-block cap reached ({} zek)",
+                FAUCET_MAX_PER_BLOCK_ZEK
+            )));
+        }
+
+        let now = Instant::now();
+        let entry = per_addr
+            .entry(who)
+            .or_insert_with(|| (now, 0u128));
+        if now.duration_since(entry.0) >= FAUCET_WINDOW {
+            *entry = (now, 0);
+        }
+        let new_addr_total = entry
+            .1
+            .checked_add(amount)
+            .ok_or_else(|| RpcError::Internal("faucet per-address counter overflow".into()))?;
+        if new_addr_total > FAUCET_MAX_PER_ADDRESS_WINDOW_ZEK {
+            return Err(RpcError::BadRequest(format!(
+                "faucet per-address hourly cap reached ({} zek)",
+                FAUCET_MAX_PER_ADDRESS_WINDOW_ZEK
+            )));
+        }
+
+        entry.1 = new_addr_total;
+        global.1 = new_global;
+        Ok(())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Server
 // ---------------------------------------------------------------------------
@@ -225,14 +335,15 @@ pub struct UtxoInfo {
 /// Injected application state for the HTTP handlers.
 #[derive(Clone)]
 struct AppState {
-    ledger: Arc<InMemoryLedger>,
+    ledger: Arc<dyn Ledger>,
     mempool: Arc<InMemoryPlainMempool>,
     network: String,
+    faucet: Arc<FaucetLimiter>,
 }
 
 /// Build the axum `Router` without binding to a socket (useful for tests).
 pub fn build_router(
-    ledger: Arc<InMemoryLedger>,
+    ledger: Arc<dyn Ledger>,
     mempool: Arc<InMemoryPlainMempool>,
     network: impl Into<String>,
 ) -> Router {
@@ -240,9 +351,15 @@ pub fn build_router(
         ledger,
         mempool,
         network: network.into(),
+        faucet: Arc::new(FaucetLimiter::new()),
     };
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([axum::http::Method::POST])
+        .allow_headers([axum::http::header::CONTENT_TYPE]);
     Router::new()
         .route("/", post(rpc_dispatch))
+        .layer(cors)
         .with_state(state)
 }
 
@@ -263,7 +380,7 @@ pub type ServeHandle = tokio::task::JoinHandle<()>;
 /// or `is_err()`, so the node supervisor can react instead of silently losing
 /// its RPC surface.
 pub async fn serve(
-    ledger: Arc<InMemoryLedger>,
+    ledger: Arc<dyn Ledger>,
     mempool: Arc<InMemoryPlainMempool>,
     network: impl Into<String>,
     bind: SocketAddr,
@@ -309,8 +426,30 @@ async fn rpc_dispatch(
         "info" => handle_info(&state),
         "tip" => handle_tip(&state),
         "utxo" => handle_utxo(&state, body.params),
+        "balance" => handle_balance(&state, body.params),
+        "list_utxos" => handle_list_utxos(&state, body.params),
         "block_reward" => handle_block_reward(&state, body.params),
+        "devnet_faucet" => handle_devnet_faucet(&state, body.params),
+        "devnet_transfer" => handle_devnet_transfer(&state, body.params),
+        "devnet_derive_address" => handle_devnet_derive_address(body.params),
+        "bip39_from_seed" => handle_bip39_from_seed(body.params),
+        "bip39_to_seed" => handle_bip39_to_seed(body.params),
         "submit_tx" => handle_submit_tx(&state, body.params),
+        "block_by_height" => handle_block_by_height(&state, body.params),
+        "block_by_hash" => handle_block_by_hash(&state, body.params),
+        "recent_blocks" => handle_recent_blocks(&state, body.params),
+        "get_tx" => handle_get_tx(&state, body.params),
+        "mempool_pending" => handle_mempool_pending(&state),
+        "address_txs" => handle_address_txs(&state, body.params),
+        "stats" => handle_stats(&state),
+        // Ethereum shim methods for MetaMask compatibility
+        "eth_chainId" => Ok(serde_json::Value::String("0x6809".into())),
+        "eth_blockNumber" => Ok(serde_json::Value::String(format!("0x{:x}", state.ledger.height()))),
+        "eth_getBalance" => handle_eth_get_balance(&state, body.params),
+        "eth_sendRawTransaction" => handle_submit_tx(&state, body.params),
+        "net_version" => Ok(serde_json::Value::String("26657".into())),
+        "eth_gasPrice" => Ok(serde_json::Value::String("0x0".into())),
+        "eth_getBlockByNumber" => handle_eth_get_block_by_number(&state, body.params),
         _ => {
             return JsonRpcResponse::Err(JsonRpcError {
                 jsonrpc: "2.0",
@@ -404,7 +543,396 @@ fn handle_block_reward(
     }))
 }
 
-fn handle_submit_tx(
+ fn parse_address(raw: &str) -> Result<Address, RpcError> {
+     let trimmed = raw
+         .strip_prefix("zk1")
+         .or_else(|| raw.strip_prefix("0x"))
+         .unwrap_or(raw);
+     let bytes = hex::decode(trimmed)
+         .map_err(|e| RpcError::BadRequest(format!("invalid address hex: {e}")))?;
+     let arr: [u8; 20] = bytes
+         .as_slice()
+         .try_into()
+         .map_err(|_| RpcError::BadRequest("address must be 20 bytes".into()))?;
+     Ok(Address(arr))
+ }
+
+ fn parse_address_param(params: &serde_json::Value, key: &str) -> Result<Address, RpcError> {
+     let raw = params
+         .get(key)
+         .and_then(|v| v.as_str())
+         .ok_or_else(|| RpcError::BadRequest(format!("missing param: {key}")))?;
+     parse_address(raw)
+ }
+
+ fn parse_amount_zek_param(
+     params: &serde_json::Value,
+     key: &str,
+     default: u128,
+ ) -> Result<u128, RpcError> {
+     match params.get(key) {
+         None => Ok(default),
+         Some(value) => {
+             if let Some(raw) = value.as_str() {
+                 raw.parse::<u128>()
+                     .map_err(|e| RpcError::BadRequest(format!("invalid {key}: {e}")))
+             } else if let Some(raw) = value.as_u64() {
+                 Ok(u128::from(raw))
+             } else {
+                 Err(RpcError::BadRequest(format!(
+                     "{key} must be a string or integer"
+                 )))
+             }
+         }
+     }
+ }
+
+ fn pending_spends(state: &AppState) -> HashSet<Utxo> {
+     state
+         .mempool
+         .snapshot()
+         .into_iter()
+         .flat_map(|tx| {
+             tx.inputs.into_iter().map(|input| Utxo {
+                 tx: input.prev_tx,
+                 idx: input.prev_idx,
+             })
+         })
+         .collect()
+ }
+
+ fn spendable_utxos_for(
+     state: &AppState,
+     address: Address,
+ ) -> Result<Vec<(Utxo, UtxoEntry)>, RpcError> {
+     let locked = pending_spends(state);
+     let mut utxos = state
+         .ledger
+         .live_utxos()
+         .map_err(|e| RpcError::Internal(format!("live_utxos: {e}")))?;
+     utxos.retain(|(utxo, entry)| entry.owner == address && !locked.contains(utxo));
+     utxos.sort_by(|a, b| {
+         a.1.height
+             .cmp(&b.1.height)
+             .then_with(|| a.0.tx.0.cmp(&b.0.tx.0))
+             .then_with(|| a.0.idx.cmp(&b.0.idx))
+     });
+     Ok(utxos)
+ }
+
+ fn sum_utxo_values(utxos: &[(Utxo, UtxoEntry)]) -> Result<u128, RpcError> {
+     utxos.iter().try_fold(0u128, |acc, (_, entry)| {
+         acc.checked_add(entry.value.0)
+             .ok_or_else(|| RpcError::Internal("balance overflow".into()))
+     })
+ }
+
+ fn build_transfer_tx(
+     state: &AppState,
+     from: Address,
+     to: Address,
+     amount_zek: u128,
+     fee_zek: u128,
+ ) -> Result<Tx, RpcError> {
+     if amount_zek == 0 {
+         return Err(RpcError::BadRequest("amount_zek must be greater than zero".into()));
+     }
+     let required = amount_zek
+         .checked_add(fee_zek)
+         .ok_or_else(|| RpcError::Internal("amount overflow".into()))?;
+     let mut selected = Vec::<(Utxo, UtxoEntry)>::new();
+     let mut total_in = 0u128;
+     for (utxo, entry) in spendable_utxos_for(state, from)? {
+         total_in = total_in
+             .checked_add(entry.value.0)
+             .ok_or_else(|| RpcError::Internal("input sum overflow".into()))?;
+         selected.push((utxo, entry));
+         if total_in >= required {
+             break;
+         }
+     }
+     if total_in < required {
+         return Err(RpcError::BadRequest("insufficient funds".into()));
+     }
+     let mut outputs = vec![TxOut {
+         owner: to,
+         value: Amount::from_zek(amount_zek),
+     }];
+     let change = total_in - required;
+     if change > 0 {
+         outputs.push(TxOut {
+             owner: from,
+             value: Amount::from_zek(change),
+         });
+     }
+     Ok(Tx {
+         version: 1,
+         kind: TxKind::Transfer,
+         inputs: selected
+             .iter()
+             .map(|(utxo, _)| TxIn {
+                 prev_tx: utxo.tx,
+                 prev_idx: utxo.idx,
+                 signature: vec![],
+             })
+             .collect(),
+         outputs,
+         fee: Amount::from_zek(fee_zek),
+         valid_until: state.ledger.height().saturating_add(1000),
+     })
+ }
+
+ fn handle_balance(
+     state: &AppState,
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     let address = parse_address_param(&params, "address")?;
+     let utxos = spendable_utxos_for(state, address)?;
+     let balance_zek = sum_utxo_values(&utxos)?;
+     serde_json::to_value(BalanceInfo {
+         address: address.to_string(),
+         address_hex: address.to_hex(),
+         balance_zek: balance_zek.to_string(),
+         utxo_count: utxos.len(),
+     })
+     .map_err(|e| RpcError::Internal(e.to_string()))
+ }
+
+ fn handle_eth_get_balance(
+     state: &AppState,
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     let address_str = if params.is_array() {
+         params.get(0).and_then(|v| v.as_str()).unwrap_or("")
+     } else {
+         params.get("address").and_then(|v| v.as_str()).unwrap_or("")
+     };
+     let address = parse_address(address_str)?;
+     let utxos = spendable_utxos_for(state, address)?;
+     let balance_zek = sum_utxo_values(&utxos)?;
+     // Zekko uses 18 decimals (identical to Ethereum). MetaMask configured with
+     // nativeCurrency.decimals = 18 therefore receives the raw zek value directly.
+     Ok(serde_json::Value::String(format!("0x{:x}", balance_zek)))
+ }
+
+ fn handle_eth_get_block_by_number(
+     state: &AppState,
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     // Params: ["latest" | "earliest" | "pending" | "0xN", false]
+     let tag = params
+         .get(0)
+         .and_then(|v| v.as_str())
+         .unwrap_or("latest");
+     let height = match tag {
+         "latest" => state.ledger.height(),
+         "earliest" | "pending" => 0,
+         _ => {
+             let hex = tag.strip_prefix("0x").unwrap_or(tag);
+             u64::from_str_radix(hex, 16).unwrap_or(state.ledger.height())
+         }
+     };
+
+     // Fetch the Zekko block at this height
+     let block = state
+         .ledger
+         .block_by_height(height)
+         .ok_or_else(|| RpcError::NotFound)?;
+
+     // Build a minimal Ethereum-format block
+     let hash = block.hash();
+     let parent_hash = if height == 0 {
+         Hash::default()
+     } else {
+         state
+             .ledger
+             .block_by_height(height - 1)
+             .map(|b| b.hash())
+             .unwrap_or_default()
+     };
+
+     let tx_hashes: Vec<String> = block
+         .txs
+         .iter()
+         .map(|tx| format!("0x{}", hex::encode(tx.id().0)))
+         .collect();
+
+     Ok(serde_json::json!({
+         "number": format!("0x{:x}", height),
+         "hash": format!("0x{}", hex::encode(hash.0)),
+         "parentHash": format!("0x{}", hex::encode(parent_hash.0)),
+         "nonce": "0x0",
+         "sha3Uncles": "0x0000000000000000000000000000000000000000000000000000000000000000",
+         "logsBloom": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+         "transactionsRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+         "stateRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+         "receiptsRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+         "miner": "0x0000000000000000000000000000000000000000",
+         "difficulty": "0x0",
+         "totalDifficulty": "0x0",
+         "extraData": "0x",
+         "size": "0x0",
+         "gasLimit": "0x0",
+         "gasUsed": "0x0",
+         "timestamp": format!("0x{:x}", block.header.timestamp),
+         "transactions": tx_hashes,
+         "uncles": [],
+     }))
+ }
+
+ fn handle_list_utxos(
+     state: &AppState,
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     let address = parse_address_param(&params, "address")?;
+     let utxos = spendable_utxos_for(state, address)?;
+     let payload: Vec<OwnedUtxoInfo> = utxos
+         .into_iter()
+         .map(|(utxo, entry)| OwnedUtxoInfo {
+             txid: utxo.tx.to_hex(),
+             idx: utxo.idx,
+             owner: entry.owner.to_string(),
+             owner_hex: entry.owner.to_hex(),
+             value_zek: entry.value.0.to_string(),
+             height: entry.height,
+         })
+         .collect();
+     serde_json::to_value(payload).map_err(|e| RpcError::Internal(e.to_string()))
+ }
+
+ fn handle_devnet_faucet(
+     state: &AppState,
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     let to = params
+         .get("to")
+         .or_else(|| params.get("address"))
+         .and_then(|v| v.as_str())
+         .ok_or_else(|| RpcError::BadRequest("missing param: to".into()))?;
+     let to = parse_address(to)?;
+     let amount_zek = parse_amount_zek_param(&params, "amount_zek", 1_000 * ZEK_PER_ZKO)?;
+
+     // Rate-limit *before* touching the mempool so rejected requests do not
+     // leave dangling txs pinned to an input.
+     state
+         .faucet
+         .try_reserve(to, amount_zek, state.ledger.height())?;
+
+     let tx = build_transfer_tx(state, DEVNET_FAUCET_ADDRESS, to, amount_zek, 0)?;
+     let id = state
+         .mempool
+         .submit(tx)
+         .map_err(|e| RpcError::Internal(format!("mempool submit: {e}")))?;
+     Ok(serde_json::json!({
+         "tx_id": id.to_hex(),
+         "from": DEVNET_FAUCET_ADDRESS.to_string(),
+         "from_hex": DEVNET_FAUCET_ADDRESS.to_hex(),
+         "to": to.to_string(),
+         "to_hex": to.to_hex(),
+         "amount_zek": amount_zek.to_string(),
+         "pending": state.mempool.pending(),
+     }))
+ }
+
+ /// Derive the canonical on-chain address for a 32-byte ed25519 seed. Used by
+ /// the browser wallet UI (which cannot replicate the Rust keygen in JS
+ /// without pulling in blake3 + ed25519 wasm). The seed never touches disk
+ /// and is only echoed in logs at `trace` level.
+ fn handle_devnet_derive_address(
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     let raw = params
+         .get("seed_hex")
+         .or_else(|| params.get("privkey_hex"))
+         .and_then(|v| v.as_str())
+         .ok_or_else(|| RpcError::BadRequest("missing param: seed_hex".into()))?;
+     let keypair = parse_privkey_hex(raw)?;
+     let addr = keypair.address();
+     let pk = keypair.verifying();
+     Ok(serde_json::json!({
+         "pubkey_hex": hex::encode(pk.to_bytes()),
+         "address": addr.to_string(),
+         "address_hex": addr.to_hex(),
+     }))
+ }
+
+ /// Parse a 32-byte hex-encoded secret seed into an `ed25519` keypair. Accepts
+ /// optional `0x` prefix. Does *not* log the key material.
+ fn parse_privkey_hex(raw: &str) -> Result<Keypair, RpcError> {
+     let trimmed = raw.strip_prefix("0x").unwrap_or(raw);
+     let bytes = hex::decode(trimmed)
+         .map_err(|_| RpcError::BadRequest("invalid privkey_hex: expected hex".into()))?;
+     let arr: [u8; 32] = bytes
+         .as_slice()
+         .try_into()
+         .map_err(|_| RpcError::BadRequest("privkey_hex must be 32 bytes (64 hex chars)".into()))?;
+     Ok(Keypair::from_seed(arr))
+ }
+
+ /// Sign every input in `tx` with `keypair`. Signatures cover the pre-signing
+ /// `tx.id()` digest, matching `zekko-sdk::TxBuilder::build_and_sign`.
+ fn sign_transfer_inputs(tx: &mut Tx, keypair: &Keypair) {
+     let msg = tx.id().0;
+     let sig = keypair.sign(&msg);
+     let sig_bytes = sig.to_bytes().to_vec();
+     for input in &mut tx.inputs {
+         input.signature = sig_bytes.clone();
+     }
+ }
+
+ fn handle_devnet_transfer(
+     state: &AppState,
+     params: serde_json::Value,
+ ) -> Result<serde_json::Value, RpcError> {
+     let from = parse_address_param(&params, "from")?;
+     let to = parse_address_param(&params, "to")?;
+     let amount_zek = parse_amount_zek_param(&params, "amount_zek", 0)?;
+     let fee_zek = parse_amount_zek_param(&params, "fee_zek", 0)?;
+
+     // Devnet-only authentication: the caller must supply the spending
+     // keypair so the server can (a) prove ownership of `from` and (b)
+     // populate input signatures. This closes the open-drain attack on
+     // unauthenticated `from` params.
+     let privkey_hex = params
+         .get("privkey_hex")
+         .or_else(|| params.get("seed_hex"))
+         .and_then(|v| v.as_str())
+         .ok_or_else(|| {
+             RpcError::BadRequest("missing param: privkey_hex (32-byte hex seed)".into())
+         })?;
+     let keypair = parse_privkey_hex(privkey_hex)?;
+     let derived = keypair.address();
+     if derived != from {
+         warn!(
+             target = "zekko-rpc",
+             expected = %from, derived = %derived,
+             "devnet_transfer: privkey does not own claimed from-address",
+         );
+         return Err(RpcError::BadRequest(
+             "privkey_hex does not derive to the supplied from-address".into(),
+         ));
+     }
+
+     let mut tx = build_transfer_tx(state, from, to, amount_zek, fee_zek)?;
+     sign_transfer_inputs(&mut tx, &keypair);
+
+     let id = state
+         .mempool
+         .submit(tx)
+         .map_err(|e| RpcError::Internal(format!("mempool submit: {e}")))?;
+     Ok(serde_json::json!({
+         "tx_id": id.to_hex(),
+         "from": from.to_string(),
+         "from_hex": from.to_hex(),
+         "to": to.to_string(),
+         "to_hex": to.to_hex(),
+         "amount_zek": amount_zek.to_string(),
+         "fee_zek": fee_zek.to_string(),
+         "pending": state.mempool.pending(),
+     }))
+ }
+
+ fn handle_submit_tx(
     state: &AppState,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, RpcError> {
@@ -423,6 +951,361 @@ fn handle_submit_tx(
     Ok(serde_json::json!({
         "tx_id": id.to_hex(),
         "pending": state.mempool.pending(),
+    }))
+}
+
+/// Convert a 32-byte hex seed to a BIP39 24-word mnemonic.
+fn handle_bip39_from_seed(
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let seed_hex = params
+        .get("seed_hex")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: seed_hex".into()))?;
+    let entropy = hex::decode(seed_hex)
+        .map_err(|e| RpcError::BadRequest(format!("invalid seed_hex: {e}")))?;
+    if entropy.len() != 32 {
+        return Err(RpcError::BadRequest(
+            "seed_hex must be exactly 32 bytes (64 hex chars)".into(),
+        ));
+    }
+    let mnemonic =
+        bip39::Mnemonic::from_entropy(&entropy, bip39::Language::English).map_err(|e| {
+            RpcError::Internal(format!("bip39 encode failed: {e}"))
+        })?;
+    Ok(serde_json::json!({"mnemonic": mnemonic.phrase()}))
+}
+
+/// Convert a BIP39 24-word mnemonic to a 32-byte hex seed.
+fn handle_bip39_to_seed(
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let phrase = params
+        .get("mnemonic")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: mnemonic".into()))?;
+    let mnemonic = bip39::Mnemonic::from_phrase(phrase, bip39::Language::English).map_err(|e| {
+        RpcError::BadRequest(format!("invalid mnemonic: {e}"))
+    })?;
+    let entropy = mnemonic.entropy();
+    Ok(serde_json::json!({"seed_hex": hex::encode(entropy)}))
+}
+
+// ---------------------------------------------------------------------------
+// Explorer helpers
+// ---------------------------------------------------------------------------
+
+fn parse_hash(raw: &str) -> Result<Hash, RpcError> {
+    let trimmed = raw.strip_prefix("0x").unwrap_or(raw);
+    let bytes = hex::decode(trimmed)
+        .map_err(|_| RpcError::BadRequest("invalid hash: expected hex".into()))?;
+    let arr: [u8; 32] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| RpcError::BadRequest("hash must be 32 bytes (64 hex chars)".into()))?;
+    Ok(Hash(arr))
+}
+
+fn format_block_light(block: &Block) -> serde_json::Value {
+    serde_json::json!({
+        "height": block.header.height,
+        "hash": block.hash().to_hex(),
+        "parent": block.header.parent.to_hex(),
+        "timestamp": block.header.timestamp,
+        "tx_count": block.txs.len(),
+        "state_root": block.header.state_root.to_hex(),
+        "txs_root": block.header.txs_root.to_hex(),
+        "validators_root": block.header.validators_root.to_hex(),
+        "proof_hash": block.header.proof_hash.to_hex(),
+    })
+}
+
+fn format_tx_summary(tx: &Tx, idx: usize) -> serde_json::Value {
+    serde_json::json!({
+        "tx_index": idx,
+        "txid": tx.id().to_hex(),
+        "version": tx.version,
+        "kind": format!("{:?}", tx.kind),
+        "input_count": tx.inputs.len(),
+        "output_count": tx.outputs.len(),
+        "fee_zek": tx.fee.0.to_string(),
+    })
+}
+
+fn format_block_full(block: &Block) -> serde_json::Value {
+    let txs: Vec<serde_json::Value> = block
+        .txs
+        .iter()
+        .enumerate()
+        .map(|(i, tx)| format_tx_summary(tx, i))
+        .collect();
+
+    serde_json::json!({
+        "header": {
+            "version": block.header.version,
+            "height": block.header.height,
+            "hash": block.hash().to_hex(),
+            "parent": block.header.parent.to_hex(),
+            "timestamp": block.header.timestamp,
+            "txs_root": block.header.txs_root.to_hex(),
+            "state_root": block.header.state_root.to_hex(),
+            "validators_root": block.header.validators_root.to_hex(),
+            "proof_hash": block.header.proof_hash.to_hex(),
+        },
+        "txs": txs,
+        "tx_count": block.txs.len(),
+    })
+}
+
+/// Resolve a spent UTXO by first checking the live set (for pending tx
+/// inputs) and falling back to the historical tx_index.
+fn resolve_input(state: &AppState, input: &TxIn) -> (Option<Address>, Option<u128>) {
+    let utxo = Utxo {
+        tx: input.prev_tx,
+        idx: input.prev_idx,
+    };
+    // 1. Still live (pending tx inputs).
+    if let Some(entry) = state.ledger.get_utxo(&utxo) {
+        return (Some(entry.owner), Some(entry.value.0));
+    }
+    // 2. Already spent — look up the originating tx in block history.
+    if let Some((block, tx_idx)) = state.ledger.tx_by_id(&input.prev_tx) {
+        if let Some(tx) = block.txs.get(tx_idx) {
+            if let Some(out) = tx.outputs.get(input.prev_idx as usize) {
+                return (Some(out.owner), Some(out.value.0));
+            }
+        }
+    }
+    (None, None)
+}
+
+fn format_tx_detail(
+    tx: &Tx,
+    state: &AppState,
+    block_height: Option<u64>,
+    block_hash: Option<String>,
+    tx_index: Option<usize>,
+    status: &str,
+) -> serde_json::Value {
+    let inputs: Vec<serde_json::Value> = tx
+        .inputs
+        .iter()
+        .map(|input| {
+            let (owner, value) = resolve_input(state, input);
+            serde_json::json!({
+                "prev_tx": input.prev_tx.to_hex(),
+                "prev_idx": input.prev_idx,
+                "owner": owner.map(|a| a.to_string()).unwrap_or_default(),
+                "owner_hex": owner.map(|a| a.to_hex()).unwrap_or_default(),
+                "value_zek": value.map(|v| v.to_string()).unwrap_or_default(),
+                "signature": hex::encode(&input.signature),
+            })
+        })
+        .collect();
+
+    let outputs: Vec<serde_json::Value> = tx
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(i, out)| {
+            serde_json::json!({
+                "idx": i,
+                "owner": out.owner.to_string(),
+                "owner_hex": out.owner.to_hex(),
+                "value_zek": out.value.0.to_string(),
+            })
+        })
+        .collect();
+
+    serde_json::json!({
+        "txid": tx.id().to_hex(),
+        "version": tx.version,
+        "kind": format!("{:?}", tx.kind),
+        "inputs": inputs,
+        "outputs": outputs,
+        "fee_zek": tx.fee.0.to_string(),
+        "valid_until": tx.valid_until,
+        "status": status,
+        "block_height": block_height,
+        "block_hash": block_hash,
+        "tx_index": tx_index,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Explorer RPC handlers
+// ---------------------------------------------------------------------------
+
+fn handle_block_by_height(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let height = params
+        .get("height")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| RpcError::BadRequest("missing param: height".into()))?;
+    state
+        .ledger
+        .block_by_height(height)
+        .map(|b| format_block_full(&b))
+        .ok_or_else(|| RpcError::BadRequest(format!("block {} not found", height)))
+}
+
+fn handle_block_by_hash(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let hash = params
+        .get("hash")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: hash".into()))?;
+    let hash = parse_hash(hash)?;
+    state
+        .ledger
+        .block_by_hash(&hash)
+        .map(|b| format_block_full(&b))
+        .ok_or_else(|| RpcError::BadRequest("block not found".into()))
+}
+
+fn handle_recent_blocks(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let n = params
+        .get("n")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(10)
+        .min(100) as usize;
+    let blocks = state.ledger.recent_blocks(n);
+    let items: Vec<serde_json::Value> = blocks.iter().map(|b| format_block_light(b)).collect();
+    Ok(serde_json::json!({ "items": items }))
+}
+
+fn handle_get_tx(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let txid = params
+        .get("txid")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: txid".into()))?;
+    let txid = parse_hash(txid)?;
+
+    // 1. Mempool (pending).
+    if let Some(tx) = state.mempool.get_pending(&txid) {
+        return Ok(format_tx_detail(&tx, state, None, None, None, "pending"));
+    }
+
+    // 2. Confirmed.
+    if let Some((block, tx_idx)) = state.ledger.tx_by_id(&txid) {
+        if let Some(tx) = block.txs.get(tx_idx) {
+            return Ok(format_tx_detail(
+                tx,
+                state,
+                Some(block.header.height),
+                Some(block.hash().to_hex()),
+                Some(tx_idx),
+                "confirmed",
+            ));
+        }
+    }
+
+    Err(RpcError::BadRequest("transaction not found".into()))
+}
+
+fn handle_mempool_pending(state: &AppState) -> Result<serde_json::Value, RpcError> {
+    let txs = state.mempool.snapshot();
+    let items: Vec<serde_json::Value> = txs
+        .into_iter()
+        .map(|tx| {
+            serde_json::json!({
+                "txid": tx.id().to_hex(),
+                "version": tx.version,
+                "kind": format!("{:?}", tx.kind),
+                "input_count": tx.inputs.len(),
+                "output_count": tx.outputs.len(),
+                "fee_zek": tx.fee.0.to_string(),
+                "valid_until": tx.valid_until,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "count": items.len(), "items": items }))
+}
+
+fn handle_address_txs(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    let address = parse_address_param(&params, "address")?;
+    let limit = params
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(20)
+        .min(100) as usize;
+    let offset = params
+        .get("offset")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as usize;
+
+    let total = state.ledger.address_tx_count(&address);
+    let txs = state.ledger.address_txs(&address, limit, offset);
+    let items: Vec<serde_json::Value> = txs
+        .into_iter()
+        .map(|(block, tx_idx)| {
+            let tx = &block.txs[tx_idx];
+            serde_json::json!({
+                "txid": tx.id().to_hex(),
+                "block_height": block.header.height,
+                "block_hash": block.hash().to_hex(),
+                "tx_index": tx_idx,
+                "kind": format!("{:?}", tx.kind),
+                "input_count": tx.inputs.len(),
+                "output_count": tx.outputs.len(),
+                "fee_zek": tx.fee.0.to_string(),
+                "timestamp": block.header.timestamp,
+            })
+        })
+        .collect();
+
+    Ok(serde_json::json!({
+        "address": address.to_string(),
+        "address_hex": address.to_hex(),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "items": items,
+    }))
+}
+
+fn handle_stats(state: &AppState) -> Result<serde_json::Value, RpcError> {
+    let height = state.ledger.height();
+    let total_issued = state.ledger.total_issued();
+    let supply_cap = state.ledger.supply_cap();
+    let mempool_size = state.mempool.pending();
+
+    // Approximate block time from the last 20 blocks.
+    let recent = state.ledger.recent_blocks(20);
+    let mut block_times = Vec::new();
+    for i in 1..recent.len() {
+        let curr = recent[i].header.timestamp;
+        let prev = recent[i - 1].header.timestamp;
+        if curr > prev {
+            block_times.push(curr - prev);
+        }
+    }
+    let avg_block_time_ms = if !block_times.is_empty() {
+        block_times.iter().sum::<u64>() / block_times.len() as u64
+    } else {
+        0
+    };
+
+    Ok(serde_json::json!({
+        "height": height,
+        "total_issued_zek": total_issued.to_string(),
+        "supply_cap_zek": supply_cap.to_string(),
+        "mempool_pending": mempool_size,
+        "avg_block_time_ms": avg_block_time_ms,
+        "recent_blocks": recent.len(),
     }))
 }
 
@@ -451,6 +1334,18 @@ impl Clone for Client {
     }
 }
 
+#[derive(Debug, Error)]
+enum ClientError {
+    #[error(transparent)]
+    Transport(#[from] reqwest::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("jsonrpc error {code}: {message}")]
+    JsonRpc { code: i64, message: String },
+    #[error("jsonrpc response missing result field")]
+    MissingResult,
+}
+
 impl Client {
     /// Construct a client that talks to `base` (e.g. `http://127.0.0.1:26657`).
     pub fn new(base: impl Into<String>) -> anyhow::Result<Self> {
@@ -471,7 +1366,7 @@ impl Client {
         &self,
         method: &str,
         params: serde_json::Value,
-    ) -> anyhow::Result<serde_json::Value> {
+    ) -> Result<serde_json::Value, ClientError> {
         let req = serde_json::json!({
             "jsonrpc": "2.0",
             "method": method,
@@ -489,17 +1384,16 @@ impl Client {
             .await?;
 
         if let Some(err) = resp.get("error") {
-            let code = err.get("code").and_then(|v| v.as_i64()).unwrap_or(-32603);
-            let msg = err
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown error");
-            anyhow::bail!("jsonrpc error {code}: {msg}");
+            let err: JsonRpcErrorObj = serde_json::from_value(err.clone())?;
+            return Err(ClientError::JsonRpc {
+                code: i64::from(err.code),
+                message: err.message,
+            });
         }
 
         resp.get("result")
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("jsonrpc response missing result field"))
+            .ok_or(ClientError::MissingResult)
     }
 
     /// `health` — liveness probe.
@@ -549,14 +1443,8 @@ impl Client {
             .await;
         match resp {
             Ok(body) => Ok(Some(serde_json::from_value(body)?)),
-            Err(e) => {
-                // NotFound is emitted as JSON-RPC error code -32004.
-                if e.to_string().starts_with("jsonrpc error -32004:") {
-                    Ok(None)
-                } else {
-                    Err(e)
-                }
-            }
+            Err(ClientError::JsonRpc { code: -32004, .. }) => Ok(None),
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -584,9 +1472,42 @@ impl Client {
 mod tests {
     use super::*;
     use std::net::{IpAddr, Ipv4Addr};
+    use zekko_ledger::InMemoryLedger;
 
-    async fn spawn_test_server() -> (Client, tokio::sync::oneshot::Sender<()>) {
+    fn funded_ledger() -> Arc<InMemoryLedger> {
         let ledger = InMemoryLedger::new();
+        let coinbase = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![],
+            outputs: vec![TxOut {
+                owner: DEVNET_FAUCET_ADDRESS,
+                value: Amount::from_zek(zekko_types::GENESIS_REWARD_ZEK),
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: 1,
+        };
+        let block = zekko_types::Block {
+            header: zekko_types::BlockHeader {
+                version: 1,
+                height: 0,
+                parent: Hash::ZERO,
+                timestamp: 0,
+                txs_root: Hash::ZERO,
+                state_root: Hash::ZERO,
+                validators_root: Hash::ZERO,
+                proof_hash: Hash::ZERO,
+            },
+            txs: vec![coinbase],
+            proof: zekko_types::Proof::default(),
+        };
+        ledger.apply_block(&block).unwrap();
+        ledger
+    }
+
+    async fn spawn_test_server_with_ledger(
+        ledger: Arc<dyn Ledger>,
+    ) -> (Client, tokio::sync::oneshot::Sender<()>) {
         let mempool = InMemoryPlainMempool::new();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
@@ -596,9 +1517,12 @@ mod tests {
         .await
         .unwrap();
         let base = format!("http://{bound}");
-        // Small sleep to ensure the acceptor is ready.
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         (Client::new(base).unwrap(), shutdown_tx)
+    }
+
+    async fn spawn_test_server() -> (Client, tokio::sync::oneshot::Sender<()>) {
+        spawn_test_server_with_ledger(InMemoryLedger::new()).await
     }
 
     #[tokio::test]
@@ -614,7 +1538,7 @@ mod tests {
         let info = client.info().await.unwrap();
         assert_eq!(info.network, "devnet");
         assert_eq!(info.policy.max_supply_zko, "21000000000000");
-        assert_eq!(info.policy.zek_per_zko, "100000000");
+        assert_eq!(info.policy.zek_per_zko, "1000000000000000000");
         let _ = shutdown.send(());
     }
 
@@ -640,6 +1564,23 @@ mod tests {
         let (client, shutdown) = spawn_test_server().await;
         let missing = client.get_utxo(Hash::ZERO, 0).await.unwrap();
         assert!(missing.is_none());
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn call_exposes_jsonrpc_error_code_structurally() {
+        let (client, shutdown) = spawn_test_server().await;
+        let err = client
+            .call(
+                "utxo",
+                serde_json::json!({
+                    "txid": hex::encode(Hash::ZERO.0),
+                    "idx": 0,
+                }),
+            )
+            .await
+            .expect_err("missing utxo must return a jsonrpc error");
+        assert!(matches!(err, ClientError::JsonRpc { code: -32004, .. }));
         let _ = shutdown.send(());
     }
 
@@ -689,5 +1630,103 @@ mod tests {
         let id = client.submit_tx(&tx).await.unwrap();
         assert!(!id.is_empty());
         let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn balance_reports_seeded_faucet_funds() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let body = client
+            .call(
+                "balance",
+                serde_json::json!({ "address": DEVNET_FAUCET_ADDRESS.to_string() }),
+            )
+            .await
+            .unwrap();
+        let info: BalanceInfo = serde_json::from_value(body).unwrap();
+        assert_eq!(info.balance_zek, zekko_types::GENESIS_REWARD_ZEK.to_string());
+        assert_eq!(info.utxo_count, 1);
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn devnet_faucet_submits_a_transaction() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let destination = Address([7u8; 20]);
+        let body = client
+            .call(
+                "devnet_faucet",
+                serde_json::json!({
+                    "to": destination.to_string(),
+                    "amount_zek": "1000000000000000000",
+                }),
+            )
+            .await
+            .unwrap();
+        assert!(body.get("tx_id").and_then(|v| v.as_str()).is_some());
+        assert_eq!(body.get("pending").and_then(|v| v.as_u64()), Some(1));
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn devnet_faucet_rejects_request_over_per_request_cap() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let destination = Address([8u8; 20]);
+        let err = client
+            .call(
+                "devnet_faucet",
+                serde_json::json!({
+                    "to": destination.to_string(),
+                    // FAUCET_MAX_PER_REQUEST_ZEK + 1
+                    "amount_zek": (FAUCET_MAX_PER_REQUEST_ZEK + 1).to_string(),
+                }),
+            )
+            .await
+            .expect_err("per-request cap must reject oversize requests");
+        assert!(matches!(err, ClientError::JsonRpc { code: -32602, .. }));
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn devnet_transfer_rejects_missing_privkey() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let from = DEVNET_FAUCET_ADDRESS;
+        let to = Address([9u8; 20]);
+        let err = client
+            .call(
+                "devnet_transfer",
+                serde_json::json!({
+                    "from": from.to_string(),
+                    "to": to.to_string(),
+                    "amount_zek": "1000",
+                }),
+            )
+            .await
+            .expect_err("must reject unsigned transfer");
+        assert!(matches!(err, ClientError::JsonRpc { code: -32602, .. }));
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn devnet_transfer_rejects_mismatched_privkey() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let attacker = Keypair::from_seed([11u8; 32]);
+        let err = client
+            .call(
+                "devnet_transfer",
+                serde_json::json!({
+                    // `from` claims the faucet, but the privkey is the
+                    // attacker's — the server must refuse.
+                    "from": DEVNET_FAUCET_ADDRESS.to_string(),
+                    "to": Address([12u8; 20]).to_string(),
+                    "amount_zek": "1000",
+                    "privkey_hex": hex::encode([11u8; 32]),
+                }),
+            )
+            .await
+            .expect_err("mismatched privkey must be rejected");
+        assert!(matches!(err, ClientError::JsonRpc { code: -32602, .. }));
+        let _ = shutdown.send(());
+        // Reference `attacker` so the unused-var lint stays off.
+        let _ = attacker.address();
     }
 }
