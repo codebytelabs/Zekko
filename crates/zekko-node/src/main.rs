@@ -31,8 +31,23 @@ use zekko_ledger::persistent::PersistentLedger;
 use zekko_ledger::InMemoryLedger;
 use zekko_ledger::Ledger;
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
+use zekko_p2p::libp2p_backend::{LibP2pConfig, LibP2pNetwork};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
 use zekko_types::{Address, Hash, Tx};
+
+/// P2P transport selection for the long-lived node.
+///
+/// `Inprocess` is the historical default (single-container devnet, no real
+/// network).  `Libp2p` opens a TCP listener and dials the configured peer
+/// multiaddrs — required for any cross-container or cross-host devnet.
+#[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
+enum P2pBackend {
+    /// Bus-style in-memory pub/sub (no real sockets). Single-process only.
+    #[default]
+    Inprocess,
+    /// libp2p TCP + GossipSub + mDNS + Identify + Noise.
+    Libp2p,
+}
 
 // ---------------------------------------------------------------------------
 // Genesis config (TOML)
@@ -158,6 +173,32 @@ enum Command {
         /// ships with --max-block-txs 1000 for higher demonstrated throughput.
         #[arg(long, default_value_t = 100)]
         max_block_txs: usize,
+        /// Networking backend. `inprocess` is the legacy single-container
+        /// devnet bus; `libp2p` opens TCP + GossipSub + mDNS + Identify +
+        /// Noise and is required for cross-container devnets.
+        #[arg(long, value_enum, default_value_t = P2pBackend::default())]
+        p2p: P2pBackend,
+        /// Multiaddrs to listen on (only relevant for `--p2p libp2p`).
+        /// Repeatable. Defaults to `/ip4/0.0.0.0/tcp/0` (random port) when
+        /// empty so the existing test rigs keep working.
+        #[arg(long = "listen", value_name = "MULTIADDR")]
+        listen_addrs: Vec<String>,
+        /// Bootstrap peer multiaddrs to dial on startup (e.g.
+        /// `/dns4/zekko-node-0/tcp/4001/p2p/12D3KooW...`). Repeatable.
+        /// Only relevant for `--p2p libp2p`.
+        #[arg(long = "peer", value_name = "MULTIADDR")]
+        peers: Vec<String>,
+        /// If true (default), this node proposes blocks on the configured
+        /// timer. Set `--produce-blocks=false` to run a follower-only node
+        /// that listens for gossiped blocks/txs/votes and applies them
+        /// without producing.
+        #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true")]
+        produce_blocks: bool,
+        /// Wait this long after RPC startup before producing the first block.
+        /// Useful in libp2p deployments to give the gossipsub mesh time to
+        /// form so followers do not miss the genesis block.
+        #[arg(long, default_value_t = 0)]
+        initial_delay_ms: u64,
     },
     /// Print node information (version, enabled features, monetary policy).
     Info,
@@ -200,6 +241,11 @@ async fn main() -> Result<()> {
             data_dir,
             epoch_length,
             max_block_txs,
+            p2p,
+            listen_addrs,
+            peers,
+            produce_blocks,
+            initial_delay_ms,
         } => {
             run_long(
                 validators,
@@ -209,6 +255,11 @@ async fn main() -> Result<()> {
                 data_dir,
                 epoch_length,
                 max_block_txs,
+                p2p,
+                listen_addrs,
+                peers,
+                produce_blocks,
+                initial_delay_ms,
             )
             .await
         }
@@ -486,6 +537,7 @@ async fn run_devnet(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_long(
     validators: u32,
     block_time_ms: u64,
@@ -494,17 +546,37 @@ async fn run_long(
     data_dir: Option<PathBuf>,
     epoch_length: u64,
     max_block_txs: usize,
+    p2p: P2pBackend,
+    listen_addrs: Vec<String>,
+    peers: Vec<String>,
+    produce_blocks: bool,
+    initial_delay_ms: u64,
 ) -> Result<()> {
-    info!(validators, block_time_ms, %bind, "starting long-running node");
-
-    let node = bootstrap(
+    info!(
         validators,
-        genesis.as_deref(),
-        data_dir.as_deref(),
-        InProcessNetwork::new(),
-    )?;
+        block_time_ms,
+        %bind,
+        backend = ?p2p,
+        listens = listen_addrs.len(),
+        peers = peers.len(),
+        produce_blocks,
+        "starting long-running node"
+    );
+
+    let network: Arc<dyn Network> = match p2p {
+        P2pBackend::Inprocess => InProcessNetwork::new(),
+        P2pBackend::Libp2p => LibP2pNetwork::with_config(LibP2pConfig {
+            listen: listen_addrs,
+            peers,
+            capacity: 0,
+        })
+        .map_err(|e| anyhow::anyhow!("libp2p backend: {e}"))?,
+    };
+    let node = bootstrap(validators, genesis.as_deref(), data_dir.as_deref(), network)?;
     let beneficiary = Address([42u8; 32]);
-    let _block_stream = node.network.subscribe(&node.block_topic);
+    // Subscribe to block gossip — producers ignore their own re-deliveries
+    // (gossipsub deduplicates by message id), followers receive and apply.
+    let mut block_stream = node.network.subscribe(&node.block_topic);
 
     // Subscribe to tx gossip so foreign peers can populate our mempool.
     let mut tx_stream = node.network.subscribe(&node.tx_topic);
@@ -526,21 +598,73 @@ async fn run_long(
     .await?;
     info!(%bound, "rpc listening");
 
+    if produce_blocks && initial_delay_ms > 0 {
+        info!(
+            initial_delay_ms,
+            "producer warmup: waiting for gossip mesh to form before producing block 0"
+        );
+        tokio::time::sleep(Duration::from_millis(initial_delay_ms)).await;
+        info!("producer warmup complete; starting block production");
+    }
+
     // Block production loop — halts cleanly on ctrl-c or RPC failure.
+    // Producers tick the block timer; followers leave the timer disabled by
+    // setting an effectively-infinite period so the `select!` arm never fires.
     let mut height = next_block_height(node.ledger.as_ref());
     let mut parent = node.ledger.tip_hash();
-    let mut ticker = tokio::time::interval(Duration::from_millis(block_time_ms));
+    let tick_period = if produce_blocks {
+        Duration::from_millis(block_time_ms)
+    } else {
+        // ~115 days — far longer than any soak. Effectively disables the arm.
+        Duration::from_secs(10_000_000)
+    };
+    let mut ticker = tokio::time::interval(tick_period);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut rpc_failure: Option<anyhow::Error> = None;
     loop {
         tokio::select! {
-            _ = ticker.tick() => {
+            _ = ticker.tick(), if produce_blocks => {
                 parent = produce_block(&node, height, parent, beneficiary, epoch_length, max_block_txs)?;
                 height += 1;
             }
             _ = tokio::signal::ctrl_c() => {
                 info!("ctrl-c received, shutting down");
                 break;
+            }
+            block_gossip = block_stream.recv() => {
+                match block_gossip {
+                    Ok(msg) => {
+                        match bincode::deserialize::<zekko_types::Block>(&msg.payload) {
+                            Ok(block) => {
+                                let bh = block.header.height;
+                                match node.ledger.apply_block(&block) {
+                                    Ok(_root) => {
+                                        // Keep our local proposer state in sync with the
+                                        // applied tip so any subsequent local production
+                                        // (if produce_blocks) builds on the right parent.
+                                        if !produce_blocks || bh >= height {
+                                            parent = block.hash();
+                                            height = bh.saturating_add(1);
+                                        }
+                                        trace!(target = "zekko-node", height = bh, "applied gossiped block");
+                                    }
+                                    Err(e) => {
+                                        // Duplicate / out-of-order is normal in gossip; log
+                                        // at debug so operators can still grep but it does
+                                        // not pollute info-level logs.
+                                        trace!(target = "zekko-node", height = bh, "apply gossip block: {e}");
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                warn!(target = "zekko-node", "dropping malformed block gossip: {e}");
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        warn!(target = "zekko-node", "block gossip stream error: {e}");
+                    }
+                }
             }
             gossip = tx_stream.recv() => {
                 match gossip {

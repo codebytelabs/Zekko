@@ -1,0 +1,214 @@
+# Zekko Devnet — 7-Node libp2p Multinode Test Stack
+#
+# Topology:
+#   - 1 producer (zekko-node-0): proposes blocks via timer-driven consensus.
+#   - 6 followers (zekko-node-1..6): subscribe to libp2p block / tx / vote
+#     gossip and apply incoming blocks via the full ledger validation path.
+#   - All nodes share the same in-process validator roster (`--validators 1`)
+#     so the producer's block (which carries the only validator's votes
+#     locally) is accepted by every follower's `apply_block`.
+#
+# This stack is intentionally minimal: no explorer, wallet, or Grafana.  It
+# exists to validate libp2p block / tx propagation, persistence under chaos,
+# and TPS under multi-container network conditions.  Use the regular
+# `docker-compose.devnet.yml` for the user-facing demo stack.
+#
+# Usage:
+#   docker compose -f docker-compose.multinode.yml build
+#   docker compose -f docker-compose.multinode.yml up -d
+#   docker compose -f docker-compose.multinode.yml logs -f zekko-node-0
+#   scripts/devnet-chaos.sh   # run chaos scenarios against this stack
+#   docker compose -f docker-compose.multinode.yml down -v
+#
+# RPC ports (host -> container):
+#   - 26657 -> node-0
+#   - 26658 -> node-1
+#   - 26659 -> node-2
+#   - 26660 -> node-3
+#   - 26661 -> node-4
+#   - 26662 -> node-5
+#   - 26663 -> node-6
+
+x-node-base: &node-base
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment:
+    - ZEKKO_LOG=info,zekko_node=trace,zekko_p2p=debug,libp2p_gossipsub=info,libp2p_mdns=info
+    - RUST_BACKTRACE=1
+  networks:
+    - zekko-net
+  restart: unless-stopped
+
+services:
+  zekko-node-0:
+    <<: *node-base
+    container_name: zekko-node-0
+    hostname: zekko-node-0
+    ports:
+      - "26657:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --produce-blocks=true
+      --initial-delay-ms 20000
+    volumes:
+      - zekko-data-0:/data
+    healthcheck: &node-healthcheck
+      test: ["CMD", "curl", "-f", "-X", "POST", "http://localhost:26657", "-H", "Content-Type: application/json", "-d", '{"jsonrpc":"2.0","id":1,"method":"health","params":{}}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  zekko-node-1:
+    <<: *node-base
+    container_name: zekko-node-1
+    hostname: zekko-node-1
+    ports:
+      - "26658:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --peer /dns4/zekko-node-0/tcp/4001
+      --produce-blocks=false
+    volumes:
+      - zekko-data-1:/data
+    healthcheck: *node-healthcheck
+
+  zekko-node-2:
+    <<: *node-base
+    container_name: zekko-node-2
+    hostname: zekko-node-2
+    ports:
+      - "26659:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --peer /dns4/zekko-node-0/tcp/4001
+      --produce-blocks=false
+    volumes:
+      - zekko-data-2:/data
+    healthcheck: *node-healthcheck
+
+  zekko-node-3:
+    <<: *node-base
+    container_name: zekko-node-3
+    hostname: zekko-node-3
+    ports:
+      - "26660:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --peer /dns4/zekko-node-0/tcp/4001
+      --produce-blocks=false
+    volumes:
+      - zekko-data-3:/data
+    healthcheck: *node-healthcheck
+
+  zekko-node-4:
+    <<: *node-base
+    container_name: zekko-node-4
+    hostname: zekko-node-4
+    ports:
+      - "26661:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --peer /dns4/zekko-node-0/tcp/4001
+      --produce-blocks=false
+    volumes:
+      - zekko-data-4:/data
+    healthcheck: *node-healthcheck
+
+  zekko-node-5:
+    <<: *node-base
+    container_name: zekko-node-5
+    hostname: zekko-node-5
+    ports:
+      - "26662:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --peer /dns4/zekko-node-0/tcp/4001
+      --produce-blocks=false
+    volumes:
+      - zekko-data-5:/data
+    healthcheck: *node-healthcheck
+
+  zekko-node-6:
+    <<: *node-base
+    container_name: zekko-node-6
+    hostname: zekko-node-6
+    ports:
+      - "26663:26657"
+    command: >
+      run
+      --validators 1
+      --block-time-ms 500
+      --rpc 0.0.0.0:26657
+      --data-dir /data
+      --epoch-length 100
+      --max-block-txs 1000
+      --p2p libp2p
+      --listen /ip4/0.0.0.0/tcp/4001
+      --peer /dns4/zekko-node-0/tcp/4001
+      --produce-blocks=false
+    volumes:
+      - zekko-data-6:/data
+    healthcheck: *node-healthcheck
+
+volumes:
+  zekko-data-0:
+  zekko-data-1:
+  zekko-data-2:
+  zekko-data-3:
+  zekko-data-4:
+  zekko-data-5:
+  zekko-data-6:
+
+networks:
+  zekko-net:
+    driver: bridge
