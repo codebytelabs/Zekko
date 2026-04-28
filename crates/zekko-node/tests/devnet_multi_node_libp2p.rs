@@ -105,7 +105,7 @@ fn produce_block(
         .map_err(|e| anyhow::anyhow!("proposal failed: {:?}", e))?;
 
     for (idx, _entry) in node.validator_entries.iter().enumerate() {
-        let voter = Address([idx as u8 + 1; 20]);
+        let voter = Address([idx as u8 + 1; 32]);
         node.bft
             .register_prevote(Vote {
                 height,
@@ -161,9 +161,9 @@ async fn three_node_libp2p_propagation_smoke() {
     //    heartbeats (~1s each) to fill the mesh with the discovered peers.
     sleep(Duration::from_secs(6)).await;
 
-    let beneficiary = Address([42u8; 20]);
-    let alice = Address([7u8; 20]);
-    let bob = Address([8u8; 20]);
+    let beneficiary = Address([42u8; 32]);
+    let alice = Address([7u8; 32]);
+    let bob = Address([8u8; 32]);
 
     let block_0 = produce_block(&nodes[0], 0, Hash::ZERO, beneficiary).expect("produce block 0");
     sleep(Duration::from_secs(4)).await;

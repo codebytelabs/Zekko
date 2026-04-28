@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased] — v0.4.0-dev (S4 — Devnet UX: explorer, wallets, fee model)
+
+### Added
+- **One-command Docker devnet** (`docker-compose.devnet.yml`) bringing up node, explorer, wallet UI, MetaMask Snap companion, Prometheus, and Grafana on a private Docker network. Healthcheck-gated startup so dependants only launch once the node responds to `health`.
+- **Block explorer** (Flask) at `:8080` — blocks, txs, addresses, faucet links; canonical `zk1` bech32m address handling, `0x`/raw-hex inputs rejected with 400.
+- **Browser wallet UI** at `:8081` — create/import wallets, BIP39 mnemonic backup/recovery, faucet, send-tx with selectable fee (default `0.001 ZKO`), balance + activity polling.
+- **MetaMask Snap + companion site** at `:9000` — `transferZko` RPC, in-Snap key derivation, fee input wired through `devnet_transfer`.
+- **Enkrypt provider (vendored fork)** at `external/enKrypt` (`feat/zekko-spike` on `codebytelabs/enKrypt`) — Zekko network entry, `zekkoDevnetTransfer` background handler, send + verify screens with explicit fee row, success screen with explorer link, Activity tab merging confirmed (`address_txs`) and pending (`mempool_pending` + `get_tx`) entries, top-card balance auto-refresh (5s), tolerant tx-hash extraction, and bypass of empty activity cache.
+- **Devnet `devnet_transfer` RPC** with minimum fee enforcement (`DEVNET_MIN_FEE_ZEK = 0.001 ZKO`); rejects underpriced txs with `400 BadRequest`.
+- **Faucet rate limits** (per-request / per-address window / per-block) baked into the RPC handler.
+- **Wallet-Snap Docker service + Dockerfile/.dockerignore** so the local Snap is Compose-owned.
+
+### Changed
+- **Consensus proposer payout = subsidy + Σ tx fees.** `BftConsensus::propose` sums included tx fees and pays `subsidy + fees` to the beneficiary in the coinbase output. Coinbase fee remains `0`. Debug log now reports `subsidy_zek`, `fees_zek`, `reward_zek` separately.
+- **Ledger validation** updated to require `coinbase.outputs.sum == block_reward(height) + Σ block_tx_fees`; `total_issued` cap still counts subsidy only (fees are a transfer, not new issuance). New `LedgerError::InvalidReward` regression coverage.
+- **libp2p backend** now binds the swarm on `0.0.0.0` (was `127.0.0.1`) and explicitly add/remove GossipSub peers on mDNS discovered/expired events so multi-node devnets propagate over LAN.
+- **Address model is canonical `zk1` bech32m** end-to-end (parser/RPC/UI/Snap/explorer) — no more `0x` aliasing. Devnet wipe required because address width/encoding changed.
+- `external/` and `.zekko/`/`data/` are now gitignored to keep the Zekko repo clean of vendored forks and runtime ledger data.
+- README: new “Run the Devnet (Docker, one command)” section with service URL table, smoke test, and wallet hookup instructions; dead `zekko-evm` references removed.
+
+### Fixed
+- **Enkrypt: missing transaction explorer link.** Background handler now returns the `tx_id` as a plain string and the verify screen extracts the hash from any of `result | result.tx_id | tx_id | JSON-stringified result`.
+- **Enkrypt: empty Activity tab after send.** Activity cache wrapper now bypasses cache when the cached list is empty, so freshly-sent pending txs surface immediately.
+- **Enkrypt: stale prominent balance.** Top account card refreshes `activeBalances` every 5s and on every account/network change (was only refreshed on `setNetwork`).
+- **Multi-node libp2p smoke test** rewritten to a valid two-block lifecycle (block 0 coinbase → block 1 spending it).
+
+### Verification
+- `cargo check --workspace --all-targets` — green.
+- `cargo test --workspace --all-targets` — green.
+- Manual: `docker compose -f docker-compose.devnet.yml up -d --build` → block height advances; explorer, wallet UI, Snap, and Enkrypt all show synchronised balances, fees, and tx history.
+
+---
+
 ## [Unreleased] — v0.2.0-dev (S2 — Mempool & Transaction Flow)
 
 ### Added

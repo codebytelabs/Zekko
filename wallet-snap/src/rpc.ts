@@ -37,15 +37,20 @@ async function rpcCall<T = unknown>(method: string, params: unknown, opts: RpcOp
 // High-level helpers
 // ------------------------------------------------------------------
 
-export async function getBalance(address: string, opts?: RpcOpts): Promise<string> {
-  const result = await rpcCall<{ balance: string }>('get_balance', { address }, opts);
-  return result.balance;
+// Returns balance in zek (base units, 18-decimal). Caller is responsible for
+// converting to ZKO for display.
+export async function getBalanceZek(address: string, opts?: RpcOpts): Promise<string> {
+  const result = await rpcCall<{ balance_zek: string }>('balance', { address }, opts);
+  return result.balance_zek;
 }
 
-export async function getUtxos(address: string, opts?: RpcOpts): Promise<{
-  utxos: Array<{ txid: string; idx: number; amount: string; owner: string }>;
-}> {
-  return rpcCall('address_utxos', { address }, opts);
+// Devnet helper: ask the node to build, sign, and submit a transfer using a
+// 32-byte ed25519 seed (privkey_hex). Used by the Snap companion dApp.
+export async function devnetTransfer(
+  args: { from: string; to: string; amount_zek: string; fee_zek: string; privkey_hex: string },
+  opts?: RpcOpts,
+): Promise<{ tx_id: string; from: string; to: string; amount_zek: string }> {
+  return rpcCall('devnet_transfer', args, opts);
 }
 
 export async function getTx(txid: string, opts?: RpcOpts): Promise<unknown> {

@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn builder_produces_consistent_tx() {
-        let to = Address([1u8; 20]);
+        let to = Address([1u8; 32]);
         let tx = TxBuilder::default()
             .pay(to, Amount::from_zko(10))
             .fee(Amount::from_zek(1))

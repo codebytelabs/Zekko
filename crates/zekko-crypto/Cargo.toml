@@ -19,6 +19,7 @@ thiserror      = { workspace = true }
 blake3         = { workspace = true }
 sha2           = { workspace = true }
 sha3           = { workspace = true }
+hmac           = { workspace = true }
 ed25519-dalek  = { workspace = true }
 rand           = { workspace = true }
 rand_chacha    = { workspace = true }

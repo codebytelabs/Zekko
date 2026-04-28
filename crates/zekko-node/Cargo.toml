@@ -25,7 +25,6 @@ zekko-stark         = { workspace = true }
 zekko-zkvm          = { workspace = true }
 zekko-mempool       = { workspace = true }
 zekko-consensus     = { workspace = true }
-zekko-evm           = { workspace = true }
 zekko-prover-market = { workspace = true }
 zekko-p2p           = { workspace = true }
 zekko-rpc           = { workspace = true }

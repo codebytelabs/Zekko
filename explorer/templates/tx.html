@@ -34,7 +34,7 @@
         </div>
         <div class="detail-row">
             <span class="detail-label">Fee</span>
-            <span class="detail-value">{{ tx.fee_zek }} ZEK</span>
+            <span class="detail-value">{{ tx.fee_zek | format_zko }} ZKO</span>
         </div>
         <div class="detail-row">
             <span class="detail-label">Valid Until</span>
@@ -53,11 +53,11 @@
         <div class="io-item">
             <div class="io-header">
                 <span class="io-idx">Input #{{ loop.index0 }}</span>
-                <span class="io-value">{{ inp.value_zek }} ZEK</span>
+                <span class="io-value">{{ inp.value_zek | format_zko }} ZKO</span>
             </div>
             <div class="io-address">
-                {% if inp.owner_hex %}
-                <a href="/address/{{ inp.owner_hex }}">{{ inp.owner_hex }}</a>
+                {% if inp.owner %}
+                <a href="/address/{{ inp.owner }}">{{ inp.owner | format_address }}</a>
                 {% else %}
                 <span class="dim-text">Unknown</span>
                 {% endif %}
@@ -86,10 +86,10 @@
         <div class="io-item">
             <div class="io-header">
                 <span class="io-idx">Output #{{ out.idx }}</span>
-                <span class="io-value">{{ out.value_zek }} ZEK</span>
+                <span class="io-value">{{ out.value_zek | format_zko }} ZKO</span>
             </div>
             <div class="io-address">
-                <a href="/address/{{ out.owner_hex }}">{{ out.owner_hex }}</a>
+                <a href="/address/{{ out.owner }}">{{ out.owner | format_address }}</a>
             </div>
         </div>
         {% endfor %}

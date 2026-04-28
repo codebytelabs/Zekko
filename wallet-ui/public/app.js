@@ -69,10 +69,16 @@ async function bip39FromSeed(seedHex) {
     return result.mnemonic;
 }
 
-async function bip39ToSeed(mnemonic) {
-    const result = await rpc('bip39_to_seed', { mnemonic });
-    if (!result?.seed_hex) throw new Error('bip39_to_seed: no seed');
-    return result.seed_hex;
+// Resolve a BIP-39 mnemonic to the canonical Zekko account by routing through
+// the node's SLIP-10 ed25519 derivation. Returned `seed_hex` is the derived
+// leaf private-key seed (NOT the BIP-39 entropy), so signing with it matches
+// MetaMask Snap and the Rust CLI for the same mnemonic.
+async function walletFromMnemonic(mnemonic) {
+    const result = await rpc('wallet_from_mnemonic', { mnemonic });
+    if (!result?.address || !result?.seed_hex) {
+        throw new Error('wallet_from_mnemonic: malformed response');
+    }
+    return result;
 }
 
 // ------------------------------------------------------------------
@@ -89,23 +95,58 @@ function saveStoredWallets(list) {
     localStorage.setItem('zekko_wallets', JSON.stringify(list));
 }
 
+// Bump this when the on-disk wallet shape changes incompatibly. Wallets
+// without a `schema >= WALLET_SCHEMA_VERSION` are treated as legacy and the
+// user is asked to re-import from their mnemonic (so the decrypted seed gets
+// re-derived under the new SLIP-10 path).
+const WALLET_SCHEMA_VERSION = 2;
+
+// Decrypt every stored wallet that uses this passphrase. Wallets created with
+// a different passphrase will simply be skipped — the user can unlock them by
+// retrying with that passphrase later. Legacy (pre-v2) wallets are surfaced
+// separately so the UI can prompt the user to re-import.
 async function decryptAllWallets(passphrase) {
     const stored = loadStoredWallets();
     const decrypted = [];
+    const legacy = [];
+    let matched = 0;
     for (const w of stored) {
         try {
             const seedHex = await decryptSeed(w.encrypted, passphrase);
-            decrypted.push({ name: w.name, address: w.address, seedHex });
+            const isLegacy = (w.schema ?? 1) < WALLET_SCHEMA_VERSION;
+            if (isLegacy) {
+                legacy.push({ name: w.name, address: w.address });
+            } else {
+                decrypted.push({ name: w.name, address: w.address, seedHex });
+            }
+            matched += 1;
         } catch {
-            // wrong passphrase
-            return null;
+            // Wrong passphrase for this entry — skip it.
         }
     }
-    return decrypted;
+    return { matched, total: stored.length, wallets: decrypted, legacy };
 }
 
 function validateWalletName(name) {
     return /^[a-zA-Z0-9_-]{1,32}$/.test(name);
+}
+
+// Convert a zek (base-unit) string/number to an exact ZKO display string with
+// up to 18 decimals, trimming trailing zeros. Avoids Number() precision loss
+// on large balances.
+const ZEK_PER_ZKO_BIG = 1000000000000000000n;
+function formatZek(zekStr, fixed) {
+    let n;
+    try { n = BigInt(String(zekStr ?? '0').replace(/\D.*$/, '') || '0'); }
+    catch { return '0'; }
+    const whole = n / ZEK_PER_ZKO_BIG;
+    let frac = (n % ZEK_PER_ZKO_BIG).toString().padStart(18, '0');
+    if (typeof fixed === 'number') {
+        frac = frac.slice(0, Math.max(0, Math.min(18, fixed)));
+    } else {
+        frac = frac.replace(/0+$/, '');
+    }
+    return frac ? `${whole.toString()}.${frac}` : whole.toString();
 }
 
 // Initialize
@@ -139,13 +180,19 @@ function hideUnlockModal() {
 
 async function confirmUnlock() {
     const passphrase = document.getElementById('unlock-passphrase').value;
+    const errEl = document.getElementById('unlock-error');
     if (!passphrase) {
-        document.getElementById('unlock-error').textContent = 'Passphrase required';
+        errEl.textContent = 'Passphrase required';
         return;
     }
-    const decrypted = await decryptAllWallets(passphrase);
-    if (decrypted === null) {
-        document.getElementById('unlock-error').textContent = 'Wrong passphrase';
+    const { matched, total, wallets: decrypted, legacy } = await decryptAllWallets(passphrase);
+    if (matched === 0) {
+        errEl.textContent = 'Wrong passphrase — no wallets unlocked.';
+        return;
+    }
+    if (decrypted.length === 0 && legacy.length > 0) {
+        errEl.textContent =
+            'Wallets were created with an older derivation. Please remove them and re-import via "Restore from mnemonic".';
         return;
     }
     sessionPassphrase = passphrase;
@@ -154,6 +201,9 @@ async function confirmUnlock() {
     renderWallets();
     updateTotalBalance();
     updateSendDropdown();
+    if (matched < total) {
+        showToast(`Unlocked ${matched} of ${total} wallets — others use a different passphrase.`);
+    }
 }
 
 // Event Listeners
@@ -269,8 +319,8 @@ function renderWallets() {
         try {
             const data = await rpc('balance', { address: w.address });
             const item = container.querySelector(`[data-name="${w.name}"]`);
-            if (item && data && data.balance_zek) {
-                const bal = (Number(data.balance_zek) / 1e18).toFixed(4);
+            if (item && data && data.balance_zek !== undefined) {
+                const bal = formatZek(data.balance_zek, 4);
                 item.querySelector('.wallet-item-balance').textContent = `${bal} ZKO`;
             }
         } catch (e) {}
@@ -278,15 +328,18 @@ function renderWallets() {
 }
 
 async function updateTotalBalance() {
-    let total = 0;
+    let totalZek = 0n;
     for (const w of wallets) {
         try {
             const data = await rpc('balance', { address: w.address });
-            total += Number(data.balance_zek || 0) / 1e18;
+            totalZek += BigInt(data?.balance_zek || '0');
         } catch (e) {}
     }
-    document.getElementById('total-balance').innerHTML = `${total.toFixed(4)} <span class="unit">ZKO</span>`;
-    document.getElementById('balance-usd').textContent = `$${(total * 0.5).toFixed(2)} USD`; // Mock price
+    const totalDisplay = formatZek(totalZek.toString(), 4);
+    document.getElementById('total-balance').innerHTML = `${totalDisplay} <span class="unit">ZKO</span>`;
+    // Mock price (kept for visual continuity; trims to 2 decimals).
+    const totalNum = Number(formatZek(totalZek.toString(), 4));
+    document.getElementById('balance-usd').textContent = `$${(totalNum * 0.5).toFixed(2)} USD`;
 }
 
 function updateSendDropdown() {
@@ -305,8 +358,7 @@ async function updateAvailableBalance() {
     if (!wallet) return;
     try {
         const data = await rpc('balance', { address: wallet.address });
-        const bal = (Number(data.balance_zek || 0) / 1e18).toFixed(4);
-        document.getElementById('available-balance').textContent = bal;
+        document.getElementById('available-balance').textContent = formatZek(data?.balance_zek || '0', 4);
     } catch (e) {}
 }
 
@@ -380,16 +432,16 @@ async function createWallet() {
     }
 
     try {
-        // Generate seed in browser
-        const seed = crypto.getRandomValues(new Uint8Array(32));
-        const seedHex = Array.from(seed).map(b => b.toString(16).padStart(2, '0')).join('');
+        // Generate 32 bytes of entropy and convert to a BIP-39 24-word phrase.
+        const entropy = crypto.getRandomValues(new Uint8Array(32));
+        const entropyHex = Array.from(entropy).map(b => b.toString(16).padStart(2, '0')).join('');
+        const mnemonic = await bip39FromSeed(entropyHex);
 
-        // Derive address via node RPC
-        const derived = await rpc('devnet_derive_address', { seed_hex: seedHex });
-        const address = derived.address || `0x${derived.address_hex}`;
-
-        // Convert seed to BIP39 mnemonic via node RPC
-        const mnemonic = await bip39FromSeed(seedHex);
+        // Derive the canonical SLIP-10 account; this is the spending key we
+        // store, so the same mnemonic recovers the same address everywhere.
+        const account = await walletFromMnemonic(mnemonic);
+        const seedHex = account.seed_hex;
+        const address = account.address;
 
         // Show backup modal; defer storage until user confirms.
         pendingWallet = { name, address, seedHex, encrypted: await encryptSeed(seedHex, passphrase), passphrase };
@@ -403,17 +455,18 @@ let pendingWallet = null;
 
 function showMnemonicBackup(mnemonic) {
     document.getElementById('mnemonic-display').textContent = mnemonic;
-    document.getElementById('modal-mnemonic-backup').classList.add('active');
-}
-
-function hideMnemonicBackup() {
-    document.getElementById('modal-mnemonic-backup').classList.remove('active');
+    document.getElementById('modal-mnemonic-backup').classList.add('show');
 }
 
 function confirmMnemonicBackup() {
     if (!pendingWallet) return;
     const stored = loadStoredWallets();
-    stored.push({ name: pendingWallet.name, address: pendingWallet.address, encrypted: pendingWallet.encrypted });
+    stored.push({
+        name: pendingWallet.name,
+        address: pendingWallet.address,
+        encrypted: pendingWallet.encrypted,
+        schema: WALLET_SCHEMA_VERSION,
+    });
     saveStoredWallets(stored);
     wallets.push({ name: pendingWallet.name, address: pendingWallet.address, seedHex: pendingWallet.seedHex });
     sessionPassphrase = pendingWallet.passphrase;
@@ -438,8 +491,8 @@ async function restoreWalletFromMnemonic() {
         return;
     }
     const words = phrase.split(/\s+/).filter(Boolean);
-    if (words.length !== 24) {
-        errEl.textContent = 'Mnemonic must be exactly 24 words';
+    if (![12, 15, 18, 21, 24].includes(words.length)) {
+        errEl.textContent = 'Mnemonic must be 12, 15, 18, 21 or 24 words';
         return;
     }
     if (passphrase.length < 8) {
@@ -458,11 +511,11 @@ async function restoreWalletFromMnemonic() {
     }
 
     try {
-        const seedHex = await bip39ToSeed(phrase);
-        const derived = await rpc('devnet_derive_address', { seed_hex: seedHex });
-        const address = derived.address || `0x${derived.address_hex}`;
+        const account = await walletFromMnemonic(phrase);
+        const seedHex = account.seed_hex;
+        const address = account.address;
         const encrypted = await encryptSeed(seedHex, passphrase);
-        stored.push({ name, address, encrypted });
+        stored.push({ name, address, encrypted, schema: WALLET_SCHEMA_VERSION });
         saveStoredWallets(stored);
         wallets.push({ name, address, seedHex });
         sessionPassphrase = passphrase;
@@ -487,9 +540,9 @@ async function submitTransaction() {
         return;
     }
 
-    const isValidAddr = /^zk1[0-9a-fA-F]{40}$/.test(to) || /^0x?[0-9a-fA-F]{40}$/.test(to) || /^[0-9a-fA-F]{40}$/.test(to);
+    const isValidAddr = /^zk1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(to.toLowerCase());
     if (!isValidAddr) {
-        showToast('Invalid recipient address', true);
+        showToast('Invalid recipient address. Use a Zekko zk1 address.', true);
         return;
     }
 

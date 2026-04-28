@@ -26,8 +26,8 @@ use std::sync::Arc;
 use thiserror::Error;
 use tracing::{debug, warn};
 use zekko_types::{
-    Address, Amount, Block, Hash, TxKind, Utxo, GENESIS_REWARD_ZEK, HALVING_INTERVAL,
-    MAX_HALVINGS, MAX_SUPPLY_ZEK,
+    Address, Amount, Block, Hash, TxKind, Utxo, GENESIS_REWARD_ZEK, HALVING_INTERVAL, MAX_HALVINGS,
+    MAX_SUPPLY_ZEK,
 };
 
 /// Errors emitted by the ledger.
@@ -349,7 +349,17 @@ fn validate_and_delta(
     }
 
     // 2) Reward check.
-    let expected_reward = block_reward(block.header.height);
+    // Coinbase must pay: block subsidy + all user tx fees in this block.
+    // Fees are not newly minted — they are transferred from users to the
+    // block proposer — so total_issued only grows by the subsidy.
+    let subsidy = block_reward(block.header.height);
+    let mut total_fees: u128 = 0;
+    for tx in block.txs.iter().skip(1) {
+        total_fees = total_fees
+            .checked_add(tx.fee.0)
+            .ok_or(LedgerError::Overflow)?;
+    }
+    let expected_reward = subsidy.checked_add(total_fees).ok_or(LedgerError::Overflow)?;
     let declared_reward = block_coinbase_reward(block);
     if declared_reward != expected_reward {
         return Err(LedgerError::InvalidReward {
@@ -359,10 +369,10 @@ fn validate_and_delta(
         });
     }
 
-    // 3) Supply cap.
+    // 3) Supply cap (only subsidy counts toward issuance).
     let next_total = head
         .total_issued
-        .checked_add(expected_reward)
+        .checked_add(subsidy)
         .ok_or(LedgerError::Overflow)?;
     if next_total > MAX_SUPPLY_ZEK {
         return Err(LedgerError::SupplyCapExceeded {
@@ -487,8 +497,7 @@ impl Ledger for InMemoryLedger {
         // Index transactions and addresses.
         for (tx_idx, tx) in block.txs.iter().enumerate() {
             let txid = tx.id();
-            self.tx_index
-                .insert(txid, (block_arc.clone(), tx_idx));
+            self.tx_index.insert(txid, (block_arc.clone(), tx_idx));
 
             let mut addrs = HashSet::new();
             for input in &tx.inputs {
@@ -609,13 +618,17 @@ impl Ledger for InMemoryLedger {
     }
 
     fn block_by_height(&self, height: u64) -> Option<Arc<Block>> {
-        self.blocks_by_height.get(&height).map(|e| e.value().clone())
+        self.blocks_by_height
+            .get(&height)
+            .map(|e| e.value().clone())
     }
 
     fn block_by_hash(&self, hash: &Hash) -> Option<Arc<Block>> {
-        self.blocks_by_hash
-            .get(hash)
-            .and_then(|e| self.blocks_by_height.get(e.value()).map(|b| b.value().clone()))
+        self.blocks_by_hash.get(hash).and_then(|e| {
+            self.blocks_by_height
+                .get(e.value())
+                .map(|b| b.value().clone())
+        })
     }
 
     fn recent_blocks(&self, n: usize) -> Vec<Arc<Block>> {
@@ -643,12 +656,7 @@ impl Ledger for InMemoryLedger {
             .get(address)
             .map(|e| {
                 let vec = e.value();
-                vec.iter()
-                    .rev()
-                    .skip(offset)
-                    .take(limit)
-                    .cloned()
-                    .collect()
+                vec.iter().rev().skip(offset).take(limit).cloned().collect()
             })
             .unwrap_or_default()
     }
@@ -664,13 +672,12 @@ impl Ledger for InMemoryLedger {
 /// Determine the coinbase reward declared inside a block.
 ///
 /// Convention: the **first** transaction in a block is the coinbase. It has no
-/// inputs and emits the block reward. If no such tx exists the reward is
-/// treated as zero (only valid on heights where `block_reward == 0`).
+/// inputs and emits the block reward plus any included transaction fees. If no
+/// such tx exists the reward is treated as zero.
 ///
 /// The sum of **all** outputs of the coinbase tx counts toward the declared
-/// reward. This is intentional: a miner may split the reward across multiple
-/// beneficiaries (e.g. pool payout + donation address) as long as the total
-/// exactly matches the scheduled `block_reward(height)`.
+/// reward. This allows the proposer to split subsidy + fees across multiple
+/// beneficiaries, but the total must equal `block_reward(height) + sum(fees)`.
 fn block_coinbase_reward(block: &Block) -> u128 {
     let Some(first) = block.txs.first() else {
         return 0;
@@ -757,7 +764,7 @@ mod tests {
     #[test]
     fn apply_genesis_block_updates_state_and_total() {
         let ledger = InMemoryLedger::new();
-        let addr = Address([1u8; 20]);
+        let addr = Address([1u8; 32]);
         let block = coinbase_block(0, GENESIS_REWARD_ZEK, addr);
         let root = ledger.apply_block(&block).unwrap();
         assert_ne!(root, Hash::ZERO);
@@ -769,7 +776,7 @@ mod tests {
     #[test]
     fn invalid_reward_is_rejected() {
         let ledger = InMemoryLedger::new();
-        let addr = Address([1u8; 20]);
+        let addr = Address([1u8; 32]);
         let block = coinbase_block(0, GENESIS_REWARD_ZEK + 1, addr);
         let err = ledger.apply_block(&block).unwrap_err();
         match err {
@@ -789,7 +796,7 @@ mod tests {
     #[test]
     fn height_must_advance_sequentially() {
         let ledger = InMemoryLedger::new();
-        let addr = Address([1u8; 20]);
+        let addr = Address([1u8; 32]);
         ledger
             .apply_block(&coinbase_block(0, GENESIS_REWARD_ZEK, addr))
             .unwrap();
@@ -808,14 +815,19 @@ mod tests {
     #[test]
     fn cap_is_21_trillion_zko() {
         let ledger = InMemoryLedger::new();
-        assert_eq!(ledger.supply_cap(), 21_000_000_000_000 * 100_000_000);
+        // 21 trillion ZKO at 18 decimals — must match `MAX_SUPPLY_ZEK`.
+        assert_eq!(ledger.supply_cap(), MAX_SUPPLY_ZEK);
+        assert_eq!(
+            MAX_SUPPLY_ZEK,
+            21_000_000_000_000 * zekko_types::ZEK_PER_ZKO
+        );
     }
 
     // --- Regression: non-coinbase empty-input txs cannot mint (BUG #1) -------
     #[test]
     fn non_coinbase_empty_input_tx_is_rejected() {
         let ledger = InMemoryLedger::new();
-        let addr = Address([1u8; 20]);
+        let addr = Address([1u8; 32]);
 
         let cb = coinbase_tx(0, GENESIS_REWARD_ZEK, addr);
         // A second tx with no inputs would previously mint value silently.
@@ -825,7 +837,7 @@ mod tests {
             inputs: vec![],
             outputs: vec![TxOut {
                 value: Amount::from_zek(100),
-                owner: Address([7u8; 20]),
+                owner: Address([7u8; 32]),
             }],
             fee: Amount::from_zek(0),
             valid_until: 1_000,
@@ -842,7 +854,7 @@ mod tests {
     #[test]
     fn preview_block_matches_apply_block_root() {
         let ledger = InMemoryLedger::new();
-        let addr = Address([1u8; 20]);
+        let addr = Address([1u8; 32]);
         let block = coinbase_block(0, GENESIS_REWARD_ZEK, addr);
 
         let previewed = ledger.preview_block(&block).unwrap();
@@ -864,9 +876,9 @@ mod tests {
     #[test]
     fn same_block_spend_of_coinbase_output_is_valid_and_preserves_money() {
         let ledger = InMemoryLedger::new();
-        let miner = Address([1u8; 20]);
-        let alice = Address([2u8; 20]);
-        let bob = Address([3u8; 20]);
+        let miner = Address([1u8; 32]);
+        let alice = Address([2u8; 32]);
+        let bob = Address([3u8; 32]);
 
         let cb = coinbase_tx(0, GENESIS_REWARD_ZEK, miner);
         let cb_id = cb.id();

@@ -30,7 +30,7 @@ use zekko_types::{Address, Amount, Hash, Tx, TxIn, TxKind, TxOut, Utxo};
 const VALIDATOR_POWER: u64 = 100;
 
 fn voters() -> Vec<Address> {
-    vec![Address([1u8; 20]), Address([2u8; 20]), Address([3u8; 20])]
+    vec![Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])]
 }
 
 fn vote_all(bft: &BftConsensus, height: u64, hash: Hash) {
@@ -72,9 +72,9 @@ async fn end_to_end_transaction_lifecycle() {
     let topic = Topic::new("blocks");
     let mut subscriber = network.subscribe(&topic);
 
-    let miner = Address([100u8; 20]);
-    let alice = Address([0xAAu8; 20]);
-    let bob = Address([0xBBu8; 20]);
+    let miner = Address([100u8; 32]);
+    let alice = Address([0xAAu8; 32]);
+    let bob = Address([0xBBu8; 32]);
 
     // --- Block 0: coinbase only ---------------------------------------------
     let proposal_0 = bft.propose(0, Hash::ZERO, miner, vec![]).unwrap();

@@ -125,6 +125,7 @@
     .mono { font-family: 'SF Mono', monospace; font-size: 12px; }
     .muted { color: var(--muted); }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .button-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
     @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -141,9 +142,12 @@
         <span id="mm-status">MetaMask not detected</span>
       </div>
       <div style="margin-top: 16px;">
-        <button class="btn btn-primary" id="connect-btn" disabled>Install / Connect Snap</button>
+        <button class="btn btn-primary" id="connect-btn" disabled>Install Zekko Snap for MetaMask</button>
       </div>
       <div id="connect-result" class="result"></div>
+      <div class="muted" style="margin-top: 12px; font-size: 12px;">
+        MetaMask main account may stay EVM-like. Your canonical Zekko address lives in this Snap as <span class="mono">zk1...</span>.
+      </div>
     </div>
 
     <!-- Account -->
@@ -152,6 +156,9 @@
       <div class="field">
         <label>Address</label>
         <input type="text" id="address" readonly>
+      </div>
+      <div class="muted" style="font-size: 12px; margin-top: -8px; margin-bottom: 16px;">
+        Use this zk1 address in faucet, explorer, and Zekko app flows.
       </div>
       <div class="grid">
         <div class="field">
@@ -163,8 +170,11 @@
           <input type="text" id="pubkey" readonly value="—">
         </div>
       </div>
-      <div style="margin-top: 12px;">
+      <div class="button-row">
         <button class="btn btn-secondary" id="refresh-btn">Refresh</button>
+        <button class="btn btn-secondary" id="copy-address-btn" disabled>Copy Address</button>
+        <button class="btn btn-secondary" id="use-faucet-btn" disabled>Use in Faucet</button>
+        <button class="btn btn-secondary" id="view-explorer-btn" disabled>Open Explorer</button>
       </div>
     </div>
 
@@ -173,7 +183,7 @@
       <h2>Send ZKO</h2>
       <div class="field">
         <label>Recipient Address</label>
-        <input type="text" id="to" placeholder="0x1234...abcd (40 hex chars)">
+        <input type="text" id="to" placeholder="zk1...">
       </div>
       <div class="grid">
         <div class="field">
@@ -206,7 +216,7 @@
         </div>
         <div class="field">
           <label>Block Explorer</label>
-          <input type="text" id="explorer-url" value="http://localhost:8080" readonly>
+          <input type="text" id="explorer-url" value="http://localhost:8080">
         </div>
       </div>
     </div>
@@ -220,6 +230,6 @@
     </div>
   </div>
 
-  <script type="module" src="index.ts"></script>
+  <script type="module" src="index.js"></script>
 </body>
 </html>

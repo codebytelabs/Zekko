@@ -85,7 +85,7 @@ async fn round(
     // 2. Inject prevotes + precommits for every validator into every node
     for node in nodes {
         for validator_idx in 0..node.validator_entries.len() {
-            let voter = Address([validator_idx as u8 + 1; 20]);
+            let voter = Address([validator_idx as u8 + 1; 32]);
             let power = node.validator_entries[validator_idx].1 as u64;
             node.bft
                 .register_prevote(Vote {
@@ -143,7 +143,7 @@ async fn three_validator_bft_consensus_smoke() {
     }
     sleep(Duration::from_millis(50)).await;
 
-    let beneficiary = Address([42u8; 20]);
+    let beneficiary = Address([42u8; 32]);
 
     // Produce three blocks
     let block0 = round(&nodes, 0, Hash::ZERO, beneficiary).await;

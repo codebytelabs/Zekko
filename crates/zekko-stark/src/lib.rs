@@ -225,7 +225,8 @@ pub mod sp1_backend {
 
         fn prove(&self, _stmt: &Statement, _witness: &Witness) -> Result<Proof, ProofError> {
             Err(ProofError::Prover(
-                "SP1 backend not yet wired — enable this feature once the SP1 SDK is integrated".into(),
+                "SP1 backend not yet wired — enable this feature once the SP1 SDK is integrated"
+                    .into(),
             ))
         }
     }
@@ -236,9 +237,7 @@ pub mod sp1_backend {
         }
 
         fn verify(&self, _stmt: &Statement, _proof: &Proof) -> Result<(), ProofError> {
-            Err(ProofError::Prover(
-                "SP1 backend not yet wired".into(),
-            ))
+            Err(ProofError::Prover("SP1 backend not yet wired".into()))
         }
     }
 }

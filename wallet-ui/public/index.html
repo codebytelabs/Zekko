@@ -132,7 +132,7 @@
 
                         <div class="form-group">
                             <label>Recipient Address</label>
-                            <input type="text" class="form-input" id="send-to" placeholder="0x..." autocomplete="off">
+                            <input type="text" class="form-input" id="send-to" placeholder="zk1..." autocomplete="off">
                         </div>
 
                         <div class="form-group">
@@ -254,7 +254,8 @@
                     <label>Confirm Passphrase</label>
                     <input type="password" class="form-input" id="create-passphrase-confirm" placeholder="Confirm passphrase...">
                 </div>
-                <div id="create-error" class="result"></div>
+                <p style="font-size:12px;color:var(--text3);margin-top:4px">A seed phrase will be generated and shown after you click Create.</p>
+                <div id="create-error" class="form-error"></div>
                 <div class="modal-actions">
                     <button class="btn-secondary" id="btn-cancel-create">Cancel</button>
                     <button class="btn-primary" id="btn-confirm-create">Create</button>
@@ -266,7 +267,7 @@
             <div class="modal-backdrop"></div>
             <div class="modal-content">
                 <h3>Backup Your Seed Phrase</h3>
-                <p>Write these 24 words down and keep them safe. They are the only way to recover your wallet.</p>
+                <p>Write these seed words down and keep them safe. They are the only way to recover your wallet.</p>
                 <div class="mnemonic-box" id="mnemonic-display"></div>
                 <div class="modal-actions">
                     <button class="btn-primary" id="btn-confirm-mnemonic">I've Saved It</button>
@@ -278,14 +279,14 @@
             <div class="modal-backdrop"></div>
             <div class="modal-content">
                 <h3>Restore Wallet</h3>
-                <p>Enter your 24-word seed phrase to restore your wallet.</p>
+                <p>Enter your 12, 15, 18, 21, or 24-word seed phrase to restore your wallet.</p>
                 <div class="form-group">
                     <label>Wallet Name</label>
                     <input type="text" class="form-input" id="restore-name-input" placeholder="My Wallet">
                 </div>
                 <div class="form-group">
-                    <label>Mnemonic Phrase (24 words)</label>
-                    <textarea class="form-input" id="restore-mnemonic" rows="4" placeholder="word1 word2 word3 ..." title="24-word seed phrase"></textarea>
+                    <label>Mnemonic Phrase (12-24 words)</label>
+                    <textarea class="form-input" id="restore-mnemonic" rows="4" placeholder="word1 word2 word3 ..." title="12, 15, 18, 21, or 24-word seed phrase"></textarea>
                 </div>
                 <div class="form-group">
                     <label>Passphrase (min 8 chars)</label>
@@ -295,7 +296,7 @@
                     <label>Confirm Passphrase</label>
                     <input type="password" class="form-input" id="restore-passphrase-confirm" placeholder="Confirm passphrase...">
                 </div>
-                <div id="restore-error" class="result"></div>
+                <div id="restore-error" class="form-error"></div>
                 <div class="modal-actions">
                     <button class="btn-secondary" id="btn-cancel-restore">Cancel</button>
                     <button class="btn-primary" id="btn-confirm-restore">Restore</button>
@@ -312,7 +313,7 @@
                     <div class="qr-code">QR</div>
                 </div>
                 <div class="address-box">
-                    <code id="receive-address">0x...</code>
+                    <code id="receive-address">zk1...</code>
                     <button class="btn-icon" id="btn-copy-address" title="Copy">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <rect x="9" y="9" width="13" height="13" rx="2"/>

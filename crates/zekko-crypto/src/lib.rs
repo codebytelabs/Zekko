@@ -13,6 +13,7 @@
 
 pub mod hash;
 pub mod signing;
+pub mod slip10;
 pub mod threshold;
 
 #[cfg(feature = "bls")]

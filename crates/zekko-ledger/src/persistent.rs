@@ -31,7 +31,8 @@ const BLOCKS_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::ne
 
 /// Key = 32-byte block hash.
 /// Value = 8-byte little-endian height.
-const BLOCK_HASH_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("block_hashes");
+const BLOCK_HASH_TABLE: TableDefinition<'static, &[u8], &[u8]> =
+    TableDefinition::new("block_hashes");
 
 /// Key = 32-byte txid.
 /// Value = bincode-serialized `(height: u64, tx_index: usize)`.
@@ -286,7 +287,10 @@ impl Ledger for PersistentLedger {
 
                 let mut addrs = HashSet::new();
                 for input in &tx.inputs {
-                    let u = Utxo { tx: input.prev_tx, idx: input.prev_idx };
+                    let u = Utxo {
+                        tx: input.prev_tx,
+                        idx: input.prev_idx,
+                    };
                     if let Some(entry) = consumed_owners.get(&u) {
                         addrs.insert(entry.owner);
                     }
@@ -299,8 +303,9 @@ impl Ledger for PersistentLedger {
                     let mut vec: Vec<(u64, usize)> = {
                         let existing = addr_tx_table.get(key).ok().flatten();
                         if let Some(bytes) = existing {
-                            bincode::deserialize(bytes.value())
-                                .map_err(|e| LedgerError::Internal(format!("deserialize addr_tx: {e}")))?
+                            bincode::deserialize(bytes.value()).map_err(|e| {
+                                LedgerError::Internal(format!("deserialize addr_tx: {e}"))
+                            })?
                         } else {
                             Vec::new()
                         }
@@ -534,7 +539,7 @@ mod tests {
         assert_eq!(ledger.total_issued(), 0);
         assert_eq!(ledger.state_root(), Hash::ZERO);
 
-        let beneficiary = Address([42u8; 20]);
+        let beneficiary = Address([42u8; 32]);
         let block = dummy_block(
             0,
             vec![coinbase_tx(0, beneficiary, crate::GENESIS_REWARD_ZEK)],
@@ -558,7 +563,7 @@ mod tests {
     #[test]
     fn preview_matches_apply_root() {
         let (ledger, _path) = temp_db();
-        let beneficiary = Address([42u8; 20]);
+        let beneficiary = Address([42u8; 32]);
         let block = dummy_block(
             0,
             vec![coinbase_tx(0, beneficiary, crate::GENESIS_REWARD_ZEK)],

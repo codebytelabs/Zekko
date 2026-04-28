@@ -381,8 +381,17 @@ impl BftConsensus {
         beneficiary: Address,
         txs: Vec<Tx>,
     ) -> Result<BlockProposal, ConsensusError> {
-        // 1) Build the coinbase tx paying the beneficiary the expected reward.
-        let reward = self.ledger.block_reward(height);
+        // 1) Build the coinbase tx paying the beneficiary subsidy + fees.
+        let subsidy = self.ledger.block_reward(height);
+        let mut total_fees: u128 = 0;
+        for tx in &txs {
+            total_fees = total_fees
+                .checked_add(tx.fee.0)
+                .ok_or(ConsensusError::InvalidProposal("fee overflow".into()))?;
+        }
+        let reward = subsidy
+            .checked_add(total_fees)
+            .ok_or(ConsensusError::InvalidProposal("reward overflow".into()))?;
         let coinbase = Tx {
             version: 1,
             kind: TxKind::Transfer,
@@ -470,7 +479,7 @@ impl BftConsensus {
             state.precommits.insert(current_round, BTreeMap::new());
         }
 
-        debug!(target = "zekko-consensus", height, %block_hash, reward_zek = reward, "proposed");
+        debug!(target = "zekko-consensus", height, %block_hash, subsidy_zek = subsidy, fees_zek = total_fees, reward_zek = reward, "proposed");
         Ok(proposal)
     }
 
@@ -742,10 +751,10 @@ mod tests {
         };
         let bft = BftConsensus::new(ledger.clone(), vs, None);
 
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let voters = [Address([1u8; 20]), Address([2u8; 20]), Address([3u8; 20])];
+        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
 
         for v in &voters {
             bft.register_prevote(Vote {
@@ -786,10 +795,10 @@ mod tests {
         };
         let bft = BftConsensus::new(ledger, vs, None);
 
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let voters = [Address([1u8; 20]), Address([2u8; 20]), Address([3u8; 20])];
+        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
         for v in &voters {
             bft.register_prevote(Vote {
                 height: 0,
@@ -829,14 +838,14 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
         // Only one precommit → below quorum.
         bft.register_precommit(Vote {
             height: 0,
             round: 0,
             block_hash: Some(proposal.block_hash),
-            voter: Address([1u8; 20]),
+            voter: Address([1u8; 32]),
             voting_power: 10,
         })
         .unwrap();
@@ -861,7 +870,7 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
 
         // Propose starts at round=0, step=Propose.
         let _proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
@@ -891,7 +900,7 @@ mod tests {
             validators: vec![validator(1, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
 
         let _proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
         assert_eq!(bft.step(), Step::Propose);
@@ -912,7 +921,7 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
 
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
         assert!(bft.on_timeout(0, Step::Propose));
@@ -925,7 +934,7 @@ mod tests {
                 height: 0,
                 round: 0,
                 block_hash: Some(proposal.block_hash),
-                voter: Address([1u8; 20]),
+                voter: Address([1u8; 32]),
                 voting_power: 10,
             })
             .expect_err("stale round vote must error");
@@ -951,10 +960,10 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 20]);
+        let alice = Address([1u8; 32]);
         let vote = Vote {
             height: 0,
             round: 0,
@@ -977,10 +986,10 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 20]);
+        let alice = Address([1u8; 32]);
         let alt_hash = Hash([0xAAu8; 32]);
         assert_ne!(alt_hash, proposal.block_hash);
 
@@ -1030,10 +1039,10 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 20]);
+        let alice = Address([1u8; 32]);
         let alt_hash = Hash([0xBBu8; 32]);
 
         bft.register_precommit(Vote {
@@ -1073,10 +1082,10 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 20]);
+        let alice = Address([1u8; 32]);
         let alt_hash = Hash([0xCCu8; 32]);
 
         // Slash Alice via a conflicting prevote pair.
@@ -1112,7 +1121,7 @@ mod tests {
 
         // Remaining honest validators still reach quorum (2 * 10 = 20 <
         // quorum=21), so commit should fail even with Alice ignored.
-        for v in [Address([2u8; 20]), Address([3u8; 20])] {
+        for v in [Address([2u8; 32]), Address([3u8; 32])] {
             bft.register_precommit(Vote {
                 height: 0,
                 round: 0,
@@ -1137,10 +1146,10 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
 
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
-        let voters = [Address([1u8; 20]), Address([2u8; 20]), Address([3u8; 20])];
+        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
         for v in &voters {
             bft.register_prevote(Vote {
                 height: 0,
@@ -1201,7 +1210,7 @@ mod tests {
             ],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
 
         // ---- Round 1: Slash the Byzantine validator ----
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
@@ -1211,11 +1220,11 @@ mod tests {
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         ]);
 
-        let byzantine = Address([4u8; 20]);
+        let byzantine = Address([4u8; 32]);
 
         // Honest validators vote correctly
         for id in [1u8, 2, 3] {
-            let voter = Address([id; 20]);
+            let voter = Address([id; 32]);
             bft.register_prevote(Vote {
                 height: 0,
                 round: 0,
@@ -1287,7 +1296,7 @@ mod tests {
         let hash2 = proposal2.block_hash;
 
         for id in [1u8, 2, 3] {
-            let voter = Address([id; 20]);
+            let voter = Address([id; 32]);
             bft.register_prevote(Vote {
                 height: 1,
                 round: 0,
@@ -1337,7 +1346,7 @@ mod tests {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
         let bft = BftConsensus::new(ledger, vs, None);
-        let beneficiary = Address([9u8; 20]);
+        let beneficiary = Address([9u8; 32]);
 
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
         let block = &proposal.block;
@@ -1345,13 +1354,20 @@ mod tests {
         // Reconstruct the statement the prover used.
         let stmt = zekko_stark::Statement {
             kind: "block.v1".into(),
-            public_inputs: bincode::serialize(&(block.header.height, block.header.parent, Hash::ZERO, block.header.txs_root))
-                .expect("serializable"),
+            public_inputs: bincode::serialize(&(
+                block.header.height,
+                block.header.parent,
+                Hash::ZERO,
+                block.header.txs_root,
+            ))
+            .expect("serializable"),
         };
 
         // Verify the attached proof.
         let start = Instant::now();
-        MockProver.verify(&stmt, &block.proof).expect("block proof must verify");
+        MockProver
+            .verify(&stmt, &block.proof)
+            .expect("block proof must verify");
         let elapsed = start.elapsed();
         assert!(
             elapsed.as_millis() < 100,

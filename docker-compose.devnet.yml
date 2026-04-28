@@ -81,6 +81,17 @@ services:
       zekko-node:
         condition: service_healthy
 
+  wallet-snap:
+    build:
+      context: ./wallet-snap
+      dockerfile: Dockerfile
+    container_name: zekko-wallet-snap
+    ports:
+      - "9000:9000"
+    networks:
+      - zekko-net
+    restart: unless-stopped
+
   # Prometheus — scrapes metrics (node metrics endpoint TBD)
   prometheus:
     image: prom/prometheus:latest

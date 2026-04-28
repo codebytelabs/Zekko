@@ -314,7 +314,7 @@ fn produce_block(
         .context("proposal")?;
 
     for (idx, _entry) in node.validator_entries.iter().enumerate() {
-        let voter = Address([idx as u8 + 1; 20]);
+        let voter = Address([idx as u8 + 1; 32]);
         let prevote = Vote {
             height,
             round: node.bft.round(),
@@ -396,7 +396,7 @@ async fn run_devnet(
         InProcessNetwork::new(),
     )?;
     let mut stream = node.network.subscribe(&node.block_topic);
-    let beneficiary = Address([42u8; 20]);
+    let beneficiary = Address([42u8; 32]);
 
     // Optional RPC server for the lifetime of the devnet run.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
@@ -469,7 +469,7 @@ async fn run_long(
         data_dir.as_deref(),
         InProcessNetwork::new(),
     )?;
-    let beneficiary = Address([42u8; 20]);
+    let beneficiary = Address([42u8; 32]);
     let _block_stream = node.network.subscribe(&node.block_topic);
 
     // Subscribe to tx gossip so foreign peers can populate our mempool.
@@ -590,7 +590,7 @@ mod tests {
     fn persistent_bootstrap_reopens_tip_hash() {
         let dir = temp_data_dir();
         let node = bootstrap(1, None, Some(dir.as_path()), InProcessNetwork::new()).unwrap();
-        let beneficiary = Address([42u8; 20]);
+        let beneficiary = Address([42u8; 32]);
         let tip_hash = produce_block(&node, 0, Hash::ZERO, beneficiary, 100).unwrap();
         assert_eq!(node.ledger.tip_hash(), tip_hash);
         drop(node);

@@ -31,6 +31,45 @@ def rpc_call(method, params=None):
 
 
 # ---------------------------------------------------------------------------
+# Template Filters
+# ---------------------------------------------------------------------------
+
+_ZEK_PER_ZKO = 10 ** 18
+_ZEKKO_ADDRESS_RE = re.compile(r"^zk1[023456789acdefghjklmnpqrstuvwxyz]{58}$")
+
+def is_zk_address(value):
+    return isinstance(value, str) and _ZEKKO_ADDRESS_RE.fullmatch(value.lower()) is not None
+
+def is_rpc_error(value):
+    return isinstance(value, dict) and "error" in value
+
+@app.template_filter('format_zko')
+def format_zko(val_zek):
+    """Format a zek (base-unit) integer as exact ZKO with up to 18 decimals.
+
+    Uses integer math so large supply numbers (e.g. 21M ZKO = 21e6 * 1e18 zek)
+    stay precise. Trailing zeros and trailing '.' are trimmed.
+    """
+    try:
+        n = int(str(val_zek).strip())
+    except (ValueError, TypeError, AttributeError):
+        return "0"
+    if n == 0:
+        return "0"
+    sign = "-" if n < 0 else ""
+    n = abs(n)
+    whole, frac = divmod(n, _ZEK_PER_ZKO)
+    frac_str = f"{frac:018d}".rstrip("0")
+    whole_str = f"{whole:,}"  # add thousands separators
+    return f"{sign}{whole_str}.{frac_str}" if frac_str else f"{sign}{whole_str}"
+
+@app.template_filter('format_address')
+def format_address(addr):
+    if not addr:
+        return addr
+    return addr
+
+# ---------------------------------------------------------------------------
 # HTML pages (server-rendered)
 # ---------------------------------------------------------------------------
 
@@ -65,9 +104,18 @@ def tx_page(txid):
 @app.route("/address/<addr>")
 def address_page(addr):
     """Address detail page with balance + tx history + UTXOs."""
+    if not is_zk_address(addr):
+        return render_template(
+            "error.html", message=f"Invalid Zekko address '{addr}'. Expected canonical zk1 address."
+        ), 400
     balance = rpc_call("balance", {"address": addr})
     utxos = rpc_call("list_utxos", {"address": addr})
     txs = rpc_call("address_txs", {"address": addr, "limit": 20, "offset": 0})
+    rpc_error = next((v["error"] for v in (balance, utxos, txs) if is_rpc_error(v)), None)
+    if rpc_error:
+        return render_template(
+            "error.html", message=f"Unable to load address data: {rpc_error}"
+        ), 502
     return render_template(
         "address.html",
         address=addr,
@@ -88,17 +136,15 @@ def search():
     if query.isdigit():
         return redirect(url_for("block_page", height=int(query)))
 
-    # Strip optional 0x prefix for hex checks
-    raw = query[2:] if query.lower().startswith("0x") else query
-    raw = raw.lower()
+    raw = query.lower()
 
     # Tx hash: 64 hex chars
     if re.fullmatch(r"[0-9a-f]{64}", raw):
         return redirect(url_for("tx_page", txid=raw))
 
-    # Address: 40 hex chars
-    if re.fullmatch(r"[0-9a-f]{40}", raw):
-        return redirect(url_for("address_page", addr=raw))
+    # Address: canonical Zekko bech32m form (checksum validated by RPC)
+    if is_zk_address(raw):
+        return redirect(url_for("address_page", addr=query))
 
     # Fallback: try tx lookup, then block, then address
     tx = rpc_call("get_tx", {"txid": raw})
@@ -151,6 +197,8 @@ def api_tx(txid):
 @app.route("/api/address/<addr>")
 def api_address(addr):
     """Address info JSON: balance, UTXOs, txs."""
+    if not is_zk_address(addr):
+        return jsonify({"error": "Invalid Zekko address. Expected canonical zk1 address."}), 400
     limit = min(int(request.args.get("limit", 20)), 100)
     offset = int(request.args.get("offset", 0))
     return jsonify(

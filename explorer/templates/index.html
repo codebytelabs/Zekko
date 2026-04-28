@@ -185,7 +185,7 @@
             data: {
                 datasets: [{
                     label: 'Total Supply',
-                    data: supplyHistory.map(p => p.y / 1e9),
+                    data: supplyHistory.map(p => p.y / 1e18),
                     borderColor: '#00d4aa',
                     backgroundColor: 'rgba(0,212,170,0.1)',
                     fill: true,
@@ -200,7 +200,13 @@
                 scales: {
                     x: { display: false },
                     y: {
-                        ticks: { color: '#5a6f8a', callback: v => v.toFixed(1) + ' GZEK' },
+                        ticks: { color: '#5a6f8a', callback: v => {
+                            if (v >= 1e12) return (v / 1e12).toFixed(2) + ' TZKO';
+                            if (v >= 1e9) return (v / 1e9).toFixed(2) + ' GZKO';
+                            if (v >= 1e6) return (v / 1e6).toFixed(2) + ' MZKO';
+                            if (v >= 1e3) return (v / 1e3).toFixed(2) + ' KZKO';
+                            return v.toLocaleString('en-US', {maximumFractionDigits: 2}) + ' ZKO';
+                        } },
                         grid: { color: '#1e2d4d' }
                     }
                 }

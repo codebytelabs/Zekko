@@ -63,6 +63,16 @@ Living PM document. One canonical artifact for every sprint, epic, milestone, ow
 - [ ] **Block proof generation test** — integration test: produce block → generate STARK proof → verify proof < 100 ms.
 - [ ] **Proof serialization** — `Proof` struct must carry SP1 proof bytes; verify bincode roundtrip.
 
+#### S5++ — Wallet Hardening (in flight, parallel track)
+
+- [x] **18-decimal `zek` base unit** across types/RPC/UI; matches MetaMask precision.
+- [x] **Bech32m addresses** (`zk1…`) with 32-byte payload; legacy 20-byte hex addresses removed.
+- [x] **Canonical SLIP-10 ed25519 derivation** in pure Rust (`zekko-crypto::slip10`) at path `m/44'/1409'/0'/0'/0'`; SLIP-0010 spec vectors as tests.
+- [x] **Cross-app account parity** — same BIP-39 mnemonic yields the same `zk1` address in the web wallet, browser extension, MetaMask Snap, and Rust CLI; new `wallet_from_mnemonic` RPC is the single source of truth.
+- [x] **Snap manifest pinned** to `["m","44'","1409'","0'","0'","0'"]` ed25519 entropy; double-derive bug fixed.
+- [x] **Wallet schema v2** — both web wallet (`zekko_wallets[].schema`) and extension (`zekko_wallet_enc.schema`) stamp v2 records; legacy entries surface a clear "re-import via mnemonic" message instead of silently signing with the wrong key.
+- [x] **Stale-test debt cleared** — CLI send fixture now uses bech32m; ledger supply-cap test uses `MAX_SUPPLY_ZEK` (10^18) instead of pre-decimal `10^8`.
+
 ### Sprint → Product Milestones (Plain English)
 
 | Sprint | What It Means (Non-Technical) | What You Can Actually Do Right Now | Who This Is For |

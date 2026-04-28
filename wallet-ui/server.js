@@ -100,8 +100,8 @@ app.post('/api/proxy', async (req, res) => {
 // ---------------------------------------------------------------------------
 
 function isValidAddress(addr) {
-    const raw = String(addr).trim().toLowerCase().replace(/^0x/, '');
-    return /^[0-9a-f]{40}$/.test(raw);
+    const raw = String(addr).trim().toLowerCase();
+    return /^zk1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(raw);
 }
 
 app.post('/api/faucet', async (req, res) => {
@@ -109,7 +109,9 @@ app.post('/api/faucet', async (req, res) => {
     const { address, amount } = req.body;
 
     if (!address || !isValidAddress(address)) {
-        return res.status(400).json({ error: 'Invalid address. Expected 40 hex characters.' });
+        return res.status(400).json({
+            error: 'Invalid address. Expected Zekko bech32m address with prefix zk1.',
+        });
     }
 
     const amountStr = String(amount ?? DEFAULT_FAUCET_ZKO).trim();

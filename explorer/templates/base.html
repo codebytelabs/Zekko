@@ -56,15 +56,16 @@
             return str.slice(0, len) + '...' + str.slice(-len);
         }
 
+        const ZEK_PER_ZKO_BIG = 1000000000000000000n;
         function formatZek(val) {
-            if (!val) return '0 ZEK';
-            const n = parseInt(val);
-            if (isNaN(n)) return val;
-            if (n >= 1e12) return (n / 1e12).toFixed(2) + ' TZEK';
-            if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GZEK';
-            if (n >= 1e6) return (n / 1e6).toFixed(2) + ' MZEK';
-            if (n >= 1e3) return (n / 1e3).toFixed(2) + ' KZEK';
-            return n.toLocaleString() + ' ZEK';
+            if (val === null || val === undefined || val === '') return '0 ZKO';
+            let n;
+            try { n = BigInt(String(val).replace(/\D.*$/, '') || '0'); }
+            catch { return String(val); }
+            const whole = n / ZEK_PER_ZKO_BIG;
+            const frac = (n % ZEK_PER_ZKO_BIG).toString().padStart(18, '0').replace(/0+$/, '');
+            const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+            return frac ? `${wholeStr}.${frac} ZKO` : `${wholeStr} ZKO`;
         }
 
         function timeAgo(ts) {

@@ -3,8 +3,8 @@
  * Connects to the MetaMask Zekko Snap for address display, balance, and sending.
  */
 
-const SNAP_ID = 'npm:zekko-snap';
 const SNAP_ORIGIN = 'local:http://localhost:9000';
+const FAUCET_URL = 'http://localhost:8081/faucet.html';
 
 let installedSnapId = null; // set to the ID that successfully installed
 let zekkoAddress = null;
@@ -56,6 +56,77 @@ function onNetworkChange() {
     document.getElementById('explorer-url').value = p.explorer;
   }
   saveNetwork();
+  if (installedSnapId && zekkoAddress) {
+    refreshAccountData();
+  }
+}
+
+function getExplorerUrl() {
+  return (document.getElementById('explorer-url')?.value || NETWORK_PRESETS.local.explorer)
+    .trim()
+    .replace(/\/+$/, '');
+}
+
+function setConnectButtonLabel(label) {
+  const btn = document.getElementById('connect-btn');
+  if (btn) btn.textContent = label;
+}
+
+function setAccountActionState(enabled) {
+  document.getElementById('send-btn').disabled = !enabled;
+  document.getElementById('copy-address-btn').disabled = !enabled;
+  document.getElementById('use-faucet-btn').disabled = !enabled;
+  document.getElementById('view-explorer-btn').disabled = !enabled;
+}
+
+function showConnectResult(msg, isError = false) {
+  const result = document.getElementById('connect-result');
+  result.className = 'result show ' + (isError ? 'err' : 'ok');
+  result.textContent = msg;
+}
+
+function formatSnapError(err) {
+  const message = err?.message || String(err);
+  if (
+    message.includes('local snaps is disabled') ||
+    message.includes('Fetching local snaps') ||
+    message.includes('Flask')
+  ) {
+    return 'Local Snaps need MetaMask Flask. Open Flask and reconnect.';
+  }
+  return message;
+}
+
+async function getInstalledSnap() {
+  if (!ethereum || !ethereum.isMetaMask) return null;
+  try {
+    const snaps = await ethereum.request({ method: 'wallet_getSnaps' });
+    return Object.keys(snaps || {}).find((id) => id === SNAP_ORIGIN) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function copyToClipboard(value, successMessage) {
+  await navigator.clipboard.writeText(value);
+  showConnectResult(successMessage, false);
+}
+
+function openFaucetWithAddress() {
+  if (!zekkoAddress) return;
+  const url = new URL(FAUCET_URL);
+  url.searchParams.set('address', zekkoAddress);
+  window.open(url.toString(), '_blank', 'noopener');
+}
+
+function openExplorerForAddress() {
+  if (!zekkoAddress) return;
+  const explorerUrl = getExplorerUrl();
+  if (!explorerUrl.startsWith('http://') && !explorerUrl.startsWith('https://')) {
+    showConnectResult('Explorer URL must start with http:// or https://', true);
+    return;
+  }
+  window.open(`${explorerUrl}/address/${encodeURIComponent(zekkoAddress)}`, '_blank', 'noopener');
 }
 
 // ------------------------------------------------------------------
@@ -76,8 +147,23 @@ async function detectMetaMask() {
     updateStatus('MetaMask not detected — install MetaMask + Flask');
     return;
   }
-  updateStatus('MetaMask detected', true);
   document.getElementById('connect-btn').disabled = false;
+
+  const snapId = await getInstalledSnap();
+  if (!snapId) {
+    updateStatus('MetaMask detected — install Zekko Snap', true);
+    setConnectButtonLabel('Install Zekko Snap for MetaMask');
+    return;
+  }
+
+  installedSnapId = snapId;
+  setConnectButtonLabel('Reconnect Zekko Snap');
+  try {
+    await loadAccount();
+  } catch (err) {
+    updateStatus('MetaMask detected — reconnect Zekko Snap', true);
+    showConnectResult(`Snap installed but not connected yet. ${formatSnapError(err)}`, true);
+  }
 }
 
 // ------------------------------------------------------------------
@@ -86,34 +172,19 @@ async function detectMetaMask() {
 
 async function installSnap() {
   const btn = document.getElementById('connect-btn');
-  const result = document.getElementById('connect-result');
   btn.disabled = true;
-  result.className = 'result';
-  result.textContent = 'Requesting permission...';
-  result.style.display = 'block';
+  showConnectResult('Requesting permission...', false);
 
   try {
-    // Try local snap first (for dev), fallback to npm
-    let id = SNAP_ORIGIN;
-    try {
-      await ethereum.request({ method: 'wallet_requestSnaps', params: { [id]: {} } });
-    } catch (e) {
-      const msg = (e.message || String(e)).toLowerCase();
-      if (msg.includes('not found') || msg.includes('local')) {
-        id = SNAP_ID;
-        await ethereum.request({ method: 'wallet_requestSnaps', params: { [id]: {} } });
-      } else {
-        throw e;
-      }
-    }
+    const id = SNAP_ORIGIN;
+    await ethereum.request({ method: 'wallet_requestSnaps', params: { [id]: {} } });
 
     installedSnapId = id;
-    result.className = 'result show ok';
-    result.textContent = `Snap connected: ${id}`;
-    await loadAccount(id);
+    await loadAccount();
+    setConnectButtonLabel('Reconnect Zekko Snap');
+    showConnectResult(`Snap connected. Zekko address: ${zekkoAddress}`, false);
   } catch (err) {
-    result.className = 'result show err';
-    result.textContent = `Error: ${err.message || err}`;
+    showConnectResult(`Error: ${formatSnapError(err)}`, true);
   } finally {
     btn.disabled = false;
   }
@@ -133,32 +204,42 @@ async function invokeSnap(method, params = {}) {
 // Account loading
 // ------------------------------------------------------------------
 
-async function loadAccount(snapId) {
-  try {
-    const addrRes = await invokeSnap('getAddress');
-    zekkoAddress = addrRes.address;
-    document.getElementById('address').value = zekkoAddress;
+async function loadAccount() {
+  const addrRes = await invokeSnap('getAddress');
+  zekkoAddress = addrRes.address;
+  const addressInput = document.getElementById('address');
+  addressInput.value = zekkoAddress;
+  addressInput.title = zekkoAddress;
 
-    const pkRes = await invokeSnap('getPublicKey');
-    zekkoPubkey = pkRes.publicKey;
-    document.getElementById('pubkey').value = zekkoPubkey.slice(0, 32) + '...';
+  const pkRes = await invokeSnap('getPublicKey');
+  zekkoPubkey = pkRes.publicKey;
+  const pubkeyInput = document.getElementById('pubkey');
+  pubkeyInput.value = zekkoPubkey;
+  pubkeyInput.title = zekkoPubkey;
 
-    await refreshBalance();
+  document.getElementById('account-card').style.display = '';
+  document.getElementById('send-card').style.display = '';
+  document.getElementById('network-card').style.display = '';
+  document.getElementById('activity-card').style.display = '';
+  setAccountActionState(true);
+  updateStatus('MetaMask + Zekko Snap connected', true);
 
-    document.getElementById('account-card').style.display = '';
-    document.getElementById('send-card').style.display = '';
-    document.getElementById('network-card').style.display = '';
-    document.getElementById('activity-card').style.display = '';
+  await refreshAccountData();
 
-    await loadBlocks();
-  } catch (err) {
-    console.error('Failed to load account:', err);
-  }
+  return {
+    address: zekkoAddress,
+    publicKey: zekkoPubkey,
+  };
+}
+
+async function refreshAccountData() {
+  await refreshBalance();
+  await loadBlocks();
 }
 
 async function refreshBalance() {
   if (!zekkoAddress) return;
-  const rpcUrl = document.getElementById('rpc-url').value;
+  const rpcUrl = document.getElementById('rpc-url').value.trim();
   try {
     const res = await invokeSnap('getBalance', { rpcUrl });
     document.getElementById('balance').value = res.balance + ' ZKO';
@@ -172,7 +253,7 @@ async function refreshBalance() {
 // ------------------------------------------------------------------
 
 async function loadBlocks() {
-  const rpcUrl = document.getElementById('rpc-url').value;
+  const rpcUrl = document.getElementById('rpc-url').value.trim();
   const list = document.getElementById('blocks-list');
   try {
     const res = await invokeSnap('getRecentBlocks', { n: 5, rpcUrl });
@@ -202,12 +283,12 @@ async function sendTransaction() {
   const to = document.getElementById('to').value.trim();
   const amount = document.getElementById('amount').value.trim();
   const fee = document.getElementById('fee').value.trim();
-  const rpcUrl = document.getElementById('rpc-url').value;
+  const rpcUrl = document.getElementById('rpc-url').value.trim();
 
-  const isValidAddr = /^zk1[0-9a-fA-F]{40}$/.test(to) || /^0x?[0-9a-fA-F]{40}$/.test(to) || /^[0-9a-fA-F]{40}$/.test(to);
+  const isValidAddr = /^zk1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(to.toLowerCase());
   if (!isValidAddr) {
     result.className = 'result show err';
-    result.textContent = 'Invalid address: zk1... or 40 hex chars';
+    result.textContent = 'Invalid address: use a Zekko zk1 address';
     return;
   }
   if (!/^\d+(\.\d{1,18})?$/.test(amount)) {
@@ -222,33 +303,10 @@ async function sendTransaction() {
   result.style.display = 'block';
 
   try {
-    // Step 1: Fetch UTXOs from node RPC directly (snap doesn't have this yet)
-    const utxoRes = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'address_utxos',
-        params: { address: zekkoAddress },
-      }),
-    });
-    const utxoJson = await utxoRes.json();
-    if (utxoJson.error) throw new Error(utxoJson.error.message);
-
-    const utxos = utxoJson.result?.utxos || [];
-    if (utxos.length === 0) throw new Error('No UTXOs available to spend');
-
-    // Step 2: Build unsigned tx (simplified: single input, 2 outputs)
-    // In a real implementation this would use a proper tx builder library.
-    // For now, we request the snap to sign a pre-built tx hash.
-
-    // Step 3: Get tx hash from node, sign it, submit
-    // Since we don't have a full tx builder, this is a placeholder flow.
-    // In production, the dApp would build the tx bytes and ask the snap to sign.
-
+    const tx = await invokeSnap('transferZko', { to, amount, fee, rpcUrl });
     result.className = 'result show ok';
-    result.textContent = 'Transaction signing ready. Full send flow requires a Zekko tx builder library (not yet implemented in this demo).';
+    result.textContent = `Submitted: ${tx.tx_id}\nAmount: ${tx.amount} ZKO`;
+    await refreshAccountData();
   } catch (err) {
     result.className = 'result show err';
     result.textContent = 'Error: ' + (err.message || err);
@@ -265,11 +323,27 @@ document.addEventListener('DOMContentLoaded', () => {
   // Always show the network card so users can change RPC without installing the Snap first.
   document.getElementById('network-card').style.display = 'block';
   loadNetwork();
+  setAccountActionState(false);
 
   detectMetaMask();
   document.getElementById('connect-btn').addEventListener('click', installSnap);
-  document.getElementById('refresh-btn').addEventListener('click', refreshBalance);
+  document.getElementById('refresh-btn').addEventListener('click', refreshAccountData);
   document.getElementById('send-btn').addEventListener('click', sendTransaction);
+  document.getElementById('copy-address-btn').addEventListener('click', async () => {
+    try {
+      await copyToClipboard(zekkoAddress, 'Copied zk1 address to clipboard.');
+    } catch (err) {
+      showConnectResult(`Copy failed: ${err.message || err}`, true);
+    }
+  });
+  document.getElementById('use-faucet-btn').addEventListener('click', openFaucetWithAddress);
+  document.getElementById('view-explorer-btn').addEventListener('click', openExplorerForAddress);
   document.getElementById('network-select')?.addEventListener('change', onNetworkChange);
-  document.getElementById('rpc-url')?.addEventListener('change', saveNetwork);
+  document.getElementById('rpc-url')?.addEventListener('change', () => {
+    saveNetwork();
+    if (installedSnapId && zekkoAddress) {
+      refreshAccountData();
+    }
+  });
+  document.getElementById('explorer-url')?.addEventListener('change', saveNetwork);
 });

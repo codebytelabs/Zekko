@@ -79,34 +79,95 @@ impl fmt::Display for Hash {
 // Address
 // ---------------------------------------------------------------------------
 
-/// 20‑byte account address (truncated BLAKE3 of the public key).
+/// Human-readable part for Zekko bech32m addresses (`zk1<payload><checksum>`).
+pub const ADDRESS_HRP: &str = "zk";
+
+/// Errors returned when parsing a bech32m Zekko address.
+#[derive(Debug, Error)]
+pub enum AddressParseError {
+    /// Input was not valid bech32 / bech32m.
+    #[error("bech32 decode error: {0}")]
+    Bech32(String),
+
+    /// Input was bech32 but with an HRP other than `zk`.
+    #[error("invalid HRP: expected `{ADDRESS_HRP}`, got `{0}`")]
+    WrongHrp(String),
+
+    /// Decoded payload was not exactly 32 bytes.
+    #[error("invalid address length: expected 32 bytes, got {0}")]
+    WrongLength(usize),
+}
+
+/// 32‑byte account address (full BLAKE3 hash of the public key).
+///
+/// Encoded for users as bech32m with HRP `zk`, e.g.
+/// `zk1qqxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxk6rh84`.
+/// The checksum prevents typo-induced loss of funds, and the 32-byte payload
+/// makes the format structurally incompatible with EVM 20-byte addresses
+/// (Solana-style: no `0x` aliasing possible).
 #[derive(Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize, Default)]
-pub struct Address(pub [u8; 20]);
+pub struct Address(pub [u8; 32]);
 
 impl Address {
     /// Derive an address from an arbitrary public‑key byte string.
+    ///
+    /// `Address = blake3(pubkey)` — full 32-byte digest, no truncation. The
+    /// pubkey is hashed (rather than used directly as in Solana) so that the
+    /// raw public key is hidden until the account first spends.
     pub fn from_pubkey(pubkey: &[u8]) -> Self {
         let digest = blake3::hash(pubkey);
-        let mut out = [0u8; 20];
-        out.copy_from_slice(&digest.as_bytes()[..20]);
-        Self(out)
+        Self(*digest.as_bytes())
     }
 
-    /// Hex representation.
+    /// Lowercase hex representation of the raw 32-byte payload, no prefix.
+    /// Intended for debug/explorer internal use — never user-facing.
     pub fn to_hex(&self) -> String {
         hex::encode(self.0)
+    }
+
+    /// Encode as bech32m with HRP `zk`.
+    pub fn to_bech32m(&self) -> String {
+        let hrp = bech32::Hrp::parse(ADDRESS_HRP).expect("ADDRESS_HRP is valid");
+        bech32::encode::<bech32::Bech32m>(hrp, &self.0).expect("32 bytes always encodable")
+    }
+
+    /// Parse a user-supplied bech32m string. Strict: rejects EVM `0x` and
+    /// raw hex; rejects non-`zk` HRPs; rejects bech32 (non-`m`) checksums.
+    pub fn parse_bech32m(s: &str) -> Result<Self, AddressParseError> {
+        // `CheckedHrpstring::new::<Bech32m>` enforces the bech32m checksum
+        // explicitly; the top-level `bech32::decode` accepts either variant.
+        let checked = bech32::primitives::decode::CheckedHrpstring::new::<bech32::Bech32m>(s)
+            .map_err(|e| AddressParseError::Bech32(e.to_string()))?;
+        let hrp = checked.hrp();
+        if hrp.as_str() != ADDRESS_HRP {
+            return Err(AddressParseError::WrongHrp(hrp.as_str().to_string()));
+        }
+        let data: Vec<u8> = checked.byte_iter().collect();
+        if data.len() != 32 {
+            return Err(AddressParseError::WrongLength(data.len()));
+        }
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&data);
+        Ok(Self(out))
     }
 }
 
 impl fmt::Debug for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Addr({})", self.to_hex())
+        write!(f, "Addr({})", self.to_bech32m())
     }
 }
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "zk1{}", self.to_hex())
+        write!(f, "{}", self.to_bech32m())
+    }
+}
+
+impl std::str::FromStr for Address {
+    type Err = AddressParseError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse_bech32m(s)
     }
 }
 
@@ -188,11 +249,6 @@ pub enum TxKind {
         contract: Hash,
         /// Opaque calldata. May be encrypted in the mempool layer.
         calldata: Vec<u8>,
-    },
-    /// EVM rollup transaction (deposited to the rollup sequencer).
-    EvmRollup {
-        /// RLP-encoded EVM transaction bytes.
-        payload: Vec<u8>,
     },
 }
 
@@ -377,7 +433,63 @@ mod tests {
         let a1 = Address::from_pubkey(pk);
         let a2 = Address::from_pubkey(pk);
         assert_eq!(a1, a2);
-        assert_eq!(a1.0.len(), 20);
+        assert_eq!(a1.0.len(), 32);
+    }
+
+    #[test]
+    fn address_bech32m_roundtrip() {
+        let addr = Address::from_pubkey(b"alice-public-key");
+        let encoded = addr.to_bech32m();
+        assert!(encoded.starts_with("zk1"));
+        let decoded = Address::parse_bech32m(&encoded).expect("roundtrip ok");
+        assert_eq!(addr, decoded);
+        assert_eq!(format!("{}", addr), encoded);
+    }
+
+    #[test]
+    fn address_rejects_evm_alias() {
+        // EVM-style hex is no longer a valid Zekko address.
+        assert!(Address::parse_bech32m("0xfab1a9814d7f51312078b669f2f9e35179196772").is_err());
+        // Raw hex without bech32 envelope rejected too.
+        assert!(Address::parse_bech32m(
+            "fab1a9814d7f51312078b669f2f9e35179196772fab1a9814d7f51312078b669"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn address_rejects_wrong_hrp() {
+        // Encode 32 bytes under HRP "btc" instead of "zk".
+        let hrp = bech32::Hrp::parse("btc").unwrap();
+        let s = bech32::encode::<bech32::Bech32m>(hrp, &[0u8; 32]).unwrap();
+        match Address::parse_bech32m(&s) {
+            Err(AddressParseError::WrongHrp(h)) => assert_eq!(h, "btc"),
+            other => panic!("expected WrongHrp, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn address_rejects_classic_bech32_checksum() {
+        // bech32 (BIP-173) variant is rejected — only bech32m (BIP-350) allowed.
+        let hrp = bech32::Hrp::parse("zk").unwrap();
+        let s = bech32::encode::<bech32::Bech32>(hrp, &[0u8; 32]).unwrap();
+        assert!(Address::parse_bech32m(&s).is_err());
+    }
+
+    #[test]
+    fn address_typo_caught_by_checksum() {
+        let addr = Address::from_pubkey(b"bob");
+        let s = addr.to_bech32m();
+        // Flip a character in the middle of the payload (after the `zk1` HRP+sep).
+        let mid = s.len() / 2;
+        let mut chars: Vec<char> = s.chars().collect();
+        chars[mid] = if chars[mid] == 'q' { 'p' } else { 'q' };
+        let mutated: String = chars.into_iter().collect();
+        assert_ne!(mutated, s, "test must actually mutate the string");
+        assert!(
+            Address::parse_bech32m(&mutated).is_err(),
+            "typo must be rejected"
+        );
     }
 
     #[test]

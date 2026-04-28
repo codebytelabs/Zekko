@@ -200,12 +200,10 @@ async fn run_send(
         .map_err(|_| anyhow::anyhow!("seed must decode to 32 bytes (64 hex chars)"))?;
     let wallet = Wallet::from_seed(seed_bytes);
 
-    let to_bytes: [u8; 20] = hex::decode(&to)
-        .context("--to must be hex")?
-        .as_slice()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("--to must decode to 20 bytes"))?;
-    let recipient = Address(to_bytes);
+    // Recipient address: bech32m only (HRP `zk`). Raw hex / `0x` rejected.
+    let recipient: Address = to
+        .parse()
+        .map_err(|e| anyhow::anyhow!("invalid --to address: {e} (expected zk1-bech32m)"))?;
 
     let mut builder = TxBuilder::default()
         .pay(recipient, Amount::from_zko(amount_zko))
@@ -365,14 +363,14 @@ mod tests {
         // Passing seed directly as Some(...) bypasses the rpassword prompt.
         let seed = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
-        // A dummy 20-byte recipient address.
-        let to = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        // A dummy 32-byte recipient address rendered in canonical bech32m.
+        let to = Address([0u8; 32]).to_string();
 
         // Use a dummy RPC endpoint so the submission fails and we exercise
         // the offline fallback print path.
         let result = run_send(
             Some(seed.to_string()),
-            to.to_string(),
+            to,
             1,                                    // amount_zko
             1000,                                 // expires_at
             0,                                    // fee_zek

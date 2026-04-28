@@ -8,7 +8,6 @@ members = [
     "crates/zekko-zkvm",
     "crates/zekko-mempool",
     "crates/zekko-consensus",
-    "crates/zekko-evm",
     "crates/zekko-prover-market",
     "crates/zekko-p2p",
     "crates/zekko-rpc",
@@ -63,6 +62,7 @@ once_cell        = "1"
 
 # Misc
 hex              = "0.4"
+bech32           = "0.11"
 rpassword        = "7"
 toml             = "0.8"
 uuid             = { version = "1", features = ["v4", "serde"] }
@@ -72,6 +72,7 @@ chrono           = { version = "0.4", default-features = false, features = ["clo
 blake3           = "1"
 sha2             = "0.10"
 sha3             = "0.10"
+hmac             = "0.12"
 ed25519-dalek    = { version = "2", features = ["rand_core", "serde"] }
 rand             = "0.8"
 rand_chacha      = "0.3"
@@ -83,7 +84,6 @@ redb             = "2"
 # Optional: heavy / moving back-ends (feature-gated in consuming crates)
 libp2p           = { version = "0.53", default-features = false }
 wasmtime         = "24"
-revm             = "14"
 blst             = "0.3"
 winterfell       = "0.9"
 
@@ -105,7 +105,6 @@ zekko-stark           = { path = "crates/zekko-stark",           version = "0.1.
 zekko-zkvm            = { path = "crates/zekko-zkvm",            version = "0.1.0" }
 zekko-mempool         = { path = "crates/zekko-mempool",         version = "0.1.0" }
 zekko-consensus       = { path = "crates/zekko-consensus",       version = "0.1.0" }
-zekko-evm             = { path = "crates/zekko-evm",             version = "0.1.0" }
 zekko-prover-market   = { path = "crates/zekko-prover-market",   version = "0.1.0" }
 zekko-p2p             = { path = "crates/zekko-p2p",             version = "0.1.0" }
 zekko-rpc             = { path = "crates/zekko-rpc",             version = "0.1.0" }

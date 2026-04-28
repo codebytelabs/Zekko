@@ -89,19 +89,9 @@ async function rpcCall(method, params = {}) {
 }
 
 // ------------------------------------------------------------------
-// Address derivation — canonical blake3(ed25519_pubkey(seed))[0..20]
+// Mnemonic + key derivation. Delegates to the node so we don't ship
+// blake3 / ed25519 / SLIP-10 in the extension bundle.
 // ------------------------------------------------------------------
-// Must match the Rust node derivation exactly so that the same seed
-// produces the same address in the extension, web wallet, and CLI.
-// Delegates to the node's devnet_derive_address RPC so we don't need
-// to ship blake3+ed25519 wasm in the extension bundle.
-async function deriveAddress(seedHex) {
-  const result = await rpcCall('devnet_derive_address', { seed_hex: seedHex });
-  if (!result?.address) {
-    throw new Error('derive_address: no address in response');
-  }
-  return result.address;
-}
 
 async function bip39FromSeed(seedHex) {
   const result = await rpcCall('bip39_from_seed', { seed_hex: seedHex });
@@ -111,13 +101,30 @@ async function bip39FromSeed(seedHex) {
   return result.mnemonic;
 }
 
-async function bip39ToSeed(mnemonic) {
-  const result = await rpcCall('bip39_to_seed', { mnemonic });
-  if (!result?.seed_hex) {
-    throw new Error('bip39_to_seed: no seed in response');
+// Resolve a BIP-39 mnemonic to the canonical Zekko account via SLIP-10
+// (`m/44'/1409'/0'/0'/0'`). Same mnemonic ⇒ same `zk1` address in the
+// web wallet, this extension, and the MetaMask Snap.
+async function walletFromMnemonic(mnemonic) {
+  const result = await rpcCall('wallet_from_mnemonic', { mnemonic });
+  if (!result?.address || !result?.seed_hex) {
+    throw new Error('wallet_from_mnemonic: malformed response');
   }
-  return result.seed_hex;
+  return result;
 }
+
+// Recover the address for a stored 32-byte ed25519 seed (the SLIP-10 leaf).
+// Used on unlock when we already have the spending key but need its address.
+async function deriveAddress(seedHex) {
+  const result = await rpcCall('devnet_derive_address', { seed_hex: seedHex });
+  if (!result?.address) {
+    throw new Error('devnet_derive_address: no address in response');
+  }
+  return result.address;
+}
+
+// Bump when the stored wallet shape changes incompatibly. The extension only
+// stores a single wallet, so legacy entries trigger a forced re-import flow.
+const WALLET_SCHEMA_VERSION = 2;
 
 // ------------------------------------------------------------------
 // UI Helpers
@@ -164,6 +171,18 @@ async function unlockWallet() {
   }
   const stored = await chrome.storage.local.get(['zekko_wallet_enc']);
 
+  // Reject pre-SLIP-10 wallets up front — their seed is BIP-39 entropy, not
+  // the canonical leaf seed, so signing would silently use the wrong key.
+  const schema = stored.zekko_wallet_enc?.schema ?? 1;
+  if (schema < WALLET_SCHEMA_VERSION) {
+    showResult(
+      'unlock-error',
+      'This wallet uses an older derivation. Reset and restore from your mnemonic.',
+      true,
+    );
+    return;
+  }
+
   // Step 1: decrypt — a failure here means wrong passphrase.
   let seedHex;
   try {
@@ -202,31 +221,28 @@ async function createWallet() {
     return;
   }
 
-  const seed = crypto.getRandomValues(new Uint8Array(32));
-  const seedHex = Array.from(seed).map(b => b.toString(16).padStart(2, '0')).join('');
+  const entropy = crypto.getRandomValues(new Uint8Array(32));
+  const entropyHex = Array.from(entropy).map(b => b.toString(16).padStart(2, '0')).join('');
 
-  // Derive the canonical address via RPC before committing to storage,
-  // so a node-down scenario fails fast rather than producing an
-  // un-unlockable wallet.
-  let address;
+  // Generate the BIP-39 24-word phrase, then derive the canonical SLIP-10
+  // account. The stored seed is the SLIP-10 leaf private-key seed, so the
+  // same mnemonic recovers the same address across web wallet / Snap / CLI.
+  let mnemonic;
+  let account;
   try {
-    address = await deriveAddress(seedHex);
+    mnemonic = await bip39FromSeed(entropyHex);
+    account = await walletFromMnemonic(mnemonic);
   } catch (e) {
     showResult('create-error', `Cannot reach node: ${e.message}`, true);
     return;
   }
 
-  // Generate BIP39 mnemonic from the seed via RPC.
-  let mnemonic;
-  try {
-    mnemonic = await bip39FromSeed(seedHex);
-  } catch (e) {
-    showResult('create-error', `BIP39 conversion failed: ${e.message}`, true);
-    return;
-  }
+  const seedHex = account.seed_hex;
+  const address = account.address;
 
   const encrypted = await encryptSeed(seedHex, passphrase);
   encrypted.createdAt = Date.now();
+  encrypted.schema = WALLET_SCHEMA_VERSION;
   await chrome.storage.local.set({ zekko_wallet_enc: encrypted });
 
   wallet = { seedHex, address, createdAt: encrypted.createdAt };
@@ -243,8 +259,8 @@ async function restoreFromMnemonic() {
   const confirm = $('restore-passphrase-confirm').value;
 
   const words = phrase.split(/\s+/).filter(Boolean);
-  if (words.length !== 24) {
-    showResult('restore-error', 'Mnemonic must be exactly 24 words', true);
+  if (![12, 15, 18, 21, 24].includes(words.length)) {
+    showResult('restore-error', 'Mnemonic must be 12, 15, 18, 21 or 24 words', true);
     return;
   }
   if (passphrase.length < 8) {
@@ -256,24 +272,19 @@ async function restoreFromMnemonic() {
     return;
   }
 
-  let seedHex;
+  let account;
   try {
-    seedHex = await bip39ToSeed(phrase);
+    account = await walletFromMnemonic(phrase);
   } catch (e) {
     showResult('restore-error', `Invalid mnemonic: ${e.message}`, true);
     return;
   }
-
-  let address;
-  try {
-    address = await deriveAddress(seedHex);
-  } catch (e) {
-    showResult('restore-error', `Cannot reach node: ${e.message}`, true);
-    return;
-  }
+  const seedHex = account.seed_hex;
+  const address = account.address;
 
   const encrypted = await encryptSeed(seedHex, passphrase);
   encrypted.createdAt = Date.now();
+  encrypted.schema = WALLET_SCHEMA_VERSION;
   await chrome.storage.local.set({ zekko_wallet_enc: encrypted });
 
   wallet = { seedHex, address, createdAt: encrypted.createdAt };
@@ -321,9 +332,9 @@ async function sendTransaction() {
   const fee = $('send-fee').value.trim();
   const result = $('send-result');
 
-  const isValidAddr = /^zk1[0-9a-fA-F]{40}$/.test(to) || /^0x?[0-9a-fA-F]{40}$/.test(to) || /^[0-9a-fA-F]{40}$/.test(to);
+  const isValidAddr = /^zk1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(to.toLowerCase());
   if (!isValidAddr) {
-    showResult('send-result', 'Invalid address: must be 40 hex chars, optionally prefixed with zk1 or 0x', true);
+    showResult('send-result', 'Invalid address: use a Zekko zk1 address', true);
     return;
   }
   if (!/^\d+(\.\d{1,18})?$/.test(amount)) {

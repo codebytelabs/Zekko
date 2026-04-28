@@ -283,7 +283,10 @@ impl InMemoryPlainMempool {
 
     /// Snapshot all currently pending plaintext transactions.
     pub fn snapshot(&self) -> Vec<Tx> {
-        self.pending.iter().map(|entry| entry.value().clone()).collect()
+        self.pending
+            .iter()
+            .map(|entry| entry.value().clone())
+            .collect()
     }
 
     /// Look up a pending transaction by its txid.
@@ -332,7 +335,7 @@ mod tests {
             inputs: vec![],
             outputs: vec![TxOut {
                 value: Amount::from_zek(10),
-                owner: Address([1u8; 20]),
+                owner: Address([1u8; 32]),
             }],
             fee: Amount::from_zek(fee),
             valid_until: 1000,

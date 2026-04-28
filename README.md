@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
+  <a href="#run-the-devnet-docker-one-command">Run Devnet</a> ·
   <a href="#architecture--seven-modules">Architecture</a> ·
   <a href="#monetary-policy-at-a-glance">Monetary policy</a> ·
   <a href="#status">Status</a> ·
@@ -77,20 +78,27 @@ Zekko/
 ├── docs/
 │   └── assets/
 │       └── logo/            ← vendored logo variants (64/128/256/512, color + gray)
-└── crates/
-    ├── zekko-types/           # primitives (Amount, Hash, Tx, ...)
-    ├── zekko-crypto/          # hashing, signatures, threshold crypto
-    ├── zekko-ledger/          # UTXO + 21T monetary policy
-    ├── zekko-stark/           # M2: STARK prover/verifier abstraction
-    ├── zekko-zkvm/            # M3: zkVM for privacy-native contracts
-    ├── zekko-mempool/         # M4: encrypted mempool
-    ├── zekko-consensus/       # M1: Tendermint-lite BFT
-    ├── zekko-evm/             # M5: EVM rollup
-    ├── zekko-prover-market/   # M6: proving market
-    ├── zekko-p2p/             # M7: networking
-    ├── zekko-node/            # node binary + integration tests
-    ├── zekko-sdk/             # client SDK
-    └── zekko-cli/             # ops CLI
+├── crates/
+│   ├── zekko-types/           # primitives (Amount, Hash, Tx, Address, ...)
+│   ├── zekko-crypto/          # hashing, signatures, BIP39/SLIP-10
+│   ├── zekko-ledger/          # UTXO + 21T monetary policy + fee accounting
+│   ├── zekko-stark/           # M2: STARK prover/verifier abstraction
+│   ├── zekko-zkvm/            # M3: zkVM for privacy-native contracts
+│   ├── zekko-mempool/         # M4: plaintext (S2) → encrypted (S7) mempool
+│   ├── zekko-consensus/       # M1: Tendermint-lite BFT (subsidy + fees payout)
+│   ├── zekko-prover-market/   # M6: proving market
+│   ├── zekko-p2p/             # M7: networking (in-process / libp2p)
+│   ├── zekko-rpc/             # JSON-RPC server (devnet_transfer, get_tx, ...)
+│   ├── zekko-node/            # node binary + integration tests
+│   ├── zekko-sdk/             # client SDK
+│   └── zekko-cli/             # ops CLI
+├── explorer/                  # Flask block explorer (Docker-built)
+├── wallet-ui/                 # browser wallet + faucet (Docker-built)
+├── wallet-snap/               # MetaMask Snap + companion site (Docker-built)
+├── wallet-extension/          # standalone Chromium popup wallet
+├── external/enKrypt/          # forked enKrypt (Zekko provider) — separate repo
+├── docker-compose.devnet.yml  # one-command devnet stack
+└── Dockerfile                 # zekko-node container
 ```
 
 ---
@@ -122,30 +130,81 @@ cargo run -p zekko-cli -- policy
 
 ### Optional heavy back-ends
 
-Everything heavy (real ZK proving, real libp2p, real EVM, real WASM) is feature-gated and off by default. Enable per-crate as you need them:
+Everything heavy (real ZK proving, real libp2p, real WASM) is feature-gated and off by default. Enable per-crate as you need them:
 
 ```bash
 cargo build -p zekko-stark  --features winterfell-backend   # real STARK proving
 cargo build -p zekko-zkvm   --features wasmtime-backend     # real WASM execution
-cargo build -p zekko-evm    --features revm-backend         # real EVM execution
 cargo build -p zekko-p2p    --features libp2p-backend       # real P2P (Noise + GossipSub + Kad)
 ```
 
 ---
 
-## Architecture — Seven Modules
+## Run the Devnet (Docker, one command)
+
+The full local Zekko stack — node, explorer, browser wallet, MetaMask Snap companion, Prometheus, and Grafana — is wired into a single Docker Compose file.
+
+**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine + Compose v2). No Rust toolchain required.
+
+```bash
+# 1. Clone
+git clone https://github.com/codebytelabs/Zekko && cd Zekko
+
+# 2. (optional) override the Grafana admin password
+cp .env.example .env
+
+# 3. Bring everything up
+docker compose -f docker-compose.devnet.yml up -d --build
+
+# 4. Tail node logs (block production every 3s)
+docker compose -f docker-compose.devnet.yml logs -f zekko-node
+
+# 5. Tear it all down (and wipe ledger data)
+docker compose -f docker-compose.devnet.yml down -v
+```
+
+Once the stack is healthy you have:
+
+| Service        | URL                              | What it does                                                        |
+| -------------- | -------------------------------- | ------------------------------------------------------------------- |
+| Zekko node RPC | `http://localhost:26657`         | JSON-RPC: `health`, `submit_tx`, `devnet_transfer`, `get_tx`, etc.  |
+| Block explorer | `http://localhost:8080`          | Live blocks, txs, addresses (zk1…), faucet links                    |
+| Wallet UI      | `http://localhost:8081`          | Create wallet, faucet, send ZKO with a configurable fee             |
+| Wallet Snap    | `http://localhost:9000`          | MetaMask Snap companion site (`local:http://localhost:9000`)        |
+| Prometheus     | `http://localhost:9091`          | Metrics scrape                                                      |
+| Grafana        | `http://localhost:3000`          | Dashboards (login `admin` / `${GRAFANA_ADMIN_PASSWORD}`)            |
+
+**Smoke test the devnet in 30 seconds:**
+
+```bash
+# Wait for the node to start producing blocks, then:
+curl -sX POST http://localhost:26657 \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"health","params":{}}'
+# → {"jsonrpc":"2.0","id":1,"result":{"ok":true,...}}
+```
+
+Open the explorer at `http://localhost:8080` — you should see the block height climbing in real time.
+
+### Connect a wallet
+
+- **Browser wallet:** open `http://localhost:8081`, create a wallet, hit the faucet, send a tx. Fee defaults to `0.001 ZKO`.
+- **MetaMask Snap:** open `http://localhost:9000`, install the local Snap, send a transfer. Verify on the explorer.
+- **Enkrypt extension** *(optional, separate repo)*: clone [`codebytelabs/enKrypt`](https://github.com/codebytelabs/enKrypt) (`feat/zekko-spike`), `yarn && yarn workspace @enkryptcom/extension build:chrome`, load `dist/` as an unpacked extension, select Zekko Devnet.
+
+---
+
+## Architecture — Six Modules
 
 ```mermaid
 graph TB
     W[Wallet / zkApp] --> M4
-    E[EVM dApp] --> M5
-    M4[M4 Encrypted Mempool] --> M1
+    M4[M4 Mempool] --> M1
     M1[M1 PoS + BFT Consensus] --> M2
     M2[M2 STARK Proof System] --> M1
     M1 --> M3[M3 zkVM]
     M3 --> M1
     M1 --> M7[M7 P2P Network]
-    M5[M5 EVM Rollup] --> M1
     M6[M6 Prover Market] --> M2
     M2 --> M6
     M7 --> NODES[Validator / Full Nodes]
@@ -159,8 +218,7 @@ graph TB
 | M1     | Consensus (PoS + Tendermint BFT)       | `zekko-consensus`                    |
 | M2     | Recursive STARK proof system           | `zekko-stark`                        |
 | M3     | zkVM for privacy-native contracts      | `zekko-zkvm`                         |
-| M4     | Encrypted mempool (MEV resistance)     | `zekko-mempool`                      |
-| M5     | EVM rollup track                       | `zekko-evm`                          |
+| M4     | Mempool (plaintext → encrypted)        | `zekko-mempool`                      |
 | M6     | Permissionless prover market           | `zekko-prover-market`                |
 | M7     | P2P networking (in-process / libp2p)   | `zekko-p2p`                          |
 
@@ -201,14 +259,17 @@ Full architecture → [`ARCHITECTURE.md`](./ARCHITECTURE.md) · Full spec → [`
 
 ## Status
 
-| Phase                                       | State         |
-| ------------------------------------------- | ------------- |
-| **S0 — Foundation (v0.1.0)**                | ✅ Complete    |
-| **S1 — Persistence, RPC, BLS aggregation**  | 🚧 In progress |
-| S2 — Encrypted mempool (real threshold DKG) | ⏳ Planned     |
-| S3 — libp2p on devnet                       | ⏳ Planned     |
-| Phase 2 — Incentivized testnet              | ⏳ 2026 Q4     |
-| Phase 3 — Mainnet genesis                   | ⏳ 2027 Q2     |
+| Phase                                                        | State           |
+| ------------------------------------------------------------ | --------------- |
+| **S0 — Foundation (v0.1.0)**                                 | ✅ Complete      |
+| **S1 — Persistence, RPC, brand**                             | ✅ Complete      |
+| **S2 — Plaintext mempool, `submit_tx`, block production v1** | ✅ Complete      |
+| **S3 — libp2p devnet (Noise + GossipSub + Kad + mDNS)**      | ✅ Complete      |
+| **S4 — Devnet UX**: explorer, browser wallet, faucet, Snap, Enkrypt provider, **fee model (subsidy + fees)** | ✅ Complete      |
+| S5 — BLS aggregation + persistent validator set              | 🚧 In progress  |
+| S6 — Encrypted mempool (real threshold DKG)                  | ⏳ Planned      |
+| Phase 2 — Incentivized public testnet                        | ⏳ 2026 Q4      |
+| Phase 3 — Mainnet genesis                                    | ⏳ 2027 Q2      |
 
 Every module trait is defined, every crate has a default deterministic implementation, and the workspace is fully green under `fmt · clippy -D warnings · test`. See the [sprint backlog](./SPRINT_PLAN.md) for the current iteration and the [roadmap](./Zekko_MASTER.md#14-roadmap--36-month-milestones) for phase-level milestones.
 
