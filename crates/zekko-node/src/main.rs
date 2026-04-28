@@ -127,6 +127,11 @@ enum Command {
         /// Epoch length in blocks. Validator set updates every N blocks.
         #[arg(long, default_value_t = 100)]
         epoch_length: u64,
+        /// Maximum number of user transactions per block.
+        /// The binary default (100) is conservative; the devnet docker image
+        /// ships with --max-block-txs 1000 for higher demonstrated throughput.
+        #[arg(long, default_value_t = 100)]
+        max_block_txs: usize,
     },
     /// Run a long-lived node: produce blocks on a timer, serve the RPC until SIGINT.
     Run {
@@ -148,6 +153,11 @@ enum Command {
         /// Epoch length in blocks. Validator set updates every N blocks.
         #[arg(long, default_value_t = 100)]
         epoch_length: u64,
+        /// Maximum number of user transactions per block.
+        /// The binary default (100) is conservative; the devnet docker image
+        /// ships with --max-block-txs 1000 for higher demonstrated throughput.
+        #[arg(long, default_value_t = 100)]
+        max_block_txs: usize,
     },
     /// Print node information (version, enabled features, monetary policy).
     Info,
@@ -169,7 +179,19 @@ async fn main() -> Result<()> {
             genesis,
             data_dir,
             epoch_length,
-        } => run_devnet(validators, blocks, rpc, genesis, data_dir, epoch_length).await,
+            max_block_txs,
+        } => {
+            run_devnet(
+                validators,
+                blocks,
+                rpc,
+                genesis,
+                data_dir,
+                epoch_length,
+                max_block_txs,
+            )
+            .await
+        }
         Command::Run {
             validators,
             block_time_ms,
@@ -177,6 +199,7 @@ async fn main() -> Result<()> {
             genesis,
             data_dir,
             epoch_length,
+            max_block_txs,
         } => {
             run_long(
                 validators,
@@ -185,6 +208,7 @@ async fn main() -> Result<()> {
                 genesis,
                 data_dir,
                 epoch_length,
+                max_block_txs,
             )
             .await
         }
@@ -303,10 +327,11 @@ fn produce_block(
     parent: Hash,
     beneficiary: Address,
     epoch_length: u64,
+    max_block_txs: usize,
 ) -> Result<Hash> {
-    // Drain mempool (max 100 user txs). Consensus propose() prepends the
-    // coinbase tx automatically, so we only pass user txs here.
-    let mempool_txs = node.mempool.drain(100);
+    // Drain mempool up to `max_block_txs` user txs. Consensus propose()
+    // prepends the coinbase tx automatically, so we only pass user txs here.
+    let mempool_txs = node.mempool.drain(max_block_txs);
     let n_txs = 1 + mempool_txs.len();
     let proposal = node
         .bft
@@ -382,6 +407,7 @@ async fn run_devnet(
     genesis: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     epoch_length: u64,
+    max_block_txs: usize,
 ) -> Result<()> {
     if blocks == 0 {
         warn!("--blocks == 0, nothing to produce");
@@ -420,7 +446,14 @@ async fn run_devnet(
     let start_height = next_block_height(node.ledger.as_ref());
     let mut parent = node.ledger.tip_hash();
     for height in start_height..start_height.saturating_add(blocks) {
-        parent = produce_block(&node, height, parent, beneficiary, epoch_length)?;
+        parent = produce_block(
+            &node,
+            height,
+            parent,
+            beneficiary,
+            epoch_length,
+            max_block_txs,
+        )?;
     }
 
     for expected in start_height..start_height.saturating_add(blocks) {
@@ -460,6 +493,7 @@ async fn run_long(
     genesis: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     epoch_length: u64,
+    max_block_txs: usize,
 ) -> Result<()> {
     info!(validators, block_time_ms, %bind, "starting long-running node");
 
@@ -501,7 +535,7 @@ async fn run_long(
     loop {
         tokio::select! {
             _ = ticker.tick() => {
-                parent = produce_block(&node, height, parent, beneficiary, epoch_length)?;
+                parent = produce_block(&node, height, parent, beneficiary, epoch_length, max_block_txs)?;
                 height += 1;
             }
             _ = tokio::signal::ctrl_c() => {

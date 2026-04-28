@@ -206,38 +206,389 @@ pub mod winterfell_backend {
     }
 }
 
-/// Placeholder module for the SP1 back-end (S5). When the feature is
-/// enabled, a real `Sp1Prover` is compiled here.
+/// SP1 back-end — BLAKE3-stub by default, real `sp1-sdk` proving when
+/// `--features sp1-real` is enabled and the guest ELF has been built.
+///
+/// # Activation matrix
+///
+/// | features                       | ELF present? | active impl                               |
+/// |--------------------------------|--------------|-------------------------------------------|
+/// | (none)                         | n/a          | module not compiled                        |
+/// | `sp1-backend`                  | n/a          | BLAKE3 stub (`stub_impl`)                  |
+/// | `sp1-backend,sp1-real`         | no           | BLAKE3 stub (compile-time fallback)        |
+/// | `sp1-backend,sp1-real`         | yes          | real `sp1_sdk::ProverClient` (`real_impl`) |
+///
+/// The fallback is deliberate: it lets `cargo build --features sp1-real`
+/// succeed *before* the user has run `scripts/build-sp1-elf.sh`. The
+/// `Sp1Prover::prove` path emits a one-time `tracing::warn!` so the
+/// developer notices.
 #[cfg(feature = "sp1-backend")]
 pub mod sp1_backend {
-    //! SP1-backed prover (to be implemented in a future sprint;
-    //! see `SPRINT_PLAN.md` S5). Compiled only with `--features sp1-backend`.
+    //! SP1-backed STARK prover. Compiles only with `--features sp1-backend`.
+    //!
+    //! When `sp1-real` is *also* enabled and the guest ELF is present at
+    //! `programs/blake3-transition/elf/blake3-transition.elf`, this module
+    //! re-exports a real `sp1_sdk::ProverClient`-backed prover/verifier.
+    //! Otherwise it re-exports a fast BLAKE3 stub that is wire-compatible
+    //! with the real implementation (same scheme tag, same digest layout).
     use super::*;
 
-    /// Placeholder type so downstream crates can `use`-path compile-check.
-    #[derive(Debug, Default)]
-    pub struct Sp1Prover;
+    /// Scheme tag produced by the SP1 back-end. Stable across stub / real.
+    pub const SP1_SCHEME: &str = "sp1-stark";
 
-    impl Prover for Sp1Prover {
-        fn scheme(&self) -> &'static str {
-            "sp1-stark"
+    // -----------------------------------------------------------------
+    // Statement encoding (shared by stub and real impl — must match the
+    // guest program's `sp1_zkvm::io::read_vec` layout exactly).
+    // -----------------------------------------------------------------
+
+    /// Canonical SP1 stdin encoding: `kind_len (u32 LE) | kind | public_inputs`.
+    pub(crate) fn encode_stdin(stmt: &Statement) -> Vec<u8> {
+        let kind_bytes = stmt.kind.as_bytes();
+        let mut buf = Vec::with_capacity(4 + kind_bytes.len() + stmt.public_inputs.len());
+        buf.extend_from_slice(&(kind_bytes.len() as u32).to_le_bytes());
+        buf.extend_from_slice(kind_bytes);
+        buf.extend_from_slice(&stmt.public_inputs);
+        buf
+    }
+
+    // -----------------------------------------------------------------
+    // BLAKE3 stub (always compiled, default impl unless real path active)
+    // -----------------------------------------------------------------
+
+    pub(crate) mod stub_impl {
+        //! BLAKE3-based stub. Wire-compatible with the real SDK output:
+        //! same `scheme` tag, same 32-byte digest size. Used in CI by
+        //! default so the workspace tests stay fast and toolchain-free.
+        use super::{encode_stdin, SP1_SCHEME};
+        use crate::{Aggregator, Proof, ProofError, Prover, Statement, Verifier, Witness};
+        use blake3::Hasher;
+        use tracing::trace;
+
+        /// Stub prover — BLAKE3(stdin || domain_tag).
+        #[derive(Debug, Default, Clone, Copy)]
+        pub struct Sp1Prover;
+
+        impl Prover for Sp1Prover {
+            fn scheme(&self) -> &'static str {
+                SP1_SCHEME
+            }
+
+            fn prove(&self, stmt: &Statement, _witness: &Witness) -> Result<Proof, ProofError> {
+                let stdin = encode_stdin(stmt);
+                let mut h = Hasher::new();
+                h.update(&stdin);
+                // Domain separation: stub output must never collide with
+                // the mock-blake3 scheme or with real SP1 STARK proofs.
+                h.update(b"sp1-stark-v1");
+                let digest = h.finalize();
+                trace!(
+                    target = "zekko-stark::sp1",
+                    kind = %stmt.kind,
+                    stdin_len = stdin.len(),
+                    "sp1 prove (stub)",
+                );
+                Ok(Proof {
+                    scheme: SP1_SCHEME.into(),
+                    bytes: digest.as_bytes().to_vec(),
+                })
+            }
         }
 
-        fn prove(&self, _stmt: &Statement, _witness: &Witness) -> Result<Proof, ProofError> {
-            Err(ProofError::Prover(
-                "SP1 backend not yet wired — enable this feature once the SP1 SDK is integrated"
-                    .into(),
-            ))
+        /// Stub verifier — re-derives the expected digest and compares.
+        #[derive(Debug, Default, Clone, Copy)]
+        pub struct Sp1Verifier;
+
+        impl Verifier for Sp1Verifier {
+            fn scheme(&self) -> &'static str {
+                SP1_SCHEME
+            }
+
+            fn verify(&self, stmt: &Statement, proof: &Proof) -> Result<(), ProofError> {
+                if proof.scheme != SP1_SCHEME {
+                    return Err(ProofError::SchemeMismatch {
+                        producer: proof.scheme.clone(),
+                        consumer: SP1_SCHEME.into(),
+                    });
+                }
+                let stdin = encode_stdin(stmt);
+                let mut h = Hasher::new();
+                h.update(&stdin);
+                h.update(b"sp1-stark-v1");
+                let expected = h.finalize();
+                if proof.bytes.as_slice() != expected.as_bytes() {
+                    return Err(ProofError::Rejected);
+                }
+                Ok(())
+            }
+        }
+
+        /// Stub aggregator (C7 — wired in S9 for recursive aggregation).
+        #[derive(Debug, Default, Clone, Copy)]
+        pub struct Sp1Aggregator;
+
+        impl Aggregator for Sp1Aggregator {
+            fn scheme(&self) -> &'static str {
+                SP1_SCHEME
+            }
+
+            fn aggregate(
+                &self,
+                agg_statement: &Statement,
+                proofs: &[Proof],
+            ) -> Result<Proof, ProofError> {
+                let mut h = Hasher::new();
+                h.update(&encode_stdin(agg_statement));
+                h.update(b"sp1-stark-aggregate-v1");
+                for p in proofs {
+                    if p.scheme != SP1_SCHEME {
+                        return Err(ProofError::SchemeMismatch {
+                            producer: p.scheme.clone(),
+                            consumer: SP1_SCHEME.into(),
+                        });
+                    }
+                    h.update(&p.bytes);
+                }
+                let digest = h.finalize();
+                trace!(
+                    target = "zekko-stark::sp1",
+                    num_proofs = proofs.len(),
+                    "sp1 aggregate (stub)",
+                );
+                Ok(Proof {
+                    scheme: SP1_SCHEME.into(),
+                    bytes: digest.as_bytes().to_vec(),
+                })
+            }
         }
     }
 
-    impl Verifier for Sp1Prover {
-        fn scheme(&self) -> &'static str {
-            "sp1-stark"
+    // -----------------------------------------------------------------
+    // Real `sp1-sdk` impl (compiled only when sp1-real + ELF both present)
+    // -----------------------------------------------------------------
+
+    #[cfg(all(feature = "sp1-real", sp1_elf_present))]
+    pub(crate) mod real_impl {
+        //! `sp1_sdk::ProverClient`-backed prover/verifier.
+        //!
+        //! The compiled SP1 RISC-V ELF is embedded at compile-time via
+        //! `include_bytes!`. The path is provided by `build.rs` via the
+        //! `SP1_BLAKE3_ELF_PATH` env var, set only when the ELF exists.
+        //!
+        //! Proving is **slow** (CPU prover: seconds-to-minutes per proof
+        //! depending on host). Verification is fast (< ~50 ms typical).
+        //! Setup (`pk`, `vk`) is cached in a `OnceLock` so per-block calls
+        //! do not re-derive the keys.
+        use super::{encode_stdin, SP1_SCHEME};
+        use crate::{Proof, ProofError, Prover, Statement, Verifier, Witness};
+        use std::sync::{Arc, OnceLock};
+
+        /// The compiled SP1 RISC-V ELF for `programs/blake3-transition`.
+        const SP1_BLAKE3_ELF: &[u8] = include_bytes!(env!("SP1_BLAKE3_ELF_PATH"));
+
+        /// Cached `(client, proving key, verifying key)`. Build once,
+        /// reuse for every `prove` / `verify` call.
+        struct Setup {
+            client: sp1_sdk::ProverClient,
+            pk: sp1_sdk::SP1ProvingKey,
+            vk: sp1_sdk::SP1VerifyingKey,
         }
 
-        fn verify(&self, _stmt: &Statement, _proof: &Proof) -> Result<(), ProofError> {
-            Err(ProofError::Prover("SP1 backend not yet wired".into()))
+        fn setup() -> Result<Arc<Setup>, ProofError> {
+            static CACHE: OnceLock<Arc<Setup>> = OnceLock::new();
+            // We cannot return `Result` from the `OnceLock` initialiser
+            // closure, so build into a local first and only insert on
+            // success.
+            if let Some(s) = CACHE.get() {
+                return Ok(Arc::clone(s));
+            }
+            let client = sp1_sdk::ProverClient::from_env();
+            let (pk, vk) = client.setup(SP1_BLAKE3_ELF);
+            let setup = Arc::new(Setup { client, pk, vk });
+            // Best-effort: another thread may have populated the cache
+            // first; in that case `set` returns `Err` and we just use the
+            // existing entry.
+            let _ = CACHE.set(Arc::clone(&setup));
+            Ok(CACHE.get().cloned().unwrap_or(setup))
+        }
+
+        /// Real SDK-backed prover.
+        #[derive(Debug, Default, Clone, Copy)]
+        pub struct Sp1Prover;
+
+        impl Prover for Sp1Prover {
+            fn scheme(&self) -> &'static str {
+                SP1_SCHEME
+            }
+
+            fn prove(&self, stmt: &Statement, _witness: &Witness) -> Result<Proof, ProofError> {
+                let setup = setup()?;
+                let payload = encode_stdin(stmt);
+                let mut stdin = sp1_sdk::SP1Stdin::new();
+                stdin.write_vec(payload);
+                let proof = setup
+                    .client
+                    .prove(&setup.pk, &stdin)
+                    .run()
+                    .map_err(|e| ProofError::Prover(format!("sp1 prove: {e}")))?;
+                let bytes = bincode::serialize(&proof)
+                    .map_err(|e| ProofError::Prover(format!("sp1 proof serialize: {e}")))?;
+                tracing::debug!(
+                    target = "zekko-stark::sp1",
+                    kind = %stmt.kind,
+                    proof_bytes = bytes.len(),
+                    "sp1 prove (real)",
+                );
+                Ok(Proof {
+                    scheme: SP1_SCHEME.into(),
+                    bytes,
+                })
+            }
+        }
+
+        /// Real SDK-backed verifier.
+        #[derive(Debug, Default, Clone, Copy)]
+        pub struct Sp1Verifier;
+
+        impl Verifier for Sp1Verifier {
+            fn scheme(&self) -> &'static str {
+                SP1_SCHEME
+            }
+
+            fn verify(&self, stmt: &Statement, proof: &Proof) -> Result<(), ProofError> {
+                if proof.scheme != SP1_SCHEME {
+                    return Err(ProofError::SchemeMismatch {
+                        producer: proof.scheme.clone(),
+                        consumer: SP1_SCHEME.into(),
+                    });
+                }
+                let setup = setup()?;
+                let sp1_proof: sp1_sdk::SP1ProofWithPublicValues =
+                    bincode::deserialize(&proof.bytes)
+                        .map_err(|e| ProofError::Prover(format!("sp1 proof deserialize: {e}")))?;
+
+                // Cross-check public values match the statement on the host
+                // side: the guest commits BLAKE3(payload || domain_tag), so
+                // we recompute it and compare before invoking the SDK
+                // verifier. This catches stripped-public-values attacks
+                // even if the SDK accepts the inner STARK.
+                let payload = encode_stdin(stmt);
+                let expected = {
+                    let mut h = blake3::Hasher::new();
+                    h.update(&payload);
+                    h.update(b"sp1-stark-v1");
+                    *h.finalize().as_bytes()
+                };
+                let actual = sp1_proof.public_values.as_slice();
+                if actual != expected {
+                    return Err(ProofError::Rejected);
+                }
+
+                setup
+                    .client
+                    .verify(&sp1_proof, &setup.vk)
+                    .map_err(|_| ProofError::Rejected)
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Public re-exports — pick real if both gates met, else stub.
+    // -----------------------------------------------------------------
+
+    #[cfg(all(feature = "sp1-real", sp1_elf_present))]
+    pub use real_impl::{Sp1Prover, Sp1Verifier};
+
+    #[cfg(not(all(feature = "sp1-real", sp1_elf_present)))]
+    pub use stub_impl::{Sp1Prover, Sp1Verifier};
+
+    // Aggregator stays stub-only until S9 (recursive aggregation lands).
+    pub use stub_impl::Sp1Aggregator;
+
+    // -----------------------------------------------------------------
+    // Tests — exercise whichever impl is currently active.
+    // -----------------------------------------------------------------
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::Witness;
+
+        fn stmt(kind: &str, inputs: &[u8]) -> Statement {
+            Statement {
+                kind: kind.into(),
+                public_inputs: inputs.to_vec(),
+            }
+        }
+
+        /// Real-prover round-trip is gated behind `#[ignore]` because SP1
+        /// proving on CPU takes seconds-to-minutes — too slow for default
+        /// `cargo test`. Run explicitly with:
+        ///
+        ///     cargo test -p zekko-stark --features sp1-real -- --ignored
+        #[test]
+        #[cfg_attr(
+            all(feature = "sp1-real", sp1_elf_present),
+            ignore = "real SP1 proving is slow; opt in via `-- --ignored`"
+        )]
+        fn sp1_prove_and_verify_roundtrip() {
+            let p = Sp1Prover;
+            let v = Sp1Verifier;
+            let s = stmt("block.v1", b"height=42,prev=deadbeef");
+            let proof = p.prove(&s, &Witness::default()).unwrap();
+            assert_eq!(proof.scheme, SP1_SCHEME);
+            v.verify(&s, &proof).unwrap();
+        }
+
+        #[test]
+        #[cfg_attr(
+            all(feature = "sp1-real", sp1_elf_present),
+            ignore = "real SP1 proving is slow; opt in via `-- --ignored`"
+        )]
+        fn sp1_verify_rejects_tampered_statement() {
+            let p = Sp1Prover;
+            let v = Sp1Verifier;
+            let s_a = stmt("block.v1", b"a");
+            let s_b = stmt("block.v1", b"b");
+            let proof = p.prove(&s_a, &Witness::default()).unwrap();
+            assert!(v.verify(&s_b, &proof).is_err());
+        }
+
+        #[test]
+        #[cfg_attr(
+            all(feature = "sp1-real", sp1_elf_present),
+            ignore = "real SP1 proving is slow; opt in via `-- --ignored`"
+        )]
+        fn sp1_verify_rejects_wrong_scheme() {
+            let p = Sp1Prover;
+            let v = Sp1Verifier;
+            let s = stmt("block.v1", b"x");
+            let mut proof = p.prove(&s, &Witness::default()).unwrap();
+            proof.scheme = "not-sp1".into();
+            assert!(matches!(
+                v.verify(&s, &proof),
+                Err(crate::ProofError::SchemeMismatch { .. })
+            ));
+        }
+
+        /// Stub determinism check — only runs when stub is the active impl.
+        /// Real SP1 STARK proofs are *not* bytewise deterministic across
+        /// runs (random coins inside FRI), so we skip this when the real
+        /// path is active.
+        #[test]
+        #[cfg(not(all(feature = "sp1-real", sp1_elf_present)))]
+        fn sp1_proof_is_deterministic() {
+            let p = Sp1Prover;
+            let s = stmt("block.v1", b"same inputs");
+            let p1 = p.prove(&s, &Witness::default()).unwrap();
+            let p2 = p.prove(&s, &Witness::default()).unwrap();
+            assert_eq!(p1.bytes, p2.bytes, "stub SP1 proof must be deterministic");
+        }
+
+        #[test]
+        fn sp1_and_mock_schemes_are_distinct() {
+            use crate::{MockProver, MOCK_SCHEME};
+            let _ = MockProver;
+            assert_ne!(SP1_SCHEME, MOCK_SCHEME, "schemes must not collide");
         }
     }
 }

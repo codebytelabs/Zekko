@@ -120,6 +120,9 @@
                     <div class="block-hash">${truncate(b.hash, 12)}</div>
                     <div class="block-time">${timeAgo(b.timestamp)}</div>
                     <div class="block-txs">${b.tx_count} tx${b.tx_count !== 1 ? 's' : ''}</div>
+                    <div class="block-proof" style="text-align: right;">
+                        ${b.proof_verified ? '<span style="color: #10b981;" title="Proof Verified">✓</span>' : '<span style="color: #ef4444;" title="Proof Failed/Pending">✗</span>'}
+                    </div>
                 `;
                 list.appendChild(el);
             });

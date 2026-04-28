@@ -19,9 +19,7 @@ flowchart LR
         P2P -- block + proof --> CONS[M1: zekko-consensus]
         MP -- ordered txs --> CONS
         CONS -- block candidate --> VM[M3: zekko-zkvm]
-        CONS -- batch --> EVM[M5: zekko-evm]
         VM -- state delta --> LEDGER[(zekko-ledger)]
-        EVM -- state delta --> LEDGER
         CONS -- block --> PROV[M6: zekko-prover-market]
         PROV -- job --> STARK[M2: zekko-stark]
         STARK -- proof --> CONS
@@ -50,7 +48,7 @@ Key properties:
 | `zekko-zkvm`            | types, stark                                            | `Vm` trait; `WasmtimeVm`; `Receipt`                 |
 | `zekko-mempool`         | types, crypto                                           | `EncryptedMempool` trait; `InMemoryMempool`         |
 | `zekko-consensus`       | types, crypto, ledger, mempool, stark                   | `Consensus` trait; `BftConsensus`                   |
-| `zekko-evm`             | types, stark                                            | `RollupExecutor` trait; `RevmExecutor`              |
+
 | `zekko-prover-market`   | types, stark                                            | `Market` trait; `InMemoryMarket`                    |
 | `zekko-p2p`             | types                                                   | `Network` trait; `LibP2pNetwork`                    |
 | `zekko-node`            | everything                                              | binary only                                         |
@@ -121,7 +119,7 @@ Inter‑task communication: typed `tokio::sync::mpsc::Sender<Event>` — never s
 | `zekko-zkvm`            | `wasmtime`        | WASM guest via `wasmtime` (default on).                       |
 | `zekko-zkvm`            | `wasmer`          | Alternative WASM runtime (off by default).                    |
 | `zekko-p2p`             | `quic`            | Enables QUIC transport alongside TCP.                         |
-| `zekko-evm`             | `alloy`           | Enables `alloy` types for external interop.                   |
+
 | all                     | `bench`           | Enables `criterion` benchmarks.                               |
 
 Default build compiles with a **mock STARK prover** — fast, deterministic, test‑friendly. Production builds enable a real prover via feature flags.

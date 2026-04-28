@@ -46,6 +46,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-targets
 
+  proof-latency-bench:
+    name: proof latency bench (MockProver)
+    # CI gate for C6: catches regressions in BLAKE3-based prove/verify.
+    # Real SP1 proving has its own (much larger) budget and runs only on
+    # demand from a separate manual workflow — see programs/README.md.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build bench
+        run: cargo build --release -p zekko-stark --example proof_latency_bench
+      - name: run bench (fails on p95 budget violation)
+        env:
+          # GitHub-hosted runners are noisy; pad the p95 budget vs. local.
+          PROOF_BENCH_N: "1000"
+          PROOF_BENCH_WARMUP: "100"
+          PROOF_BENCH_PROVE_P95_BUDGET_US: "10000"
+          PROOF_BENCH_VERIFY_P95_BUDGET_US: "10000"
+          PROOF_BENCH_PROVE_MAX_BUDGET_US: "100000"
+          PROOF_BENCH_VERIFY_MAX_BUDGET_US: "100000"
+        run: cargo run --release -p zekko-stark --example proof_latency_bench
+
   audit:
     name: cargo audit
     runs-on: ubuntu-latest

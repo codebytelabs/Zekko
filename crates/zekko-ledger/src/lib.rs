@@ -226,6 +226,19 @@ pub trait Ledger: Send + Sync {
     fn address_tx_count(&self, _address: &Address) -> usize {
         0
     }
+
+    /// Mark a block's proof as verified (or failed) with its latency.
+    fn mark_proof_verified(&self, _height: u64, _verified: bool, _verify_ms: u64) {}
+
+    /// Retrieve the proof verification status for a block height.
+    fn is_proof_verified(&self, _height: u64) -> bool {
+        false
+    }
+
+    /// Retrieve the average proof verification latency in milliseconds.
+    fn avg_proof_verify_ms(&self) -> u64 {
+        0
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +262,14 @@ pub struct InMemoryLedger {
     tx_index: DashMap<Hash, (Arc<Block>, usize)>,
     /// Address → list of (block, tx_index_in_block) descending by height.
     address_tx_index: DashMap<Address, Vec<(Arc<Block>, usize)>>,
+    /// Proof verification status keyed by height.
+    verified_blocks: DashMap<u64, bool>,
+    /// STARK verification latency (in ms) keyed by height. Populated by
+    /// `mark_proof_verified` so `avg_proof_verify_ms` can return a rolling
+    /// average across the entire chain. Memory grows linearly with chain
+    /// height — for long-running devnets this should be bounded; for now
+    /// we accept the cost (verified_blocks has the same growth profile).
+    verify_ms_history: DashMap<u64, u64>,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -359,7 +380,9 @@ fn validate_and_delta(
             .checked_add(tx.fee.0)
             .ok_or(LedgerError::Overflow)?;
     }
-    let expected_reward = subsidy.checked_add(total_fees).ok_or(LedgerError::Overflow)?;
+    let expected_reward = subsidy
+        .checked_add(total_fees)
+        .ok_or(LedgerError::Overflow)?;
     let declared_reward = block_coinbase_reward(block);
     if declared_reward != expected_reward {
         return Err(LedgerError::InvalidReward {
@@ -666,6 +689,40 @@ impl Ledger for InMemoryLedger {
             .get(address)
             .map(|e| e.value().len())
             .unwrap_or(0)
+    }
+
+    fn mark_proof_verified(&self, height: u64, verified: bool, verify_ms: u64) {
+        self.verified_blocks.insert(height, verified);
+        // Only successful verifications contribute to the latency average —
+        // a rejected proof's elapsed time is dominated by error paths and
+        // would skew the metric.
+        if verified {
+            self.verify_ms_history.insert(height, verify_ms);
+        }
+    }
+
+    fn is_proof_verified(&self, height: u64) -> bool {
+        self.verified_blocks
+            .get(&height)
+            .map(|e| *e.value())
+            .unwrap_or(false)
+    }
+
+    fn avg_proof_verify_ms(&self) -> u64 {
+        // Plain mean over the full history. DashMap iteration is O(n) but
+        // n == verified-block count and this is a metrics endpoint, not a
+        // hot path. Returns 0 on an empty history (matches trait default).
+        let mut count: u64 = 0;
+        let mut total: u128 = 0;
+        for entry in self.verify_ms_history.iter() {
+            total = total.saturating_add(*entry.value() as u128);
+            count = count.saturating_add(1);
+        }
+        if count == 0 {
+            0
+        } else {
+            (total / count as u128) as u64
+        }
     }
 }
 

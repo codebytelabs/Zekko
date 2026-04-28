@@ -50,12 +50,11 @@
                         </svg>
                         Send
                     </button>
-                    <button class="nav-item" data-tab="activity">
+                    <button class="nav-item" data-tab="connect">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
-                            <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>
+                            <path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/>
                         </svg>
-                        Activity
+                        Connect
                     </button>
                     <button class="nav-item" data-tab="chain">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -179,16 +178,43 @@
                     </div>
                 </div>
 
-                <!-- Activity Tab -->
-                <div class="tab-panel" id="tab-activity">
+                <!-- Connect Tab -->
+                <div class="tab-panel" id="tab-connect">
                     <div class="panel-card">
-                        <h2>Activity</h2>
-                        <div id="activity-list">
-                            <div class="empty-state">
-                                <div class="empty-icon">📋</div>
-                                <p>No transactions yet</p>
+                        <h2>Connect a Wallet</h2>
+                        <p style="margin-bottom: 24px; color: #8b9bb4; font-size: 14px;">Choose the option that matches how you want to use Zekko</p>
+
+                        <div class="wallet-options">
+                            <!-- Primary: MetaMask Snap -->
+                            <div class="wallet-option primary" style="background: #1e2d4d; padding: 16px; border-radius: 8px; margin-bottom: 16px;">
+                                <div style="font-weight: 700; margin-bottom: 8px; color: #fff;">MetaMask Snap (Flask)</div>
+                                <div style="font-size: 13px; color: #8b9bb4; margin-bottom: 12px; line-height: 1.5;">
+                                    Full Zekko wallet inside MetaMask: real Zekko address, send &amp; receive, balances in ZKO.
+                                </div>
+                                <button class="btn-primary" id="btn-snap" style="width: auto; padding: 10px 20px;">Install Zekko Snap</button>
+                                <div class="form-hint" id="snap-addr-hint" style="display:none; margin-top: 10px; color: #00d4aa;"></div>
+                            </div>
+
+                            <!-- Secondary: Enkrypt -->
+                            <div class="wallet-option" style="background: #1e2d4d; padding: 16px; border-radius: 8px; margin-bottom: 16px;">
+                                <div style="font-weight: 700; margin-bottom: 8px; color: #fff;">Enkrypt Extension</div>
+                                <div style="font-size: 13px; color: #8b9bb4; margin-bottom: 12px; line-height: 1.5;">
+                                    Zekko is natively supported on Enkrypt. Manage your assets and interact with dApps seamlessly.
+                                </div>
+                                <a href="https://www.enkrypt.com/" class="btn-secondary" target="_blank" style="display: inline-block; text-decoration: none; padding: 10px 20px;">Get Enkrypt</a>
+                            </div>
+
+                            <!-- Tertiary: Dev help -->
+                            <div class="wallet-option tertiary" style="background: #111936; border: 1px solid #1e2d4d; padding: 16px; border-radius: 8px;">
+                                <div style="font-weight: 700; margin-bottom: 8px; color: #fff;">Network Settings</div>
+                                <div style="font-size: 13px; color: #8b9bb4; margin-bottom: 12px; line-height: 1.5;">
+                                    For developers. Zekko is a custom L1 (not EVM), so you cannot add it as a custom RPC to standard MetaMask.
+                                </div>
+                                <button class="btn-text" id="btn-copy-cfg" style="color: #00d4aa; cursor: pointer; background: transparent; border: none; font-size: 13px; font-weight: 600;">Copy RPC Config</button>
                             </div>
                         </div>
+                        
+                        <div id="wallet-result" class="result-box" style="margin-top: 16px; padding: 14px; border-radius: 8px; font-size: 13px; display: none;"></div>
                     </div>
                 </div>
 

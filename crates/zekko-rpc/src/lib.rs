@@ -445,6 +445,7 @@ async fn rpc_dispatch(
         "list_utxos" => handle_list_utxos(&state, body.params),
         "block_reward" => handle_block_reward(&state, body.params),
         "devnet_faucet" => handle_devnet_faucet(&state, body.params),
+        "devnet_split" => handle_devnet_split(&state, body.params),
         "devnet_transfer" => handle_devnet_transfer(&state, body.params),
         "devnet_derive_address" => handle_devnet_derive_address(body.params),
         "bip39_from_seed" => handle_bip39_from_seed(body.params),
@@ -849,6 +850,136 @@ fn handle_devnet_faucet(
     }))
 }
 
+/// `devnet_split` — fund N distinct addresses in a **single transaction** by
+/// producing N outputs from the faucet pool. Intended for load-testing: it
+/// drops probe setup time from `N × block_time` to one block.
+///
+/// Parameters (JSON object):
+/// - `outputs`: array of `{ "address": "zk1…", "amount_zek": <u64> }`
+///   (max 500 elements)
+///
+/// Returns: `{ tx_id, output_count, pending }`
+fn handle_devnet_split(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
+    const MAX_OUTPUTS: usize = 500;
+    let outputs_raw = params
+        .get("outputs")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| RpcError::BadRequest("missing param: outputs (array)".into()))?;
+    if outputs_raw.is_empty() {
+        return Err(RpcError::BadRequest("outputs must not be empty".into()));
+    }
+    if outputs_raw.len() > MAX_OUTPUTS {
+        return Err(RpcError::BadRequest(format!(
+            "outputs length {} exceeds maximum {}",
+            outputs_raw.len(),
+            MAX_OUTPUTS
+        )));
+    }
+
+    let mut parsed_outputs: Vec<TxOut> = Vec::with_capacity(outputs_raw.len());
+    let mut total_amount_zek: u128 = 0;
+    for (i, entry) in outputs_raw.iter().enumerate() {
+        let addr_str = entry
+            .get("address")
+            .or_else(|| entry.get("to"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                RpcError::BadRequest(format!("outputs[{i}]: missing field 'address'"))
+            })?;
+        let addr = parse_address(addr_str)?;
+        let amount_zek = entry
+            .get("amount_zek")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| {
+                RpcError::BadRequest(format!("outputs[{i}]: missing or invalid 'amount_zek'"))
+            })? as u128;
+        if amount_zek == 0 {
+            return Err(RpcError::BadRequest(format!(
+                "outputs[{i}]: amount_zek must be > 0"
+            )));
+        }
+        total_amount_zek = total_amount_zek
+            .checked_add(amount_zek)
+            .ok_or_else(|| RpcError::Internal("amount overflow".into()))?;
+        parsed_outputs.push(TxOut {
+            owner: addr,
+            value: Amount::from_zek(amount_zek),
+        });
+    }
+
+    let fee_zek: u128 = 0;
+    let required = total_amount_zek
+        .checked_add(fee_zek)
+        .ok_or_else(|| RpcError::Internal("total overflow".into()))?;
+    let locked = pending_spends(state);
+    let mut all_utxos = state
+        .ledger
+        .live_utxos()
+        .map_err(|e| RpcError::Internal(format!("live_utxos: {e}")))?;
+    all_utxos
+        .retain(|(utxo, entry)| entry.owner == DEVNET_FAUCET_ADDRESS && !locked.contains(utxo));
+    all_utxos.sort_by(|a, b| {
+        a.1.height
+            .cmp(&b.1.height)
+            .then_with(|| a.0.idx.cmp(&b.0.idx))
+    });
+
+    let mut selected: Vec<(Utxo, UtxoEntry)> = Vec::new();
+    let mut total_in: u128 = 0;
+    for (utxo, entry) in all_utxos {
+        total_in = total_in
+            .checked_add(entry.value.0)
+            .ok_or_else(|| RpcError::Internal("input sum overflow".into()))?;
+        selected.push((utxo, entry));
+        if total_in >= required {
+            break;
+        }
+    }
+    if total_in < required {
+        return Err(RpcError::BadRequest(
+            "faucet pool has insufficient funds".into(),
+        ));
+    }
+
+    let change = total_in - required;
+    if change > 0 {
+        parsed_outputs.push(TxOut {
+            owner: DEVNET_FAUCET_ADDRESS,
+            value: Amount::from_zek(change),
+        });
+    }
+
+    let tx = Tx {
+        version: 1,
+        kind: TxKind::Transfer,
+        inputs: selected
+            .iter()
+            .map(|(utxo, _)| TxIn {
+                prev_tx: utxo.tx,
+                prev_idx: utxo.idx,
+                signature: vec![],
+            })
+            .collect(),
+        outputs: parsed_outputs,
+        fee: Amount::from_zek(fee_zek),
+        valid_until: state.ledger.height().saturating_add(1000),
+    };
+
+    let output_count = tx.outputs.len();
+    let id = state
+        .mempool
+        .submit(tx)
+        .map_err(|e| RpcError::Internal(format!("mempool submit: {e}")))?;
+    Ok(serde_json::json!({
+        "tx_id": id.to_hex(),
+        "output_count": output_count,
+        "pending": state.mempool.pending(),
+    }))
+}
+
 /// Derive the canonical on-chain address for a 32-byte ed25519 seed. Used by
 /// the browser wallet UI (which cannot replicate the Rust keygen in JS
 /// without pulling in blake3 + ed25519 wasm). The seed never touches disk
@@ -902,13 +1033,10 @@ fn handle_devnet_transfer(
     let amount_zek = parse_amount_zek_param(&params, "amount_zek", 0)?;
     let fee_zek = parse_amount_zek_param(&params, "fee_zek", 0)?;
     if fee_zek < DEVNET_MIN_FEE_ZEK {
-        return Err(RpcError::BadRequest(
-            format!(
-                "fee_zek too low: minimum is {} zek (0.001 ZKO)",
-                DEVNET_MIN_FEE_ZEK
-            )
-            .into(),
-        ));
+        return Err(RpcError::BadRequest(format!(
+            "fee_zek too low: minimum is {} zek (0.001 ZKO)",
+            DEVNET_MIN_FEE_ZEK
+        )));
     }
 
     // Devnet-only authentication: the caller must supply the spending
@@ -1054,7 +1182,8 @@ fn parse_hash(raw: &str) -> Result<Hash, RpcError> {
     Ok(Hash(arr))
 }
 
-fn format_block_light(block: &Block) -> serde_json::Value {
+fn format_block_light(state: &AppState, block: &Block) -> serde_json::Value {
+    let verified = state.ledger.is_proof_verified(block.header.height);
     serde_json::json!({
         "height": block.header.height,
         "hash": block.hash().to_hex(),
@@ -1065,6 +1194,8 @@ fn format_block_light(block: &Block) -> serde_json::Value {
         "txs_root": block.header.txs_root.to_hex(),
         "validators_root": block.header.validators_root.to_hex(),
         "proof_hash": block.header.proof_hash.to_hex(),
+        "proof_scheme": block.proof.scheme,
+        "proof_verified": verified,
     })
 }
 
@@ -1080,13 +1211,15 @@ fn format_tx_summary(tx: &Tx, idx: usize) -> serde_json::Value {
     })
 }
 
-fn format_block_full(block: &Block) -> serde_json::Value {
+fn format_block_full(state: &AppState, block: &Block) -> serde_json::Value {
     let txs: Vec<serde_json::Value> = block
         .txs
         .iter()
         .enumerate()
         .map(|(i, tx)| format_tx_summary(tx, i))
         .collect();
+
+    let verified = state.ledger.is_proof_verified(block.header.height);
 
     serde_json::json!({
         "header": {
@@ -1102,6 +1235,10 @@ fn format_block_full(block: &Block) -> serde_json::Value {
         },
         "txs": txs,
         "tx_count": block.txs.len(),
+        "proof": {
+            "scheme": block.proof.scheme,
+            "verified": verified,
+        }
     })
 }
 
@@ -1195,7 +1332,7 @@ fn handle_block_by_height(
     state
         .ledger
         .block_by_height(height)
-        .map(|b| format_block_full(&b))
+        .map(|b| format_block_full(state, &b))
         .ok_or_else(|| RpcError::BadRequest(format!("block {} not found", height)))
 }
 
@@ -1211,7 +1348,7 @@ fn handle_block_by_hash(
     state
         .ledger
         .block_by_hash(&hash)
-        .map(|b| format_block_full(&b))
+        .map(|b| format_block_full(state, &b))
         .ok_or_else(|| RpcError::BadRequest("block not found".into()))
 }
 
@@ -1225,7 +1362,10 @@ fn handle_recent_blocks(
         .unwrap_or(10)
         .min(100) as usize;
     let blocks = state.ledger.recent_blocks(n);
-    let items: Vec<serde_json::Value> = blocks.iter().map(|b| format_block_light(b)).collect();
+    let items: Vec<serde_json::Value> = blocks
+        .iter()
+        .map(|b| format_block_light(state, b))
+        .collect();
     Ok(serde_json::json!({ "items": items }))
 }
 
@@ -1322,6 +1462,34 @@ fn handle_address_txs(
     }))
 }
 
+/// Compute the mean inter-block delta (in ms) from a slice of timestamps in
+/// **descending** height order (newest first).
+///
+/// `Ledger::recent_blocks` returns blocks newest-first; this helper differs
+/// adjacent pairs as `newer - older` and skips degenerate pairs (zero or
+/// non-monotonic timestamps, e.g. from old data with `timestamp = 0` baked
+/// in). Returns `0` when no monotonic pairs are available.
+///
+/// Bug history: prior to v0.2.0 the inline computation in `handle_stats`
+/// assumed ascending order, so every diff was negative and the filter
+/// rejected all pairs — `avg_block_time_ms` always returned `0`. This
+/// pure helper exists so the descending-order contract is unit-tested.
+fn avg_block_time_ms_from_descending(timestamps_desc: &[u64]) -> u64 {
+    let mut deltas = Vec::with_capacity(timestamps_desc.len().saturating_sub(1));
+    for w in timestamps_desc.windows(2) {
+        let newer = w[0];
+        let older = w[1];
+        if newer > older {
+            deltas.push(newer - older);
+        }
+    }
+    if deltas.is_empty() {
+        0
+    } else {
+        deltas.iter().sum::<u64>() / deltas.len() as u64
+    }
+}
+
 fn handle_stats(state: &AppState) -> Result<serde_json::Value, RpcError> {
     let height = state.ledger.height();
     let total_issued = state.ledger.total_issued();
@@ -1330,19 +1498,8 @@ fn handle_stats(state: &AppState) -> Result<serde_json::Value, RpcError> {
 
     // Approximate block time from the last 20 blocks.
     let recent = state.ledger.recent_blocks(20);
-    let mut block_times = Vec::new();
-    for i in 1..recent.len() {
-        let curr = recent[i].header.timestamp;
-        let prev = recent[i - 1].header.timestamp;
-        if curr > prev {
-            block_times.push(curr - prev);
-        }
-    }
-    let avg_block_time_ms = if !block_times.is_empty() {
-        block_times.iter().sum::<u64>() / block_times.len() as u64
-    } else {
-        0
-    };
+    let timestamps_desc: Vec<u64> = recent.iter().map(|b| b.header.timestamp).collect();
+    let avg_block_time_ms = avg_block_time_ms_from_descending(&timestamps_desc);
 
     Ok(serde_json::json!({
         "height": height,
@@ -1831,5 +1988,51 @@ mod tests {
         );
 
         let _ = shutdown.send(());
+    }
+
+    // -----------------------------------------------------------------------
+    // avg_block_time_ms_from_descending — regression tests
+    //
+    // Pre-v0.2.0 the inline computation in `handle_stats` assumed ascending
+    // height order, so every diff was negative and the filter rejected all
+    // pairs — `stats.avg_block_time_ms` always returned 0 even on a healthy
+    // chain. These unit tests pin the descending-order contract.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn avg_block_time_descending_three_blocks_at_500ms() {
+        // Newest first: 500ms cadence chain.
+        let ts = vec![3_000_u64, 2_500, 2_000, 1_500, 1_000];
+        assert_eq!(avg_block_time_ms_from_descending(&ts), 500);
+    }
+
+    #[test]
+    fn avg_block_time_descending_handles_irregular_cadence() {
+        // Newest first; gaps: 600, 400, 500. Mean = 500.
+        let ts = vec![2_500_u64, 1_900, 1_500, 1_000];
+        assert_eq!(avg_block_time_ms_from_descending(&ts), 500);
+    }
+
+    #[test]
+    fn avg_block_time_descending_is_zero_for_legacy_zero_timestamps() {
+        // Old data path with `timestamp = 0` baked in must yield 0 (and
+        // not panic). This mirrors what early-chain replays look like.
+        let ts = vec![0_u64; 5];
+        assert_eq!(avg_block_time_ms_from_descending(&ts), 0);
+    }
+
+    #[test]
+    fn avg_block_time_descending_is_zero_when_input_too_small() {
+        assert_eq!(avg_block_time_ms_from_descending(&[]), 0);
+        assert_eq!(avg_block_time_ms_from_descending(&[1_000]), 0);
+    }
+
+    #[test]
+    fn avg_block_time_descending_skips_non_monotonic_pairs() {
+        // Two healthy 500ms gaps + one regression pair (newer < older).
+        // Healthy mean must be 500, regression silently dropped.
+        let ts = vec![2_000_u64, 1_500, 1_000, 1_200 /* regression */];
+        // Adjacent diffs (newer-older): 500, 500, -200 (skipped). Mean=500.
+        assert_eq!(avg_block_time_ms_from_descending(&ts), 500);
     }
 }

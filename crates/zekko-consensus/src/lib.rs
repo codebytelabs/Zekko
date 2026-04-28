@@ -16,12 +16,49 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tracing::{debug, warn};
 use zekko_ledger::Ledger;
-use zekko_stark::{MockProver, Prover, Statement, Witness};
+use zekko_stark::{MockProver, Prover, Statement, Verifier, Witness};
 use zekko_types::{Address, Amount, Block, BlockHeader, Hash, Tx, TxKind, TxOut, Validator};
+
+// ---------------------------------------------------------------------------
+// Clock abstraction — injectable for deterministic tests
+// ---------------------------------------------------------------------------
+
+/// A source of wall-clock time. Injected into [`BftConsensus`] so that tests
+/// can supply a deterministic fixed clock without sleeping or relying on
+/// `SystemTime`, while production code uses [`SystemClock`].
+pub trait Clock: Send + Sync {
+    /// Current time as Unix timestamp in **milliseconds**.
+    fn now_ms(&self) -> u64;
+}
+
+/// Real wall-clock implementation backed by [`SystemTime`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO)
+            .as_millis() as u64
+    }
+}
+
+/// Fixed-time clock for deterministic unit tests. Always returns the value
+/// supplied at construction — every block gets the same timestamp, which is
+/// fine for unit tests that only care about other header fields.
+#[derive(Debug, Clone, Copy)]
+pub struct FixedClock(pub u64);
+
+impl Clock for FixedClock {
+    fn now_ms(&self) -> u64 {
+        self.0
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -232,6 +269,8 @@ pub struct Vote {
 pub struct BftConsensus {
     ledger: Arc<dyn Ledger>,
     prover: Arc<dyn Prover>,
+    verifier: Arc<dyn Verifier>,
+    clock: Arc<dyn Clock>,
     state: RwLock<EngineState>,
 }
 
@@ -291,15 +330,31 @@ impl BftConsensus {
         validators: ValidatorSet,
         prover: Option<Arc<dyn Prover>>,
     ) -> Self {
+        Self::with_clock(ledger, validators, prover, None, Arc::new(SystemClock))
+    }
+
+    /// Build a new engine with an injectable clock and optional verifier (useful for tests).
+    pub fn with_clock(
+        ledger: Arc<dyn Ledger>,
+        validators: ValidatorSet,
+        prover: Option<Arc<dyn Prover>>,
+        verifier: Option<Arc<dyn Verifier>>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let total = validators.total_power();
         let state = EngineState {
             validator_set: validators,
             total_voting_power: total,
             ..EngineState::default()
         };
+        let prover_arc: Arc<dyn Prover> = prover.unwrap_or_else(|| Arc::new(MockProver));
+        // Default verifier: MockProver acts as both Prover and Verifier.
+        let verifier_arc: Arc<dyn Verifier> = verifier.unwrap_or_else(|| Arc::new(MockProver));
         Self {
             ledger,
-            prover: prover.unwrap_or_else(|| Arc::new(MockProver)),
+            prover: prover_arc,
+            verifier: verifier_arc,
+            clock,
             state: RwLock::new(state),
         }
     }
@@ -437,7 +492,7 @@ impl BftConsensus {
             version: 1,
             height,
             parent,
-            timestamp: 0,
+            timestamp: self.clock.now_ms(),
             txs_root,
             // Filled in below once we know the post-apply root.
             state_root: Hash::ZERO,
@@ -654,6 +709,58 @@ impl BftConsensus {
             .apply_block(&block)
             .map_err(|e| ConsensusError::InvalidProposal(format!("ledger reject: {}", e)))?;
 
+        // Advisory proof verification: re-derive the statement from the committed
+        // block header and verify against the attached proof. A mismatch is logged
+        // as a warning but does NOT block finality — the node continues operating
+        // while the prover pipeline is being validated.
+        //
+        // When `sp1-backend` is enabled and the real SDK is wired into `propose()`,
+        // this path will automatically verify real STARK proofs with zero additional
+        // changes here.
+        {
+            let stmt = Statement {
+                kind: "block.v1".into(),
+                public_inputs: bincode::serialize(&(
+                    block.header.height,
+                    block.header.parent,
+                    block.header.state_root,
+                    block.header.txs_root,
+                ))
+                .unwrap_or_default(),
+            };
+            let start = std::time::Instant::now();
+            let verify_res = self.verifier.verify(&stmt, &block.proof);
+            let stark_verify_ms = start.elapsed().as_millis() as u64;
+
+            self.ledger.mark_proof_verified(
+                block.header.height,
+                verify_res.is_ok(),
+                stark_verify_ms,
+            );
+
+            match verify_res {
+                Ok(()) => {
+                    debug!(
+                        target = "zekko-consensus",
+                        height = block.header.height,
+                        scheme = %block.proof.scheme,
+                        stark_verify_ms,
+                        "proof verified at commit",
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        target = "zekko-consensus",
+                        height = block.header.height,
+                        scheme = %block.proof.scheme,
+                        stark_verify_ms,
+                        error = %e,
+                        "advisory proof verification FAILED — block committed anyway (devnet mode)",
+                    );
+                }
+            }
+        }
+
         // BUG #12: prune state scoped to heights we've already finalized so the
         // engine doesn't grow unbounded over days of devnet runtime.
         let committed_height = block.header.height;
@@ -714,6 +821,164 @@ mod tests {
             pubkey: vec![name; 32],
             stake: Amount::from_zko(power as u128),
             voting_power: power,
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Clock tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn system_clock_returns_plausible_epoch_ms() {
+        // Sanity: SystemClock must return a value after 2024-01-01 00:00:00 UTC
+        // (Unix ms = 1_704_067_200_000). Brittle only if the system clock is
+        // set before year 2024, which is acceptable.
+        let ts = SystemClock.now_ms();
+        assert!(
+            ts > 1_704_067_200_000,
+            "SystemClock timestamp {ts} looks too old (pre-2024)"
+        );
+    }
+
+    #[test]
+    fn fixed_clock_is_deterministic() {
+        let c = FixedClock(42_000);
+        assert_eq!(c.now_ms(), 42_000);
+        assert_eq!(c.now_ms(), 42_000); // idempotent
+    }
+
+    /// Sequential blocks produced by an engine using the real SystemClock must
+    /// have timestamps that are non-decreasing (monotonicity). Two blocks
+    /// produced back-to-back share the same wall-clock resolution on fast
+    /// machines, so we assert >= rather than >.
+    #[test]
+    fn block_timestamps_are_monotonically_non_decreasing() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        // Use the real SystemClock so this test proves production behaviour.
+        // `prover` and `verifier` left `None`: this test only exercises the
+        // header monotonicity invariant, not the proof pipeline.
+        let bft = BftConsensus::with_clock(ledger, vs, None, None, Arc::new(SystemClock));
+        let beneficiary = Address([9u8; 32]);
+        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
+
+        // Block 0
+        let p0 = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+        let ts0 = p0.block.header.timestamp;
+        for v in &voters {
+            bft.register_prevote(Vote {
+                height: 0,
+                round: 0,
+                block_hash: Some(p0.block_hash),
+                voter: *v,
+                voting_power: 10,
+            })
+            .unwrap();
+            bft.register_precommit(Vote {
+                height: 0,
+                round: 0,
+                block_hash: Some(p0.block_hash),
+                voter: *v,
+                voting_power: 10,
+            })
+            .unwrap();
+        }
+        let b0 = bft.commit().unwrap();
+        assert!(b0.header.timestamp > 0, "timestamp must be non-zero");
+
+        // Block 1
+        let p1 = bft.propose(1, b0.hash(), beneficiary, vec![]).unwrap();
+        let ts1 = p1.block.header.timestamp;
+
+        assert!(
+            ts1 >= ts0,
+            "block 1 timestamp ({ts1}) must be >= block 0 timestamp ({ts0})"
+        );
+    }
+
+    // Proptest companion to `block_timestamps_are_monotonically_non_decreasing`.
+    //
+    // The single-block-pair test above proves the invariant for N=2 with
+    // no inter-block delay. This proptest extends coverage to:
+    //
+    // * chain length variance — N committed blocks where N is randomly
+    //   chosen in `[2, 6]`, exercising longer commit chains where any
+    //   off-by-one or clock-snapshot bug would compound;
+    // * inter-block timing variance — a uniformly-distributed `pause_us`
+    //   between commits, so the test catches regressions whose probability
+    //   depends on the relative timing of `Clock::now_ms()` against the
+    //   rest of the consensus state machine.
+    //
+    // Cases are bounded to 16 to keep wall-clock cost bounded; the property
+    // is cheap to verify per case (no heavy crypto), so 16 cases is enough
+    // to flush most timing-related regressions without bloating CI runtime.
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config {
+            cases: 16,
+            .. proptest::test_runner::Config::default()
+        })]
+
+        #[test]
+        fn block_timestamps_monotonic_proptest(
+            n in 2u64..=6u64,
+            pause_us in 0u64..500u64,
+        ) {
+            let ledger = InMemoryLedger::new();
+            let vs = ValidatorSet {
+                validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+            };
+            // Real SystemClock — same as the deterministic companion test.
+            let bft = BftConsensus::with_clock(
+                ledger,
+                vs,
+                None,
+                None,
+                Arc::new(SystemClock),
+            );
+            let beneficiary = Address([9u8; 32]);
+            let voters = [
+                Address([1u8; 32]),
+                Address([2u8; 32]),
+                Address([3u8; 32]),
+            ];
+
+            let mut prev_ts: u64 = 0;
+            let mut parent = Hash::ZERO;
+            for h in 0..n {
+                let p = bft.propose(h, parent, beneficiary, vec![]).unwrap();
+                let block_hash = p.block_hash;
+                for v in &voters {
+                    bft.register_prevote(Vote {
+                        height: h,
+                        round: 0,
+                        block_hash: Some(block_hash),
+                        voter: *v,
+                        voting_power: 10,
+                    })
+                    .unwrap();
+                    bft.register_precommit(Vote {
+                        height: h,
+                        round: 0,
+                        block_hash: Some(block_hash),
+                        voter: *v,
+                        voting_power: 10,
+                    })
+                    .unwrap();
+                }
+                let b = bft.commit().unwrap();
+                let ts = b.header.timestamp;
+                proptest::prop_assert!(
+                    ts >= prev_ts,
+                    "block {h} timestamp ({ts}) must be >= previous ({prev_ts})",
+                );
+                prev_ts = ts;
+                parent = b.hash();
+                if pause_us > 0 {
+                    std::thread::sleep(std::time::Duration::from_micros(pause_us));
+                }
+            }
         }
     }
 

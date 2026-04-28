@@ -22,16 +22,29 @@ blake3       = { workspace = true }
 
 # Feature-gated real prover back-ends. Default build uses the mock prover.
 winterfell   = { workspace = true, optional = true }
+# SP1 SDK is heavy (~2GB build artifacts, p3-* + alloy + k256). Gated behind
+# `sp1-backend` so default `cargo check`/`cargo build` stays fast.
+sp1-sdk      = { version = "6.0.0", optional = true }
 
 [features]
 default = []
 # Wire Winterfell as the real STARK back-end (pure Rust, Facebook Research).
 winterfell-backend = ["dep:winterfell"]
-# Placeholders reserved for future sprints. Enabling them today only pulls
-# feature-gate hooks, not the heavy crates (which have fast-moving APIs).
+# `sp1-backend` enables the SP1-tagged scheme (`sp1-stark`) using a fast
+# BLAKE3-based stub. The stub is wire-compatible with the real SDK and is
+# what runs in CI by default.
 sp1-backend   = []
+# `sp1-real` swaps the BLAKE3 stub for a real `sp1_sdk::ProverClient`-backed
+# prover/verifier that runs an SP1 RISC-V ELF. Requires the SP1 toolchain
+# (`cargo-prove`) and the pre-built ELF at
+# `programs/blake3-transition/elf/blake3-transition.elf`. See
+# `programs/README.md` for the one-shot build script.
+sp1-real      = ["sp1-backend", "dep:sp1-sdk"]
 risc0-backend = []
 plonky3-backend = []
+
+[build-dependencies]
+# Used by build.rs to detect whether the SP1 ELF is present.
 
 [dev-dependencies]
 proptest = { workspace = true }

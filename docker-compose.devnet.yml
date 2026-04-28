@@ -14,7 +14,10 @@
 #   docker-compose -f docker-compose.devnet.yml down -v
 
 services:
-  # Zekko node: 3 internal validators, produces blocks every 3s
+  # Zekko node: 3 internal validators, produces blocks every 500ms
+  # --max-block-txs 1000  → theoretical ceiling ~2000 confirmed TPS
+  # --block-time-ms 500   → 2× faster than default 1000ms binary default
+  # Binary defaults (100 txs, 500ms) stay unchanged for cautious production deploys.
   zekko-node:
     build:
       context: .
@@ -29,10 +32,11 @@ services:
     command: >
       run
       --validators 3
-      --block-time-ms 3000
+      --block-time-ms 500
       --rpc 0.0.0.0:26657
       --data-dir /data
       --epoch-length 100
+      --max-block-txs 1000
     volumes:
       - zekko-data:/data
     networks:
@@ -55,7 +59,7 @@ services:
       - "8080:8080"
     environment:
       - ZEKKO_RPC_URL=http://zekko-node:26657
-      - REFRESH_INTERVAL=3000
+      - REFRESH_INTERVAL=500
     networks:
       - zekko-net
     restart: unless-stopped

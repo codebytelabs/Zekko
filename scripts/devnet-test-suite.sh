@@ -184,7 +184,10 @@ test_persistence() {
     
     local tip=$(rpc_call "tip")
     local height=$(echo "$tip" | grep -o '"height":[0-9]*' | cut -d':' -f2)
-    local hash=$(echo "$tip" | grep -o '"tip_hash":"[^"]*"' | cut -d'"' -f4)
+    # The RPC `tip` payload exposes the post-block state root, not a separate
+    # tip_hash. Pre-v0.2.0 versions of this script grepped `tip_hash` and
+    # always failed silently. Match `state_root` instead.
+    local hash=$(echo "$tip" | grep -o '"state_root":"[^"]*"' | cut -d'"' -f4)
     
     log_info "  Current state - Height: $height, Hash: ${hash:0:20}..."
     

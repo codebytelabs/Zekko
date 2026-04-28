@@ -43,4 +43,6 @@ hex                 = { workspace = true }
 axum                = { workspace = true }
 tower               = { workspace = true }
 serde_json          = { workspace = true }
+reqwest             = { workspace = true }
+futures             = { workspace = true }
 zekko-p2p           = { workspace = true, features = ["libp2p-backend"] }

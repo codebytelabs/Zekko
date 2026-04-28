@@ -267,6 +267,8 @@ function setupEventListeners() {
         loadChainInfo();
         showToast('Refreshed');
     });
+
+    initConnectTab();
 }
 
 // Tab switching
@@ -572,13 +574,6 @@ async function submitTransaction() {
         document.getElementById('send-amount').value = '';
         updateSummary();
         await loadWallets();
-
-        addActivity({
-            type: 'send',
-            amount,
-            to,
-            timestamp: new Date().toLocaleTimeString()
-        });
     } catch (e) {
         showToast('Transaction failed: ' + e.message, true);
     }
@@ -626,29 +621,6 @@ async function loadChainInfo() {
     } catch (e) {}
 }
 
-// Activity
-function addActivity(item) {
-    const list = document.getElementById('activity-list');
-    
-    if (list.querySelector('.empty-state')) {
-        list.innerHTML = '';
-    }
-    
-    const entry = document.createElement('div');
-    entry.className = 'wallet-item';
-    entry.innerHTML = `
-        <div class="wallet-item-info">
-            <div class="wallet-item-name">${item.type === 'send' ? 'Sent ZKO' : 'Received ZKO'}</div>
-            <div class="wallet-item-address">${item.timestamp}</div>
-        </div>
-        <div class="wallet-item-balance ${item.type === 'send' ? 'balance-negative' : 'balance-positive'}">
-            ${item.type === 'send' ? '-' : '+'}${item.amount} ZKO
-        </div>
-    `;
-    
-    list.insertBefore(entry, list.firstChild);
-}
-
 // Toast
 function showToast(message, isError = false) {
     const toast = document.getElementById('toast');
@@ -657,4 +629,124 @@ function showToast(message, isError = false) {
     toast.classList.add('show');
     
     setTimeout(() => toast.classList.remove('show'), 3000);
+}
+
+// Wallet integration handlers for Connect Tab
+const walletResult = document.getElementById('wallet-result');
+const SNAP_ORIGIN = 'local:http://localhost:9000';
+
+function showWalletResult(msg, isError) {
+    if (!walletResult) return;
+    walletResult.textContent = msg;
+    walletResult.className = 'result-box show ' + (isError ? 'error' : 'success');
+}
+
+function hasMetaMask() {
+    return window.ethereum && window.ethereum.isMetaMask;
+}
+
+function formatSnapError(err) {
+    const msg = err.message || String(err);
+    if (msg.includes('local snaps is disabled') || msg.includes('Fetching local snaps') || msg.includes('Flask') || msg.includes('local:')) {
+        return 'Local Snaps are only supported in MetaMask Flask.';
+    }
+    return msg;
+}
+
+async function getInstalledSnap() {
+    if (!hasMetaMask()) return null;
+    try {
+        const snaps = await window.ethereum.request({ method: 'wallet_getSnaps' });
+        return Object.keys(snaps || {}).find((id) => id === SNAP_ORIGIN) || null;
+    } catch {
+        return null;
+    }
+}
+
+async function getSnapAddress(snapId) {
+    const res = await window.ethereum.request({
+        method: 'wallet_invokeSnap',
+        params: { snapId, request: { method: 'getAddress' } },
+    });
+    return res?.address || null;
+}
+
+async function syncSnapState(showStatus) {
+    const snapBtn = document.getElementById('btn-snap');
+    if (!snapBtn) return null;
+    const snapId = await getInstalledSnap();
+    if (!snapId) {
+        snapBtn.textContent = 'Install Zekko Snap';
+        return null;
+    }
+    snapBtn.textContent = 'Reconnect Zekko Snap';
+    try {
+        const snapAddress = await getSnapAddress(snapId);
+        if (snapAddress) {
+            if (showStatus) {
+                showWalletResult(
+                    `Zekko Snap ready. Your zk1 address is ${snapAddress}. Open http://localhost:9000/ to send and view activity.`,
+                    false
+                );
+            }
+        }
+        return snapAddress;
+    } catch (err) {
+        if (showStatus) {
+            showWalletResult('Zekko Snap installed, but address load failed: ' + formatSnapError(err), true);
+        }
+        return null;
+    }
+}
+
+function initConnectTab() {
+    const snapBtn = document.getElementById('btn-snap');
+    const copyCfgBtn = document.getElementById('btn-copy-cfg');
+
+    if (snapBtn) {
+        if (hasMetaMask()) {
+            syncSnapState(false).catch(() => {});
+        }
+
+        snapBtn.addEventListener('click', async () => {
+            if (!hasMetaMask()) {
+                showWalletResult('MetaMask is required. Install it from metamask.io, then return here.', true);
+                return;
+            }
+            showWalletResult('Requesting permission to install Zekko Snap...', false);
+            try {
+                await window.ethereum.request({ method: 'wallet_requestSnaps', params: { [SNAP_ORIGIN]: {} } });
+                const snapAddress = await syncSnapState(false);
+                if (snapAddress) {
+                    showWalletResult(`Zekko Snap ready. Your zk1 address is ${snapAddress}. Open http://localhost:9000/ to send and view activity.`, false);
+                } else {
+                    showWalletResult('Zekko Snap installed successfully. Open MetaMask Flask → menu (☰) → Snaps → Zekko or http://localhost:9000/ to continue.', false);
+                }
+            } catch (err) {
+                const msg = err.message || String(err);
+                if (msg.includes('rejected') || msg.includes('denied') || msg.includes('cancelled')) {
+                    showWalletResult('Snap installation cancelled by user.', true);
+                } else if (msg.includes('local snaps is disabled') || msg.includes('Fetching local snaps') || msg.includes('Flask') || msg.includes('local:')) {
+                    showWalletResult('Local Snaps are only supported in MetaMask Flask. Please install MetaMask Flask to test the devnet Snap, or use the Web Wallet instead.', true);
+                } else {
+                    showWalletResult('Snap install failed: ' + formatSnapError(err), true);
+                }
+            }
+        });
+    }
+
+    if (copyCfgBtn) {
+        copyCfgBtn.addEventListener('click', async () => {
+            const cfg = {
+                name: 'Zekko Devnet',
+                rpc: 'http://localhost:26657',
+                chainId: '0x6809',
+                currency: 'ZKO',
+                explorer: 'http://localhost:8080',
+            };
+            await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
+            showWalletResult('Network config copied to clipboard!', false);
+            setTimeout(() => { if (walletResult) walletResult.className = 'result-box'; }, 2000);
+        });
+    }
 }
