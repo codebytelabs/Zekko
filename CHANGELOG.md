@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased] — v0.4.0-dev (S4 — Devnet UX: explorer, wallets, fee model)
 
 ### Added
+- **Public-readiness files for open-sourcing.** `SECURITY.md` (responsible disclosure policy + scope), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `ROADMAP.md` (public-facing roadmap), `.github/ISSUE_TEMPLATE/{bug_report.yml, feature_request.yml, config.yml}`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, `.github/FUNDING.yml`.
+- **Supply-chain hygiene.** `deny.toml` (cargo-deny config: permissive licenses only, registry/source allowlist, duplicate detection) and `.cargo/audit.toml` (cargo-audit ignore list with per-advisory rationale and upgrade tracking).
+- **CI hardening.** New jobs: `cargo deny check bans licenses sources` (advisories handled separately by `cargo audit` due to upstream CVSS 4.0 parse bug in `cargo-deny 0.18.x`), `gitleaks` repository scan, and `cargo doc --workspace --no-deps -D warnings`. The existing `cargo audit` job is now a required gate (no longer `continue-on-error`).
 - **One-command Docker devnet** (`docker-compose.devnet.yml`) bringing up node, explorer, wallet UI, MetaMask Snap companion, Prometheus, and Grafana on a private Docker network. Healthcheck-gated startup so dependants only launch once the node responds to `health`.
 - **Block explorer** (Flask) at `:8080` — blocks, txs, addresses, faucet links; canonical `zk1` bech32m address handling, `0x`/raw-hex inputs rejected with 400.
 - **Browser wallet UI** at `:8081` — create/import wallets, BIP39 mnemonic backup/recovery, faucet, send-tx with selectable fee (default `0.001 ZKO`), balance + activity polling.

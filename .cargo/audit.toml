@@ -1,0 +1,62 @@
+# cargo-audit configuration for Zekko.
+#
+# This file is read automatically by `cargo audit` when invoked from the
+# workspace root.  Each entry below MUST include a rationale and an upgrade
+# path.  Re-evaluate during every dependency bump.
+#
+# Run locally:   cargo audit
+# CI workflow:   .github/workflows/ci.yml `audit` job
+
+[advisories]
+ignore = [
+    # ---------- libp2p 0.53 transitive (TLS) ----------
+    # Zekko's libp2p stack uses Noise, NOT rustls TLS, for peer auth.
+    # ring 0.16 / rustls-webpki 0.101 are pulled in by libp2p sub-crates
+    # we don't enable.  Tracked: bump libp2p to 0.55+ in Phase 2 (Hardening).
+    "RUSTSEC-2025-0009",  # ring 0.16 AES panic on overflow checks
+    "RUSTSEC-2026-0098",  # rustls-webpki name constraint URI mishandling
+    "RUSTSEC-2026-0099",  # rustls-webpki name constraint wildcard mishandling
+    "RUSTSEC-2026-0104",  # rustls-webpki CRL parsing panic
+
+    # ---------- wasmtime 24 (SP1 prover, feature-gated) ----------
+    # wasmtime is pulled in by SP1 ONLY when the `sp1-real` feature is
+    # enabled on `zekko-stark`.  The default build uses the mock-blake3
+    # backend; SP1 is opt-in for offline proof generation, not for
+    # processing untrusted WASM at consensus time.
+    # Tracked: bump SP1 to a release that uses wasmtime >= 36 in Phase 2.
+    "RUSTSEC-2026-0086",  # wasmtime: 64-bit table host data leak
+    "RUSTSEC-2026-0088",  # wasmtime: pooling allocator data leak
+    "RUSTSEC-2026-0089",  # wasmtime Winch: table.fill panic
+    "RUSTSEC-2026-0094",  # wasmtime Winch: table.grow return value masking
+    "RUSTSEC-2026-0095",  # wasmtime Winch: sandbox-escaping memory access
+    "RUSTSEC-2026-0096",  # wasmtime aarch64 Cranelift: sandbox escape
+
+    # ---------- Unmaintained crates (informational) ----------
+    # These are warnings, not vulnerabilities.  All are pulled transitively
+    # via libp2p / SP1 / wasmtime and will fall away when those upgrade.
+    "RUSTSEC-2021-0139",  # ansi_term unmaintained
+    "RUSTSEC-2024-0384",  # instant unmaintained
+    "RUSTSEC-2024-0388",  # derivative unmaintained
+    "RUSTSEC-2024-0436",  # paste unmaintained (transitive via SP1)
+    "RUSTSEC-2025-0057",  # fxhash unmaintained
+    "RUSTSEC-2025-0119",  # number_prefix unmaintained
+    "RUSTSEC-2025-0141",  # bincode 1 unmaintained
+    "RUSTSEC-2025-0152",  # encoding_rs unmaintained
+    "RUSTSEC-2025-0173",  # backoff unmaintained
+    "RUSTSEC-2025-0175",  # proc-macro-error unmaintained
+    "RUSTSEC-2025-0010",  # ring < 0.17 unmaintained (libp2p transitive)
+    "RUSTSEC-2025-0134",  # rustls-pemfile unmaintained (libp2p transitive)
+    "RUSTSEC-2026-0002",  # lru IterMut Stacked Borrows (transitive, unsound)
+]
+informational_warnings = ["unmaintained", "unsound", "notice"]
+severity_threshold = "low"
+
+[output]
+deny = ["unmaintained", "unsound", "yanked"]
+format = "terminal"
+quiet = false
+show_tree = true
+
+[target]
+arch = ["x86_64", "aarch64"]
+os = ["linux", "macos"]

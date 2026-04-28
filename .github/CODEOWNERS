@@ -1,0 +1,29 @@
+# CODEOWNERS for Zekko
+#
+# Patterns are matched in order; the LAST matching pattern wins.
+# Owners listed here are auto-requested as reviewers on PRs touching matching paths.
+#
+# Until a co-maintainer is on-boarded, the project lead owns everything.
+# Update this file the day a co-maintainer or external committer ships their first
+# merged PR in a security-sensitive area.
+
+# Default owner for everything
+*                                       @vishnuvardhanmedara
+
+# Security-sensitive crates require dual review per CONTRIBUTING.md.
+/crates/zekko-crypto/                   @vishnuvardhanmedara
+/crates/zekko-ledger/                   @vishnuvardhanmedara
+/crates/zekko-consensus/                @vishnuvardhanmedara
+/crates/zekko-mempool/                  @vishnuvardhanmedara
+/crates/zekko-stark/                    @vishnuvardhanmedara
+/crates/zekko-zkvm/                     @vishnuvardhanmedara
+
+# Build / supply-chain — review every dependency change.
+/Cargo.toml                             @vishnuvardhanmedara
+/Cargo.lock                             @vishnuvardhanmedara
+/deny.toml                              @vishnuvardhanmedara
+/rust-toolchain.toml                    @vishnuvardhanmedara
+
+# CI and security policy.
+/.github/                               @vishnuvardhanmedara
+/SECURITY.md                            @vishnuvardhanmedara

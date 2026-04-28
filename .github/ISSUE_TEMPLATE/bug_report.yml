@@ -1,0 +1,89 @@
+name: Bug report
+description: Report a defect, crash, or unexpected behavior in Zekko
+title: "[bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report. Please fill out the sections below as completely as you can. **Do not file security vulnerabilities here** — see [`SECURITY.md`](../SECURITY.md).
+
+  - type: input
+    id: version
+    attributes:
+      label: Zekko version / commit
+      description: Output of `zekko-node --version` or the git SHA you built from.
+      placeholder: "v0.1.0 / 4c15514"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      multiple: true
+      options:
+        - zekko-node (binary)
+        - zekko-cli
+        - zekko-rpc
+        - zekko-ledger
+        - zekko-consensus
+        - zekko-mempool
+        - zekko-stark
+        - zekko-zkvm
+        - zekko-p2p
+        - zekko-prover-market
+        - explorer
+        - wallet-ui
+        - wallet-snap / Enkrypt provider
+        - docker / devnet stack
+        - docs
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, the expected behavior, and the actual behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands, RPC payloads, or test inputs to reproduce. Code blocks welcome.
+      placeholder: |
+        1. `docker compose -f docker-compose.devnet.yml up -d`
+        2. `curl -X POST http://localhost:26657 ...`
+        3. Observe panic in node logs.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / output
+      description: Paste relevant logs, panics, or RPC responses. Trim secrets first.
+      render: shell
+
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Rust version, Docker version, anything relevant.
+      placeholder: "macOS 15.6.1 / Rust 1.87 / Docker 29.4.0"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I searched existing issues and confirmed this is not a duplicate.
+          required: true
+        - label: This is **not** a security vulnerability (those go to `security@zekko.org`).
+          required: true
