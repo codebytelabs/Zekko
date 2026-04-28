@@ -18,9 +18,9 @@ The tagline they use nails it:
 
 ### 1. 🏗️ Architecture Maturity: **Solid Foundation, Honest Scope**
 
-**Punchline:** *"14 crates, all wired, all green — more real than 90% of L1 whitepapers."*
+**Punchline:** *"13 crates, all wired, all green — more real than 90% of L1 whitepapers."*
 
-The workspace has **14 production crates**: `zekko-types`, `zekko-crypto`, `zekko-ledger`, `zekko-stark`, `zekko-zkvm`, `zekko-mempool`, `zekko-consensus`, `zekko-evm`, `zekko-prover-market`, `zekko-p2p`, `zekko-node`, `zekko-sdk`, `zekko-cli`, `zekko-rpc`. Every module has a defined Rust trait boundary. Swapping mock→production is a feature flag, not a rewrite.
+The workspace has **13 production crates**: `zekko-types`, `zekko-crypto`, `zekko-ledger`, `zekko-stark`, `zekko-zkvm`, `zekko-mempool`, `zekko-consensus`, `zekko-prover-market`, `zekko-p2p`, `zekko-node`, `zekko-sdk`, `zekko-cli`, `zekko-rpc`. Every module has a defined Rust trait boundary. Swapping mock→production is a feature flag, not a rewrite. (`zekko-evm` is **planned for post-mainnet** and is intentionally not in the workspace today; see `Zekko_MASTER.md` §11.6.)
 
 Sprint history shows **S0–S4 complete** with green CI at each gate. This is real shipping velocity — not theoretical.
 
@@ -109,11 +109,10 @@ The in-process network (`InProcessNetwork`) is a nice design touch — determini
 **Punchline:** *"The docs are so good, the code reads as the implementation of the docs — not the other way around."*
 
 The documentation stack is best-in-class:
-- `Zekko_MASTER.md` — 670-line canonical spec, single source of truth
-- `01 Zekko_ProductPaper.md` — product thesis with market analysis
-- `02 Zekko_TechPaper.md` — 575-line technical paper with full module specs
-- `03 Zekko_OSS_buildingblocks.md` — dependency rationale
-- `ARCHITECTURE.md`, `SPRINT_PLAN.md`, `CHANGELOG.md`, `LLM.md`
+- `docs/whitepapers/product-paper.md` — product thesis with market analysis
+- `docs/whitepapers/tech-paper.md` — 575-line technical paper with full module specs
+- `docs/whitepapers/oss-building-blocks.md` — dependency rationale
+- `ARCHITECTURE.md`, `BENCHMARKS.md`, `CHANGELOG.md`
 - Mermaid diagrams for every flow: tx lifecycle, proof aggregation, prover market, mempool protocol
 
 Sprint plan has a **Risk Register** (10 risks, owners assigned), **KPI gates**, **Agent ownership matrix**, and sprint-level "what you can actually do right now" plain-English summaries. This is PM discipline that most funded startups don't have.

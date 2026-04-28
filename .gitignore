@@ -51,6 +51,9 @@ node_modules/
 # Windsurf IDE
 .windsurf/
 
+# Kilo (AI agent) state and plans
+.kilo/
+
 # Vendored external repos (e.g. forked enKrypt at external/enKrypt — has its own
 # .git history and is tracked separately at github.com/codebytelabs/enKrypt).
 external/
@@ -58,3 +61,14 @@ external/
 # Devnet runtime data
 .zekko/
 data/
+
+# Private working documents (never commit)
+PLAN.md
+.forme.md
+LLM.md
+SPRINT_PLAN.md
+ZEKKO_DEEP_DIVE_REVIEW.md
+Zekko_MASTER.md
+*.private.md
+docs/internal/
+docs/Zekko conversation.md

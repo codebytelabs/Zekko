@@ -13,7 +13,7 @@ Canonical, pre-sized PNG exports of the Zekko logo for README, docs, web, and so
 | `zekko-logo-gray-256.png`     | 256×256   | Gray variant — README on dark backgrounds             |
 | `zekko-logo-gray-512.png`     | 512×512   | Gray variant — social preview (dark)                  |
 
-**High-resolution masters** (2048×2048 color + gray, plus the JPEG base) are kept out of Git in `/ZEKKO-logo/` to keep repository weight low. See [`BRAND.md`](../../../BRAND.md) for the full press kit and vector source request process.
+**High-resolution masters** (2048×2048 color + gray, plus the JPEG base) are kept out of Git in `/ZEKKO-logo/` to keep repository weight low. See [`brand.md`](../../brand.md) for the full press kit and vector source request process.
 
 ## Usage guidelines
 

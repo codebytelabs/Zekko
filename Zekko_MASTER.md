@@ -427,7 +427,6 @@ Zekko/
 │   ├── zekko-zkvm/                 # M3: zkVM abstraction (wasmtime + optional sp1/risc0)
 │   ├── zekko-mempool/              # M4: encrypted mempool + threshold decrypt
 │   ├── zekko-consensus/            # M1: Tendermint-lite BFT
-│   ├── zekko-evm/                  # M5: revm-backed EVM rollup track
 │   ├── zekko-prover-market/        # M6: proving job marketplace
 │   ├── zekko-p2p/                  # M7: libp2p networking
 │   ├── zekko-node/                 # node binary (wires all modules)
@@ -499,9 +498,12 @@ pub trait Network: Send + Sync {
 }
 ```
 
-### 11.6 `zekko-evm` — EVM Rollup (M5)
+### 11.6 `zekko-evm` — EVM Rollup (M5) **[PLANNED — POST-MAINNET]**
+
+> ⚠️ **Not in workspace yet.** The EVM rollup track is intentionally deferred until after mainnet stabilises (Phase 2 of the roadmap). The crate `zekko-evm/` is **not** present in `Cargo.toml` and the trait below is a forward-looking contract, not shipping code. RPC's Ethereum-shim methods (`eth_getBalance`, `eth_chainId`, etc.) live in `zekko-rpc` for wallet compatibility only — they do **not** execute EVM bytecode.
 
 ```rust
+// PLANNED — sketches the future contract; no implementation exists today.
 pub trait RollupExecutor: Send + Sync {
     fn execute_batch(&self, batch: Batch) -> Result<BatchReceipt, RollupError>;
     fn settle(&self, batch_receipt: BatchReceipt, proof: Proof) -> Result<StateRoot, RollupError>;

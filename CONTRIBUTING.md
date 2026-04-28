@@ -62,7 +62,7 @@ CI enforces the same gates on every PR.
 ## Commit / PR Conventions
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(ledger): enforce 21T supply cap`, `fix(consensus): handle equivocation slash`, `chore(ci): pin rust 1.78`.
-- PRs must reference a sprint ticket when one exists (see [`SPRINT_PLAN.md`](./SPRINT_PLAN.md)).
+- PRs should be small, focused, and reference an open issue when one exists.
 - PR description must include: **what** changed, **why**, **what could break**, and **how it was tested**.
 - Add an entry to [`CHANGELOG.md`](./CHANGELOG.md) under `[Unreleased]` in the appropriate section (`Added` / `Changed` / `Fixed` / `Security`).
 
@@ -90,7 +90,7 @@ Files or modules that require dual review:
 - `crates/zekko-stark/**` (proof verification)
 - Anything that changes `Cargo.toml` dependencies
 
-Mark the PR with the `security-sensitive` label and request review from a second owner per [`SPRINT_PLAN.md §6`](./SPRINT_PLAN.md#6-agent-ownership).
+Mark the PR with the `security-sensitive` label and request review from a second owner before merge.
 
 ---
 

@@ -75,7 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`zekko-node run`** — long-lived daemon: produces blocks on a configurable timer and serves the RPC until SIGINT.
 - **`zekko-node devnet --rpc <addr>`** — one-shot devnet optionally exposes the RPC for the duration of the run.
 - **`zekko-cli` goes online:** new `status` / `info` / `tip` / `get-utxo` / `block-reward` subcommands target a running node via RPC. Offline commands (`keygen`, `send`, `policy`) are unchanged.
-- **Brand kit vendored in-repo** at `docs/assets/logo/` with 64 / 128 / 256 / 512 px PNG variants (color + gray). `docs/assets/logo/README.md` documents the vendored set, and `BRAND.md` at the repo root is the canonical brand / press-kit page.
+- **Brand kit vendored in-repo** at `docs/assets/logo/` with 64 / 128 / 256 / 512 px PNG variants (color + gray). `docs/assets/logo/README.md` documents the vendored set, and `docs/brand.md` is the canonical brand / press-kit page.
 - `.gitignore` now excludes the `ZEKKO-logo/` raw asset source (masters live outside Git).
 
 ### Changed
