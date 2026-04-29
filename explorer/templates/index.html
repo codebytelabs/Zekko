@@ -1,6 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Zekko Explorer - Dashboard{% endblock %}
+{% block title %}Zekko Explorer · Dashboard{% endblock %}
 {% block content %}
+<section class="hero" aria-label="Zekko devnet hero">
+    <div class="hero-text">
+        <h1>The <span>STARK-proven</span> Layer 1, written in Rust.</h1>
+        <p>BFT consensus, &gt;163 TPS measured, 21T ZKO supply cap, BLAKE3 state commitment, and SP1-stub proofs on every block. Open-source devnet — explore the chain in real time.</p>
+        <div class="hero-cta">
+            <a class="primary" href="/blocks">Explore Blocks</a>
+            <a href="https://github.com/codebytelabs/Zekko" target="_blank" rel="noopener">View Source ↗</a>
+        </div>
+    </div>
+    <img class="hero-mark" src="{{ url_for('static', filename='img/zekko-logo.png') }}" alt="Zekko brand mark">
+</section>
+
 <div class="stats-grid">
     <div class="stat-card">
         <div class="stat-label">Block Height</div>

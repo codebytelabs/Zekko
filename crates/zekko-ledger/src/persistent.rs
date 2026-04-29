@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use tracing::{debug, info};
-use zekko_types::{Address, Block, Hash, Utxo};
+use zekko_types::{Address, Amount, Block, Hash, Utxo};
 
 // Table definitions ---------------------------------------------------------
 
@@ -41,6 +41,20 @@ const TX_INDEX_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::
 /// Key = 20-byte address.
 /// Value = bincode-serialized `Vec<(height: u64, tx_index: usize)>`.
 const ADDR_TX_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("addr_txs");
+
+/// Singleton SMT record: key is always `b"smt"`.
+/// Value = bincode-serialized `Vec<u8>` representing the SMT leaves.
+const SMT_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("smt");
+
+/// Singleton validator-registry record: key is always `b"validators"`.
+/// Value = bincode-serialized `ValidatorRegistry`.
+const VALIDATOR_TABLE: TableDefinition<'static, &[u8], &[u8]> =
+    TableDefinition::new("validators");
+
+/// Singleton unbonding-queue record: key is always `b"unbonding"`.
+/// Value = bincode-serialized `Vec<UnbondingEntry>`.
+const UNBONDING_TABLE: TableDefinition<'static, &[u8], &[u8]> =
+    TableDefinition::new("unbonding");
 
 // ---------------------------------------------------------------------------
 // PersistentLedger
@@ -75,6 +89,9 @@ impl PersistentLedger {
             let _ = tx.open_table(BLOCK_HASH_TABLE);
             let _ = tx.open_table(TX_INDEX_TABLE);
             let _ = tx.open_table(ADDR_TX_TABLE);
+            let _ = tx.open_table(SMT_TABLE);
+            let _ = tx.open_table(VALIDATOR_TABLE);
+            let _ = tx.open_table(UNBONDING_TABLE);
             tx.commit()
                 .map_err(|e| LedgerError::Internal(format!("redb commit: {e}")))?;
         }
@@ -98,27 +115,123 @@ impl PersistentLedger {
         let db = self.db.read();
         let tx = db.begin_read().ok()?;
         let table = tx.open_table(HEAD_TABLE).ok()?;
-        let bytes = table.get(Self::HEAD_KEY).ok()??;
-        bincode::deserialize(bytes.value()).ok()
+        let guard = table.get(&b"head"[..]).ok()??;
+        let value = guard.value();
+        bincode::deserialize(value).ok()
     }
 
     fn write_head(&self, head: &Head) -> Result<(), LedgerError> {
-        let db = self.db.read();
+        let db = self.db.write();
         let tx = db
             .begin_write()
             .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
         {
             let mut table = tx
                 .open_table(HEAD_TABLE)
-                .map_err(|e| LedgerError::Internal(format!("redb open head: {e}")))?;
+                .map_err(|e| LedgerError::Internal(format!("open head table: {e}")))?;
             let bytes = bincode::serialize(head)
                 .map_err(|e| LedgerError::Internal(format!("serialize head: {e}")))?;
             table
-                .insert(Self::HEAD_KEY, bytes.as_slice())
-                .map_err(|e| LedgerError::Internal(format!("redb insert head: {e}")))?;
+                .insert(&b"head"[..], bytes.as_slice())
+                .map_err(|e| LedgerError::Internal(format!("insert head: {e}")))?;
         }
         tx.commit()
-            .map_err(|e| LedgerError::Internal(format!("redb commit: {e}")))?;
+            .map_err(|e| LedgerError::Internal(format!("commit head: {e}")))
+    }
+
+    fn read_smt(&self) -> crate::smt::SparseMerkleTree {
+        let db = self.db.read();
+        if let Ok(tx) = db.begin_read() {
+            if let Ok(table) = tx.open_table(SMT_TABLE) {
+                if let Some(guard) = table.get(&b"smt"[..]).ok().flatten() {
+                    if let Ok(leaves) = bincode::deserialize::<Vec<(Hash, Hash)>>(guard.value()) {
+                        let mut smt = crate::smt::SparseMerkleTree::new();
+                        for (key, value) in leaves {
+                            smt.leaves.insert(key, value);
+                        }
+                        return smt;
+                    }
+                }
+            }
+        }
+        crate::smt::SparseMerkleTree::new()
+    }
+
+    fn write_smt(&self, smt: &crate::smt::SparseMerkleTree) -> Result<(), LedgerError> {
+        let db = self.db.write();
+        let tx = db
+            .begin_write()
+            .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
+        {
+            let mut table = tx
+                .open_table(SMT_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("open smt table: {e}")))?;
+            let leaves: Vec<(Hash, Hash)> = smt.leaves.iter().map(|(k, v)| (*k, *v)).collect();
+            let bytes = bincode::serialize(&leaves)
+                .map_err(|e| LedgerError::Internal(format!("serialize smt: {e}")))?;
+            table
+                .insert(&b"smt"[..], bytes.as_slice())
+                .map_err(|e| LedgerError::Internal(format!("insert smt: {e}")))?;
+        }
+        tx.commit()
+            .map_err(|e| LedgerError::Internal(format!("commit smt: {e}")))
+    }
+
+    fn read_validator_registry(&self) -> crate::ValidatorRegistry {
+        let db = self.db.read();
+        if let Ok(tx) = db.begin_read() {
+            if let Ok(table) = tx.open_table(VALIDATOR_TABLE) {
+                if let Some(guard) = table.get(&b"validators"[..]).ok().flatten() {
+                    if let Ok(reg) = bincode::deserialize::<crate::ValidatorRegistry>(guard.value()) {
+                        return reg;
+                    }
+                }
+            }
+        }
+        crate::ValidatorRegistry::default()
+    }
+
+    fn write_validator_registry_in_tx(
+        tx: &redb::WriteTransaction,
+        reg: &crate::ValidatorRegistry,
+    ) -> Result<(), LedgerError> {
+        let mut table = tx
+            .open_table(VALIDATOR_TABLE)
+            .map_err(|e| LedgerError::Internal(format!("open validators table: {e}")))?;
+        let bytes = bincode::serialize(reg)
+            .map_err(|e| LedgerError::Internal(format!("serialize validators: {e}")))?;
+        table
+            .insert(&b"validators"[..], bytes.as_slice())
+            .map_err(|e| LedgerError::Internal(format!("insert validators: {e}")))?;
+        Ok(())
+    }
+
+    fn read_unbonding_queue(&self) -> Vec<crate::UnbondingEntry> {
+        let db = self.db.read();
+        if let Ok(tx) = db.begin_read() {
+            if let Ok(table) = tx.open_table(UNBONDING_TABLE) {
+                if let Some(guard) = table.get(&b"unbonding"[..]).ok().flatten() {
+                    if let Ok(queue) = bincode::deserialize::<Vec<crate::UnbondingEntry>>(guard.value()) {
+                        return queue;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    fn write_unbonding_queue_in_tx(
+        tx: &redb::WriteTransaction,
+        queue: &[crate::UnbondingEntry],
+    ) -> Result<(), LedgerError> {
+        let mut table = tx
+            .open_table(UNBONDING_TABLE)
+            .map_err(|e| LedgerError::Internal(format!("open unbonding table: {e}")))?;
+        let bytes = bincode::serialize(queue)
+            .map_err(|e| LedgerError::Internal(format!("serialize unbonding queue: {e}")))?;
+        table
+            .insert(&b"unbonding"[..], bytes.as_slice())
+            .map_err(|e| LedgerError::Internal(format!("insert unbonding queue: {e}")))?;
         Ok(())
     }
 
@@ -178,7 +291,12 @@ impl PersistentLedger {
     // -- validation (shared with InMemoryLedger via free function) --------
 
     fn validate_and_delta(&self, block: &Block, head: &Head) -> Result<BlockDelta, LedgerError> {
-        crate::validate_and_delta(block, head, |u| self.read_utxo(u))
+        crate::validate_and_delta(block, head, |u| self.read_utxo(u), |pk| self.get_stake(pk))
+    }
+
+    /// Helper method to get stake for a validator pubkey (not part of Ledger trait)
+    fn get_stake(&self, pubkey: &[u8]) -> Amount {
+        self.read_validator_registry().get_stake(pubkey)
     }
 }
 
@@ -189,22 +307,52 @@ impl Ledger for PersistentLedger {
             mut post_head,
             consumed,
             created,
+            stake_updates,
+            unbonding_additions,
+            stake_decrements,
         } = self.validate_and_delta(block, &head)?;
 
-        // Compute the state root from a temporary post-apply view *before*
-        // opening the write transaction. We cannot use `self.recompute_root`
-        // inside the write transaction because redb read transactions see the
-        // last committed snapshot, not the uncommitted writes.
-        let consumed_set: HashSet<Utxo> = consumed.iter().cloned().collect();
-        let mut entries: Vec<_> = self
-            .all_utxos()?
-            .into_iter()
-            .filter(|(u, _)| !consumed_set.contains(u))
-            .collect();
-        for (u, entry) in &created {
-            entries.push((*u, entry.clone()));
+        // ---- Process matured unbondings ----
+        let height = block.header.height;
+        let mut unbonding_queue = self.read_unbonding_queue();
+        let mut matured = Vec::new();
+        unbonding_queue.retain(|entry| {
+            if entry.mature_at_height <= height {
+                matured.push(entry.clone());
+                false
+            } else {
+                true
+            }
+        });
+
+        // Credit matured unbondings as fresh UTXOs.
+        // TODO(T1-3-slash): Check for slashing conditions during unbonding period.
+        let mut extra_utxos = Vec::new();
+        for entry in matured {
+            let utxo = Utxo {
+                tx: Hash::ZERO, // Use zero hash for unbonding-originated UTXOs
+                idx: 0,
+            };
+            let utxo_entry = UtxoEntry {
+                owner: entry.destination,
+                value: entry.amount,
+                height,
+            };
+            extra_utxos.push((utxo, utxo_entry));
         }
-        post_head.state_root = crate::recompute_root_from_entries(&entries, &post_head);
+
+        // Load SMT and apply mutations to compute new root
+        let mut smt = self.read_smt();
+        for u in &consumed {
+            smt.remove(u);
+        }
+        for (u, entry) in &created {
+            smt.insert(u, entry);
+        }
+        for (u, entry) in &extra_utxos {
+            smt.insert(u, entry);
+        }
+        post_head.state_root = smt.root();
         post_head.tip_hash = block.hash();
         let root = post_head.state_root;
 
@@ -222,7 +370,7 @@ impl Ledger for PersistentLedger {
         let hash_key = block.hash().0;
 
         // Apply mutations + indexes inside a single write transaction.
-        let db = self.db.read();
+        let db = self.db.write();
         let tx = db
             .begin_write()
             .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
@@ -243,6 +391,13 @@ impl Ledger for PersistentLedger {
                     .insert(Self::utxo_key(u).as_slice(), bytes.as_slice())
                     .map_err(|e| LedgerError::Internal(format!("redb insert utxo: {e}")))?;
             }
+            for (u, entry) in &extra_utxos {
+                let bytes = bincode::serialize(entry)
+                    .map_err(|e| LedgerError::Internal(format!("serialize utxo entry: {e}")))?;
+                utxo_table
+                    .insert(Self::utxo_key(u).as_slice(), bytes.as_slice())
+                    .map_err(|e| LedgerError::Internal(format!("redb insert utxo: {e}")))?;
+            }
 
             // -- Head --
             let head_bytes = bincode::serialize(&post_head)
@@ -253,6 +408,40 @@ impl Ledger for PersistentLedger {
             head_table
                 .insert(Self::HEAD_KEY, head_bytes.as_slice())
                 .map_err(|e| LedgerError::Internal(format!("redb insert head: {e}")))?;
+
+            // -- SMT --
+            let leaves: Vec<(Hash, Hash)> = smt.leaves.iter().map(|(k, v)| (*k, *v)).collect();
+            let smt_bytes = bincode::serialize(&leaves)
+                .map_err(|e| LedgerError::Internal(format!("serialize smt: {e}")))?;
+            let mut smt_table = tx
+                .open_table(SMT_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("redb open smt: {e}")))?;
+            smt_table
+                .insert(&b"smt"[..], smt_bytes.as_slice())
+                .map_err(|e| LedgerError::Internal(format!("redb insert smt: {e}")))?;
+
+            // -- Validator registry --
+            let mut reg = self.read_validator_registry();
+            for (pubkey, stake) in &stake_updates {
+                reg.update_stake(pubkey.clone(), *stake, post_head.height);
+            }
+            for (pubkey, decrement) in &stake_decrements {
+                let current = reg.get_stake(pubkey);
+                let new_stake = current
+                    .checked_sub(*decrement)
+                    .ok_or(LedgerError::InvalidUnstakeTransaction {
+                        reason: format!(
+                            "stake decrement {} exceeds current stake {}",
+                            decrement.0, current.0
+                        ),
+                    })?;
+                reg.update_stake(pubkey.clone(), new_stake, post_head.height);
+            }
+            Self::write_validator_registry_in_tx(&tx, &reg)?;
+
+            // -- Unbonding queue --
+            unbonding_queue.extend(unbonding_additions);
+            Self::write_unbonding_queue_in_tx(&tx, &unbonding_queue)?;
 
             // -- Block indexes --
             let mut blocks_table = tx
@@ -338,20 +527,22 @@ impl Ledger for PersistentLedger {
             mut post_head,
             consumed,
             created,
+            stake_updates: _,
+            unbonding_additions: _,
+            stake_decrements: _,
         } = self.validate_and_delta(block, &head)?;
 
-        // Build a temporary post-apply view of the UTXO set.
-        let consumed_set: HashSet<Utxo> = consumed.into_iter().collect();
-        let mut entries: Vec<_> = self
-            .all_utxos()?
-            .into_iter()
-            .filter(|(u, _)| !consumed_set.contains(u))
-            .collect();
-        for (u, entry) in created {
-            entries.push((u, entry));
+        // Preview does NOT mutate the UTXO set or indexes — it just returns
+        // the would-be state root for the proposer to seal into the block.
+        // We clone the current SMT and apply mutations to compute the new root.
+        let mut smt = self.read_smt();
+        for u in &consumed {
+            smt.remove(u);
         }
-
-        post_head.state_root = crate::recompute_root_from_entries(&entries, &post_head);
+        for (u, entry) in &created {
+            smt.insert(u, entry);
+        }
+        post_head.state_root = smt.root();
         Ok(post_head.state_root)
     }
 
@@ -371,12 +562,27 @@ impl Ledger for PersistentLedger {
         self.read_head().map(|h| h.tip_hash).unwrap_or_default()
     }
 
+    fn get_block(&self, height: u64) -> Option<Block> {
+        self.block_by_height(height).map(|b| (*b).clone())
+    }
+
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
         self.read_utxo(utxo)
     }
 
     fn live_utxos(&self) -> Result<Vec<(Utxo, UtxoEntry)>, LedgerError> {
         self.all_utxos()
+    }
+
+    fn inclusion_proof(&self, utxo: &Utxo) -> Option<crate::smt::InclusionProof> {
+        let entry = self.read_utxo(utxo)?;
+        let smt = self.read_smt();
+        smt.inclusion_proof(utxo, &entry)
+    }
+
+    fn verify_inclusion_proof(&self, proof: &crate::smt::InclusionProof) -> bool {
+        let root = self.state_root();
+        proof.verify(&root)
     }
 
     // -- Explorer indexes (PersistentLedger) --------------------------------
@@ -477,6 +683,34 @@ impl Ledger for PersistentLedger {
             _ => 0,
         }
     }
+
+    fn get_validators(&self) -> Vec<(Vec<u8>, Amount, u64)> {
+        self.read_validator_registry().validators()
+    }
+
+    fn slash_unbonding(&self, validator_pubkey: &[u8]) -> Result<usize, LedgerError> {
+        let db = self.db.write();
+        let txn = db.begin_write().map_err(|e| LedgerError::Internal(e.to_string()))?;
+        let count = {
+            let mut table = txn.open_table(UNBONDING_TABLE).map_err(|e| LedgerError::Internal(e.to_string()))?;
+            let mut count = 0;
+            // Collect keys to delete (can't delete while iterating)
+            let mut keys_to_delete = Vec::new();
+            for result in table.iter().map_err(|e| LedgerError::Internal(e.to_string()))? {
+                let (key, _) = result.map_err(|e| LedgerError::Internal(e.to_string()))?;
+                if key.value().starts_with(validator_pubkey) {
+                    keys_to_delete.push(key.value().to_vec());
+                    count += 1;
+                }
+            }
+            for key in keys_to_delete {
+                table.remove(key.as_slice()).map_err(|e| LedgerError::Internal(e.to_string()))?;
+            }
+            count
+        };
+        txn.commit().map_err(|e| LedgerError::Internal(e.to_string()))?;
+        Ok(count)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -512,6 +746,7 @@ mod tests {
                 txs_root: Hash::ZERO,
                 validators_root: Hash::ZERO,
                 proof_hash: Hash::ZERO,
+                bls_aggregate_sig: vec![0u8; 96],
             },
             txs,
             proof: zekko_types::Proof::default(),
@@ -571,5 +806,97 @@ mod tests {
         let preview = ledger.preview_block(&block).unwrap();
         let applied = ledger.apply_block(&block).unwrap();
         assert_eq!(preview, applied, "preview root must match applied root");
+    }
+
+    #[test]
+    fn persistent_get_validators_empty_at_genesis() {
+        let (ledger, _path) = temp_db();
+        let validators = ledger.get_validators();
+        assert_eq!(validators, vec![], "fresh ledger should have no validators");
+    }
+
+    #[test]
+    fn persistent_validator_registry_survives_restart() {
+        let (ledger, path) = temp_db();
+
+        // Manually write a validator registry to test persistence
+        let validator_pubkey = vec![1u8; 48];
+        let stake_amount = Amount::from_zek(1000);
+
+        let db = ledger.db.write();
+        let tx = db.begin_write().unwrap();
+        {
+            let mut reg = crate::ValidatorRegistry::default();
+            reg.update_stake(validator_pubkey.clone(), stake_amount, 0);
+
+            let mut table = tx.open_table(VALIDATOR_TABLE).unwrap();
+            let bytes = bincode::serialize(&reg).unwrap();
+            table.insert(&b"validators"[..], bytes.as_slice()).unwrap();
+        }
+        tx.commit().unwrap();
+        drop(db);
+
+        // Verify validator is present
+        let validators = ledger.get_validators();
+        assert_eq!(validators.len(), 1, "should have one validator");
+        assert_eq!(validators[0].0, validator_pubkey, "validator pubkey should match");
+        assert_eq!(validators[0].1, stake_amount, "stake amount should match");
+
+        // Drop and reopen the ledger
+        drop(ledger);
+        let reopened = PersistentLedger::open(&path).unwrap();
+
+        // Verify validator still present after restart
+        let validators = reopened.get_validators();
+        assert_eq!(validators.len(), 1, "should still have one validator after restart");
+        assert_eq!(validators[0].0, validator_pubkey, "validator pubkey should persist");
+        assert_eq!(validators[0].1, stake_amount, "stake amount should persist");
+    }
+
+    #[test]
+    fn persistent_validator_registry_updates_persist() {
+        let (ledger, _path) = temp_db();
+
+        // Manually write initial validator registry
+        let validator_pubkey = vec![1u8; 48];
+        let stake_amount1 = Amount::from_zek(1000);
+
+        let db = ledger.db.write();
+        let tx = db.begin_write().unwrap();
+        {
+            let mut reg = crate::ValidatorRegistry::default();
+            reg.update_stake(validator_pubkey.clone(), stake_amount1, 0);
+
+            let mut table = tx.open_table(VALIDATOR_TABLE).unwrap();
+            let bytes = bincode::serialize(&reg).unwrap();
+            table.insert(&b"validators"[..], bytes.as_slice()).unwrap();
+        }
+        tx.commit().unwrap();
+        drop(db);
+
+        let validators = ledger.get_validators();
+        assert_eq!(validators.len(), 1);
+        assert_eq!(validators[0].1, stake_amount1);
+
+        // Update the validator registry with new stake amount
+        let stake_amount2 = Amount::from_zek(2000);
+        let db = ledger.db.write();
+        let tx = db.begin_write().unwrap();
+        {
+            let mut reg = ledger.read_validator_registry();
+            reg.update_stake(validator_pubkey.clone(), stake_amount2, 1);
+
+            let mut table = tx.open_table(VALIDATOR_TABLE).unwrap();
+            let bytes = bincode::serialize(&reg).unwrap();
+            table.insert(&b"validators"[..], bytes.as_slice()).unwrap();
+        }
+        tx.commit().unwrap();
+        drop(db);
+
+        // Verify validator is still present with updated stake
+        let validators = ledger.get_validators();
+        assert_eq!(validators.len(), 1, "should still have one validator");
+        assert_eq!(validators[0].0, validator_pubkey, "validator pubkey should match");
+        assert_eq!(validators[0].1, stake_amount2, "stake amount should be updated");
     }
 }

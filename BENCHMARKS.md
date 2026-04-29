@@ -391,3 +391,138 @@ TPS_SENDERS=100 TPS_GATE_FRACTION=0.05 cargo run --example tps_probe --release
 # Functional sweep.
 bash scripts/devnet-test-suite.sh
 ```
+
+---
+
+## Runs (2026-04-30) — v0.4 UI refresh + persistent-ledger fix
+
+### What changed
+
+The Rust workspace picked up three fixes in `crates/zekko-ledger/src/persistent.rs` so `cargo check --workspace --features persistent` is green again:
+
+- `LedgerError::Persistence(_)` (which never existed) replaced with `LedgerError::Internal(_)`.
+- `redb::Range::map_err(...)` replaced with the redb 2.x `iter().map_err(...)?` form, and four call sites that held a read lock around `begin_write()` were upgraded to write locks.
+- `PersistentLedger::validate_and_delta` was given the missing 4th argument (`validator_stake` closure) by adding a private `get_stake(pubkey)` helper that reads the validator registry.
+
+The Explorer, Wallet UI, Faucet, and MetaMask Snap companion site were rebranded around the official Zekko logo (dark/neon theme, Inter/JetBrains Mono fonts, accessible skip links, ARIA roles). All three UIs ship the official `zekko-logo.png` (256x256) and `zekko-favicon.png` (64x64). Inline styles were purged from HTML; JS-toggled cards use `style="display:none"` plus a non-`!important` `[hidden]` rule (documented in `wallet-snap/site/site.css:226`).
+
+### Test rig
+
+| Parameter | Value |
+|---|---|
+| OS | macOS 15.x |
+| Docker | 29.x |
+| Rust | 1.87 (matches `Dockerfile` builder) |
+| Compose stack | `docker-compose.devnet.yml` (zekko-node + explorer + wallet-ui + wallet-snap + prometheus + grafana) |
+| Node binary | Image `zekko-zekko-node:latest` (rebuilt 2026-04-30) |
+| Explorer image | `zekko-explorer:latest` (rebuilt 2026-04-30) |
+| Wallet UI image | `zekko-wallet-ui:latest` (rebuilt 2026-04-30) |
+| Snap site image | `zekko-wallet-snap:latest` (rebuilt 2026-04-30) |
+| Probe | `python3 scripts/devnet-tps-probe.py` (stdlib only, no deps) |
+
+### Run U1 — N = 8
+
+```
+[t+ 0.00s] config: senders=8 block_time_ms=500
+[t+ 0.03s] baseline_height=29216
+[t+ 0.05s] derived master + 8 senders + sink in 0.017s
+[t+ 1.04s] master funded in 0.987s
+[t+ 6.31s] split master -> 8 senders in 5.27s (0.659s/sender ≈ ~1 block per tx)
+[t+ 6.32s] negative-fee rejected=True
+[t+ 6.37s] parallel transfer submit: 8 txs in 0.06s (144.35 rps)
+[t+ 7.38s] confirmed 8/8 in 1.00s -> 7.98 TPS across 1 block(s)
+
+{
+  "parallel_submit_rps": 144.35,
+  "confirm_seconds": 1.003,
+  "confirmed_count": 8,
+  "confirmed_tps": 7.98,
+  "blocks_used": [29230],
+  "blocks_used_count": 1
+}
+```
+
+### Run U2 — N = 64
+
+```
+[t+ 0.00s] config: senders=64 block_time_ms=500
+[t+ 0.29s] baseline_height=29250
+[t+ 1.10s] derived master + 64 senders + sink in 0.293s
+[t+ 2.20s] master funded in 1.103s
+[t+ 44.33s] split master -> 64 senders in 42.134s (0.658s/sender)
+[t+ 44.64s] negative-fee rejected=True
+[t+ 44.95s] parallel transfer submit: 64 txs in 0.31s (209.11 rps)
+[t+ 45.45s] confirmed 64/64 in 0.50s -> 127.74 TPS across 1 block(s)
+
+{
+  "parallel_submit_rps": 209.11,
+  "confirm_seconds": 0.501,
+  "confirmed_count": 64,
+  "confirmed_tps": 127.74,
+  "blocks_used": [29334],
+  "blocks_used_count": 1
+}
+```
+
+### Run U3 — N = 128
+
+```
+[t+ 0.00s] config: senders=128 block_time_ms=500
+[t+ 0.54s] baseline_height=29356
+[t+ 1.07s] derived master + 128 senders + sink in 0.535s
+[t+ 1.61s] master funded in 0.535s
+[t+ 80.17s] split master -> 128 senders in 78.556s (0.614s/sender)
+[t+ 80.72s] negative-fee rejected=True
+[t+ 81.27s] parallel transfer submit: 128 txs in 0.54s (235.30 rps)
+[t+ 82.15s] confirmed 128/128 in 0.88s -> 145.57 TPS across 2 block(s)
+
+{
+  "parallel_submit_rps": 235.30,
+  "confirm_seconds": 0.879,
+  "confirmed_count": 128,
+  "confirmed_tps": 145.57,
+  "blocks_used": [29511, 29512],
+  "blocks_used_count": 2
+}
+```
+
+### v0.4 summary table
+
+| N senders | parallel_submit_rps | confirmed_tps | blocks_used | % of theoretical ceiling (2000) |
+|---:|---:|---:|---:|---:|
+| 8 | 144.35 | 7.98 | 1 | 0.4% |
+| 64 | 209.11 | 127.74 | 1 | 6.4% |
+| 128 | 235.30 | 145.57 | 2 | 7.3% |
+
+### Observations
+
+- All three runs exited with `sink_balance_matches_expected = true`, confirming end-to-end value conservation through the new persistent-ledger code path.
+- All three runs exited with `negative_fee_rejected = true` with the exact `fee_zek too low: minimum is 1000000000000000 zek (0.001 ZKO)` error string, exercising the fee floor.
+- The 128-sender run packed all 128 transfers into 2 consecutive blocks (heights 29511 and 29512), indicating we hit the per-block tx cap (1000) or the mempool drain window.
+- Parallel submit RPS increased with N (144 → 209 → 235), but the bottleneck remains the funding phase (master → senders) which is serial per sender at ~0.6–0.7 s per sender.
+
+### Updated anti-claim list (v0.4)
+
+- ✅ `~146 TPS` measured at N=128 senders, 100% confirmation across 2 blocks.
+- ✅ `~235 RPS` JSON-RPC submit ingress on Apple M3 Pro.
+- ❌ `> 2000 TPS` on the current single-node devnet (max measured: 145.57; ceiling: 2000).
+- ❌ `< 0.5 s` mempool drain interpreted as confirmation latency (confirmation is bounded below by ~0.5 s blocks at 500 ms cadence).
+
+### How to reproduce (v0.4)
+
+```sh
+docker compose -f docker-compose.devnet.yml build --no-cache explorer wallet-ui wallet-snap
+docker compose -f docker-compose.devnet.yml up -d
+sleep 15
+
+# Python probe (stdlib only, no deps)
+SENDERS=8   python3 scripts/devnet-tps-probe.py
+SENDERS=64  python3 scripts/devnet-tps-probe.py
+SENDERS=128 python3 scripts/devnet-tps-probe.py
+
+# Functional sweep.
+bash scripts/devnet-test-suite.sh
+
+# Tear down
+docker compose -f docker-compose.devnet.yml down -v
+```

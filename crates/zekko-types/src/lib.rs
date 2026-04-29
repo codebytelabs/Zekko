@@ -220,6 +220,8 @@ pub struct TxIn {
     pub prev_tx: TxId,
     /// Index of the output in that prior tx.
     pub prev_idx: u32,
+    /// Public key of the spender, used to verify the signature.
+    pub pubkey: Vec<u8>,
     /// Signature authorizing the spend (opaque bytes; scheme declared per network).
     pub signature: Vec<u8>,
 }
@@ -242,6 +244,16 @@ pub enum TxKind {
     Stake {
         /// Raw public key of the validator receiving the stake.
         validator_pubkey: Vec<u8>,
+    },
+    /// Begin unstaking ZKO from a validator. The funds enter an unbonding queue
+    /// and become spendable as a fresh UTXO at `current_height + UNBONDING_PERIOD_BLOCKS`.
+    Unstake {
+        /// Raw public key of the validator whose stake is being withdrawn.
+        validator_pubkey: Vec<u8>,
+        /// Amount of stake to unbond. Must be ≤ current validator stake.
+        amount: Amount,
+        /// Address that will receive the matured UTXO when the cooldown ends.
+        destination: Address,
     },
     /// zkVM contract call. Inputs and outputs are private; only the proof is public.
     ZkVmCall {
@@ -273,6 +285,16 @@ impl Tx {
     /// Stable content hash — bincode serialize + BLAKE3.
     pub fn id(&self) -> TxId {
         let bytes = bincode::serialize(self).expect("Tx is always serializable");
+        Hash::of(&bytes)
+    }
+
+    /// Hash of the transaction without signatures, used for signing/verification.
+    pub fn signing_hash(&self) -> Hash {
+        let mut clone = self.clone();
+        for input in &mut clone.inputs {
+            input.signature.clear();
+        }
+        let bytes = bincode::serialize(&clone).expect("Tx is always serializable");
         Hash::of(&bytes)
     }
 }
@@ -313,6 +335,8 @@ pub struct BlockHeader {
     pub validators_root: Hash,
     /// Hash of the STARK proof attached to this block.
     pub proof_hash: Hash,
+    /// Aggregated BLS signature from validator precommits.
+    pub bls_aggregate_sig: Vec<u8>,
 }
 
 /// A Zekko block = header + transactions + STARK proof.
@@ -527,6 +551,7 @@ mod tests {
             state_root: Hash::ZERO,
             validators_root: Hash::ZERO,
             proof_hash: Hash::ZERO,
+            bls_aggregate_sig: vec![],
         };
         let block = Block {
             header: hdr.clone(),

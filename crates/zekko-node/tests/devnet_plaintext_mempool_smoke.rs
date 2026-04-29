@@ -10,7 +10,9 @@
 
 use axum::body::Body;
 use tower::ServiceExt;
-use zekko_consensus::{genesis_validators, BftConsensus, Vote};
+mod common;
+
+use zekko_consensus::{genesis_validators, BftConsensus};
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
@@ -18,40 +20,16 @@ use zekko_rpc::build_router;
 use zekko_types::{Address, Amount, Hash, Tx, TxIn, TxKind, TxOut, Utxo};
 
 const VALIDATOR_POWER: u64 = 100;
-
-fn voters() -> Vec<Address> {
-    vec![Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])]
-}
-
-fn vote_all(bft: &BftConsensus, height: u64, hash: Hash) {
-    for voter in voters() {
-        bft.register_prevote(Vote {
-            height,
-            round: bft.round(),
-            block_hash: Some(hash),
-            voter,
-            voting_power: VALIDATOR_POWER,
-        })
-        .unwrap();
-        bft.register_precommit(Vote {
-            height,
-            round: bft.round(),
-            block_hash: Some(hash),
-            voter,
-            voting_power: VALIDATOR_POWER,
-        })
-        .unwrap();
-    }
-}
+const VALIDATOR_SEEDS: &[u8] = &[1, 2, 3];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn plaintext_mempool_smoke_with_rpc() {
     // --- Core components -----------------------------------------------------
     let ledger = InMemoryLedger::new();
     let validator_set = genesis_validators(vec![
-        (vec![1u8; 32], VALIDATOR_POWER as u128),
-        (vec![2u8; 32], VALIDATOR_POWER as u128),
-        (vec![3u8; 32], VALIDATOR_POWER as u128),
+        common::validator_entry(1, VALIDATOR_POWER as u128),
+        common::validator_entry(2, VALIDATOR_POWER as u128),
+        common::validator_entry(3, VALIDATOR_POWER as u128),
     ]);
     let bft = BftConsensus::new(ledger.clone(), validator_set, None);
     let mempool = InMemoryPlainMempool::new();
@@ -60,17 +38,18 @@ async fn plaintext_mempool_smoke_with_rpc() {
     let block_topic = Topic::new("blocks");
     let mut subscriber = network.subscribe(&block_topic);
 
-    let miner = Address([100u8; 32]);
+    let miner_kp = common::test_kp(100);
+    let miner = miner_kp.address();
     let alice = Address([0xAAu8; 32]);
 
     // --- RPC layer (in-memory router) ---------------------------------------
-    let app = build_router(ledger.clone(), mempool.clone(), "devnet");
+    let app = build_router(ledger.clone(), mempool.clone(), "devnet", true, 0);
 
     // --- Block 0: coinbase only → miner gets UTXO --------------------------
     // NOTE: propose() creates the coinbase tx internally; pass only user txs.
     let reward_0 = ledger.block_reward(0);
     let proposal_0 = bft.propose(0, Hash::ZERO, miner, vec![]).unwrap();
-    vote_all(&bft, 0, proposal_0.block_hash);
+    common::vote_all(&bft, 0, proposal_0.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
     let block_0 = bft.commit().unwrap();
 
     assert_eq!(ledger.height(), 0);
@@ -83,12 +62,13 @@ async fn plaintext_mempool_smoke_with_rpc() {
     assert!(ledger.get_utxo(&miner_utxo).is_some());
 
     // --- Build + submit a user tx via RPC -----------------------------------
-    let user_tx = Tx {
+    let mut user_tx = Tx {
         version: 1,
         kind: TxKind::Transfer,
         inputs: vec![TxIn {
             prev_tx: coinbase_0_txid,
             prev_idx: 0,
+            pubkey: vec![],
             signature: vec![],
         }],
         outputs: vec![TxOut {
@@ -98,6 +78,7 @@ async fn plaintext_mempool_smoke_with_rpc() {
         fee: Amount::from_zek(reward_0 / 2),
         valid_until: 1_000,
     };
+    common::sign_tx(&mut user_tx, &miner_kp);
 
     // Simulate the RPC client submitting to the router.
     let tx_bytes = bincode::serialize(&user_tx).unwrap();
@@ -135,7 +116,7 @@ async fn plaintext_mempool_smoke_with_rpc() {
     assert_eq!(mempool.pending(), 0);
 
     let proposal_1 = bft.propose(1, block_0.hash(), miner, drained).unwrap();
-    vote_all(&bft, 1, proposal_1.block_hash);
+    common::vote_all(&bft, 1, proposal_1.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
     let block_1 = bft.commit().unwrap();
 
     assert_eq!(ledger.height(), 1);

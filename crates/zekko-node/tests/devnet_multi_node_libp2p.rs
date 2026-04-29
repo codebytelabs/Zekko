@@ -9,11 +9,13 @@
 //! NOTE: this test validates **block/tx propagation and ledger convergence**,
 //! NOT multi-validator BFT consensus. True multi-validator BFT across three
 //! nodes requires vote gossip, which is not yet wired (tracked in S4).
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
 use tracing::debug;
-use zekko_consensus::{genesis_validators, BftConsensus, Vote};
+use zekko_consensus::{genesis_validators, BftConsensus};
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::libp2p_backend::LibP2pNetwork;
@@ -25,15 +27,16 @@ fn make_node(validators: u32) -> anyhow::Result<Node> {
     let ledger = InMemoryLedger::new();
     let mempool = InMemoryPlainMempool::new();
     let validator_entries: Vec<(Vec<u8>, u128)> = (0..validators)
-        .map(|i| (vec![i as u8 + 1; 32], 100))
+        .map(|i| common::validator_entry((i + 1) as u8, 100))
         .collect();
+    let validator_seeds: Vec<u8> = (0..validators).map(|i| (i + 1) as u8).collect();
     let validator_set = genesis_validators(validator_entries.clone());
     let bft = Arc::new(BftConsensus::new(ledger.clone(), validator_set, None));
     let network = LibP2pNetwork::new()?;
     Ok(Node {
         ledger,
         mempool,
-        validator_entries,
+        validator_seeds,
         bft,
         network,
         block_topic: Topic::new("blocks"),
@@ -45,7 +48,7 @@ fn make_node(validators: u32) -> anyhow::Result<Node> {
 struct Node {
     ledger: Arc<InMemoryLedger>,
     mempool: Arc<InMemoryPlainMempool>,
-    validator_entries: Vec<(Vec<u8>, u128)>,
+    validator_seeds: Vec<u8>,
     bft: Arc<BftConsensus>,
     network: Arc<dyn Network>,
     block_topic: Topic,
@@ -104,25 +107,15 @@ fn produce_block(
         .propose(height, parent, beneficiary, mempool_txs)
         .map_err(|e| anyhow::anyhow!("proposal failed: {:?}", e))?;
 
-    for (idx, _entry) in node.validator_entries.iter().enumerate() {
-        let voter = Address([idx as u8 + 1; 32]);
+    for &seed in &node.validator_seeds {
+        let kp = common::test_kp(seed);
+        let round = node.bft.round();
+        let power = node.bft.validator_set().validators[node.validator_seeds.iter().position(|&s| s == seed).unwrap()].voting_power;
         node.bft
-            .register_prevote(Vote {
-                height,
-                round: node.bft.round(),
-                block_hash: Some(proposal.block_hash),
-                voter,
-                voting_power: 100,
-            })
+            .register_prevote(common::signed_vote(&kp, height, round, Some(proposal.block_hash), power, zekko_consensus::Step::Prevote))
             .map_err(|e| anyhow::anyhow!("prevote failed: {:?}", e))?;
         node.bft
-            .register_precommit(Vote {
-                height,
-                round: node.bft.round(),
-                block_hash: Some(proposal.block_hash),
-                voter,
-                voting_power: 100,
-            })
+            .register_precommit(common::signed_vote(&kp, height, round, Some(proposal.block_hash), power, zekko_consensus::Step::Precommit))
             .map_err(|e| anyhow::anyhow!("precommit failed: {:?}", e))?;
     }
 
@@ -161,7 +154,8 @@ async fn three_node_libp2p_propagation_smoke() {
     //    heartbeats (~1s each) to fill the mesh with the discovered peers.
     sleep(Duration::from_secs(6)).await;
 
-    let beneficiary = Address([42u8; 32]);
+    let beneficiary_kp = common::test_kp(42);
+    let beneficiary = beneficiary_kp.address();
     let alice = Address([7u8; 32]);
     let bob = Address([8u8; 32]);
 
@@ -170,12 +164,13 @@ async fn three_node_libp2p_propagation_smoke() {
 
     let reward_0 = nodes[0].ledger.block_reward(0);
     let coinbase_0_txid = block_0.txs[0].id();
-    let tx = Tx {
+    let mut tx = Tx {
         version: 1,
         kind: TxKind::Transfer,
         inputs: vec![TxIn {
             prev_tx: coinbase_0_txid,
             prev_idx: 0,
+            pubkey: vec![],
             signature: vec![],
         }],
         outputs: vec![
@@ -191,6 +186,7 @@ async fn three_node_libp2p_propagation_smoke() {
         fee: Amount::from_zek(0),
         valid_until: 1_000,
     };
+    common::sign_tx(&mut tx, &beneficiary_kp);
 
     nodes[1].mempool.submit(tx.clone()).expect("mempool accept");
     nodes[1]

@@ -18,10 +18,60 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use zekko_ledger::Ledger;
 use zekko_stark::{MockProver, Prover, Statement, Verifier, Witness};
 use zekko_types::{Address, Amount, Block, BlockHeader, Hash, Tx, TxKind, TxOut, Validator};
+
+#[cfg(feature = "sp1-backend")]
+use zekko_stark::sp1_backend::Sp1Verifier;
+
+#[cfg(feature = "bls")]
+use zekko_crypto::{bls::{BlsPublicKey, BlsSignature}, CryptoError};
+
+// ---------------------------------------------------------------------------
+// BLS Signature Aggregation Helpers (feature-gated)
+// ---------------------------------------------------------------------------
+
+/// Aggregate BLS signatures from votes into a compact 96-byte proof.
+/// This is more efficient than verifying each signature individually.
+/// 
+/// # Arguments
+/// * `signatures` - Slice of BLS signatures from voters
+/// * `messages` - Slice of vote signing hashes (one per signature)
+/// * `public_keys` - Slice of voter public keys (one per signature)
+/// 
+/// # Returns
+/// * `Ok(BlsSignature)` - The aggregated signature
+/// * `Err(CryptoError)` - If aggregation fails (e.g., empty input)
+#[cfg(feature = "bls")]
+pub fn aggregate_vote_signatures(
+    signatures: &[BlsSignature],
+    messages: &[&[u8]],
+    public_keys: &[BlsPublicKey],
+) -> Result<BlsSignature, CryptoError> {
+    BlsSignature::aggregate(signatures)
+}
+
+/// Verify an aggregated BLS signature against a set of votes.
+/// This is more efficient than verifying each signature individually.
+/// 
+/// # Arguments
+/// * `messages` - Slice of vote signing hashes (one per public key)
+/// * `public_keys` - Slice of voter public keys
+/// * `aggregated_signature` - The aggregated signature to verify
+/// 
+/// # Returns
+/// * `Ok(())` - If the aggregated signature is valid
+/// * `Err(CryptoError)` - If verification fails
+#[cfg(feature = "bls")]
+pub fn verify_aggregated_votes(
+    messages: &[&[u8]],
+    public_keys: &[BlsPublicKey],
+    aggregated_signature: &BlsSignature,
+) -> Result<(), CryptoError> {
+    BlsSignature::aggregate_verify(messages, public_keys, aggregated_signature)
+}
 
 // ---------------------------------------------------------------------------
 // Clock abstraction — injectable for deterministic tests
@@ -128,7 +178,21 @@ pub enum ConsensusError {
         /// Quorum threshold required.
         quorum: u64,
     },
+
+    /// Cryptographic signature verification failed for a vote.
+    #[error("invalid signature from voter {voter}")]
+    InvalidSignature {
+        /// Address of the voter.
+        voter: zekko_types::Address,
+    },
 }
+
+// ---------------------------------------------------------------------------
+// Epoch configuration
+// ---------------------------------------------------------------------------
+
+/// Epoch length in blocks. Validator set rotates at every epoch boundary.
+pub const EPOCH_LENGTH: u64 = 1000;
 
 // ---------------------------------------------------------------------------
 // Round / step configuration
@@ -219,12 +283,36 @@ impl ValidatorSet {
         (2 * total) / 3 + 1
     }
 
-    /// Pick the proposer for a given height (round-robin deterministic).
+    /// Pick the proposer for a given height (weighted by voting power, deterministic).
+    ///
+    /// Uses stake-weighted selection: validators with higher voting power are
+    /// selected more frequently. The selection is deterministic based on height
+    /// so all nodes agree on the proposer.
     pub fn proposer(&self, height: u64) -> Option<&Validator> {
         if self.validators.is_empty() {
             return None;
         }
-        Some(&self.validators[height as usize % self.validators.len()])
+
+        let total = self.total_power();
+        if total == 0 {
+            // Fallback to round-robin if total power is zero
+            return Some(&self.validators[height as usize % self.validators.len()]);
+        }
+
+        // Deterministic weighted selection using height as seed
+        // Select value in [0, total) and find the validator whose cumulative range contains it
+        let selected = height % total;
+        let mut cumulative = 0u64;
+
+        for validator in &self.validators {
+            cumulative += validator.voting_power;
+            if selected < cumulative {
+                return Some(validator);
+            }
+        }
+
+        // Fallback to last validator (should never reach here if total > 0)
+        self.validators.last()
     }
 
     /// Validator-set root — BLAKE3 over the set.
@@ -263,6 +351,22 @@ pub struct Vote {
     pub voter: Address,
     /// Voter's voting power at this height.
     pub voting_power: u64,
+    /// Public key of the voter.
+    pub pubkey: Vec<u8>,
+    /// Signature of the vote.
+    pub signature: Vec<u8>,
+}
+
+impl Vote {
+    /// Hash of the vote without signatures, used for signing/verification.
+    pub fn signing_hash(&self, step: Step) -> Hash {
+        let mut clone = self.clone();
+        clone.signature.clear();
+        // Include the step in the hash to prevent cross-step replay attacks.
+        let mut bytes = bincode::serialize(&clone).expect("Vote is always serializable");
+        bytes.push(step as u8);
+        Hash::of(&bytes)
+    }
 }
 /// Tendermint-lite BFT engine. Single-threaded state machine; callers wrap in
 /// a `tokio::Mutex` at the integration layer (`zekko-node`).
@@ -283,6 +387,8 @@ struct EngineState {
     /// Votes scoped by round: outer key is round number.
     prevotes: BTreeMap<u64, BTreeMap<Hash, (u64, HashSet<Address>)>>,
     precommits: BTreeMap<u64, BTreeMap<Hash, (u64, HashSet<Address>)>>,
+    /// BLS signatures for precommits, keyed by (round, hash, voter_address).
+    bls_signatures: HashMap<(u64, Hash, Address), Vec<u8>>,
     /// Current validator set and total voting power.
     validator_set: ValidatorSet,
     total_voting_power: u64,
@@ -303,6 +409,7 @@ impl Default for EngineState {
             current_proposal: None,
             prevotes: BTreeMap::new(),
             precommits: BTreeMap::new(),
+            bls_signatures: HashMap::new(),
             validator_set: ValidatorSet::default(),
             total_voting_power: 0,
             proposals: HashMap::new(),
@@ -348,7 +455,10 @@ impl BftConsensus {
             ..EngineState::default()
         };
         let prover_arc: Arc<dyn Prover> = prover.unwrap_or_else(|| Arc::new(MockProver));
-        // Default verifier: MockProver acts as both Prover and Verifier.
+        // Default verifier: use Sp1Verifier if sp1-backend feature is enabled, otherwise MockProver.
+        #[cfg(feature = "sp1-backend")]
+        let verifier_arc: Arc<dyn Verifier> = verifier.unwrap_or_else(|| Arc::new(Sp1Verifier));
+        #[cfg(not(feature = "sp1-backend"))]
         let verifier_arc: Arc<dyn Verifier> = verifier.unwrap_or_else(|| Arc::new(MockProver));
         Self {
             ledger,
@@ -498,6 +608,7 @@ impl BftConsensus {
             state_root: Hash::ZERO,
             validators_root: self.state.read().validator_set.root(),
             proof_hash: Hash::of(&proof.bytes),
+            bls_aggregate_sig: vec![],
         };
 
         let mut block = Block {
@@ -543,6 +654,18 @@ impl BftConsensus {
     /// proposals at the same height/round/step is recorded as slashed.
     pub fn register_prevote(&self, vote: Vote) -> Result<bool, ConsensusError> {
         let mut state = self.state.write();
+
+        if zekko_types::Address::from_pubkey(&vote.pubkey) != vote.voter {
+            return Err(ConsensusError::InvalidSignature { voter: vote.voter });
+        }
+        let pubkey = zekko_crypto::signing::PublicKey::from_bytes(&vote.pubkey)
+            .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
+        let sig = zekko_crypto::signing::Signatur::from_bytes(&vote.signature)
+            .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
+        if pubkey.verify(&vote.signing_hash(Step::Prevote).0, &sig).is_err() {
+            return Err(ConsensusError::InvalidSignature { voter: vote.voter });
+        }
+
         let current_round = state.round;
         let round = vote.round;
         if round != current_round {
@@ -564,6 +687,8 @@ impl BftConsensus {
         {
             if existing != hash {
                 state.slashed.insert(vote.voter);
+                // Slash unbonding entries for this validator
+                let _ = self.ledger.slash_unbonding(&vote.pubkey);
                 return Err(ConsensusError::DoubleVote {
                     voter: vote.voter,
                     height: vote.height,
@@ -601,6 +726,18 @@ impl BftConsensus {
     /// proposals at the same height/round/step is recorded as slashed.
     pub fn register_precommit(&self, vote: Vote) -> Result<bool, ConsensusError> {
         let mut state = self.state.write();
+
+        if zekko_types::Address::from_pubkey(&vote.pubkey) != vote.voter {
+            return Err(ConsensusError::InvalidSignature { voter: vote.voter });
+        }
+        let pubkey = zekko_crypto::signing::PublicKey::from_bytes(&vote.pubkey)
+            .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
+        let sig = zekko_crypto::signing::Signatur::from_bytes(&vote.signature)
+            .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
+        if pubkey.verify(&vote.signing_hash(Step::Precommit).0, &sig).is_err() {
+            return Err(ConsensusError::InvalidSignature { voter: vote.voter });
+        }
+
         let current_round = state.round;
         let round = vote.round;
         if round != current_round {
@@ -622,6 +759,8 @@ impl BftConsensus {
         {
             if existing != hash {
                 state.slashed.insert(vote.voter);
+                // Slash unbonding entries for this validator
+                let _ = self.ledger.slash_unbonding(&vote.pubkey);
                 return Err(ConsensusError::DoubleVote {
                     voter: vote.voter,
                     height: vote.height,
@@ -635,6 +774,11 @@ impl BftConsensus {
         state
             .votes_cast
             .insert((vote.voter, vote.height, round, Step::Precommit), hash);
+
+        // Store BLS signature for aggregation during commit
+        state
+            .bls_signatures
+            .insert((round, hash, vote.voter), vote.signature);
 
         let round_map = state
             .precommits
@@ -659,6 +803,16 @@ impl BftConsensus {
         let mut state = self.state.write();
         let hash = block.hash();
         state.proposals.entry(hash).or_insert(block);
+    }
+
+    /// Get a block by height from the ledger for serving sync requests.
+    pub fn get_block_by_height(&self, height: u64) -> Option<Block> {
+        self.ledger.get_block(height)
+    }
+
+    /// Get the current ledger height.
+    pub fn ledger_height(&self) -> u64 {
+        self.ledger.height()
     }
 
     /// Finalise the most-voted proposal at the current round (fork-choice).
@@ -705,6 +859,43 @@ impl BftConsensus {
                 })?
                 .clone()
         };
+
+        // Aggregate BLS signatures from precommits for the winning hash
+        let bls_signatures: Vec<Vec<u8>> = state
+            .bls_signatures
+            .iter()
+            .filter(|((r, h, _), _)| *r == round && *h == winning_hash)
+            .map(|(_, sig)| sig.clone())
+            .collect();
+
+        let bls_aggregate_sig = if !bls_signatures.is_empty() {
+            #[cfg(feature = "bls")]
+            {
+                use zekko_crypto::bls::{BlsSignature, BlsPublicKey};
+                let sigs: Result<Vec<BlsSignature>, _> = bls_signatures
+                    .iter()
+                    .map(|s| BlsSignature::from_bytes(s))
+                    .collect();
+                match sigs {
+                    Ok(parsed_sigs) => match BlsSignature::aggregate(&parsed_sigs) {
+                        Ok(agg) => agg.to_bytes().to_vec(),
+                        Err(_) => vec![],
+                    },
+                    Err(_) => vec![],
+                }
+            }
+            #[cfg(not(feature = "bls"))]
+            {
+                vec![]
+            }
+        } else {
+            vec![]
+        };
+
+        // Update block header with aggregated BLS signature
+        let mut block = block;
+        block.header.bls_aggregate_sig = bls_aggregate_sig;
+
         self.ledger
             .apply_block(&block)
             .map_err(|e| ConsensusError::InvalidProposal(format!("ledger reject: {}", e)))?;
@@ -774,9 +965,37 @@ impl BftConsensus {
         state.current_proposal = None;
         state.prevotes.clear();
         state.precommits.clear();
+        state.bls_signatures.clear();
         state.round = 0;
         state.step = Step::Propose;
         state.current_height = committed_height.saturating_add(1);
+
+        // Epoch-boundary validator rotation: if we just crossed an epoch boundary,
+        // recompute the validator set from the ledger's validator registry.
+        let next_height = committed_height.saturating_add(1);
+        if next_height > 0 && next_height % EPOCH_LENGTH == 0 {
+            let validator_data = self.ledger.get_validators();
+            if !validator_data.is_empty() {
+                let validators: Vec<Validator> = validator_data
+                    .into_iter()
+                    .map(|(pubkey, stake, voting_power)| Validator {
+                        pubkey,
+                        stake,
+                        voting_power,
+                    })
+                    .collect();
+                let new_set = ValidatorSet { validators };
+                info!(
+                    target = "zekko-consensus",
+                    epoch = next_height / EPOCH_LENGTH,
+                    validators = new_set.validators.len(),
+                    "epoch boundary: rotating validator set"
+                );
+                state.validator_set = new_set;
+                state.total_voting_power = state.validator_set.total_power();
+            }
+        }
+
         Ok(block)
     }
 
@@ -816,12 +1035,44 @@ mod tests {
     use zekko_ledger::InMemoryLedger;
     use zekko_types::{Address, GENESIS_REWARD_ZEK};
 
-    fn validator(name: u8, power: u64) -> Validator {
+    fn test_kp(seed: u8) -> zekko_crypto::signing::Keypair {
+        zekko_crypto::signing::Keypair::from_seed([seed; 32])
+    }
+
+    fn test_addr(seed: u8) -> Address {
+        test_kp(seed).address()
+    }
+
+    fn validator(seed: u8, power: u64) -> Validator {
+        let kp = test_kp(seed);
         Validator {
-            pubkey: vec![name; 32],
+            pubkey: kp.verifying().to_bytes().to_vec(),
             stake: Amount::from_zko(power as u128),
             voting_power: power,
         }
+    }
+
+    fn signed_vote(
+        kp: &zekko_crypto::signing::Keypair,
+        height: u64,
+        round: u64,
+        block_hash: Option<Hash>,
+        power: u64,
+        step: Step,
+    ) -> Vote {
+        let voter = kp.address();
+        let pubkey = kp.verifying().to_bytes().to_vec();
+        let mut vote = Vote {
+            height,
+            round,
+            block_hash,
+            voter,
+            voting_power: power,
+            pubkey,
+            signature: vec![],
+        };
+        vote.signature = kp.sign(&vote.signing_hash(step).0).to_bytes().to_vec();
+        vote
     }
 
     // -----------------------------------------------------------------------
@@ -862,27 +1113,22 @@ mod tests {
         // header monotonicity invariant, not the proof pipeline.
         let bft = BftConsensus::with_clock(ledger, vs, None, None, Arc::new(SystemClock));
         let beneficiary = Address([9u8; 32]);
-        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
 
         // Block 0
         let p0 = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
         let ts0 = p0.block.header.timestamp;
-        for v in &voters {
-            bft.register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(p0.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
-            .unwrap();
-            bft.register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(p0.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+        for id in [1u8, 2, 3] {
+            let kp = test_kp(id);
+            bft.register_prevote(signed_vote(&kp, 0, 0, Some(p0.block_hash), 10, Step::Prevote))
+                .unwrap();
+            bft.register_precommit(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(p0.block_hash),
+                10,
+                Step::Precommit,
+            ))
             .unwrap();
         }
         let b0 = bft.commit().unwrap();
@@ -938,33 +1184,21 @@ mod tests {
                 Arc::new(SystemClock),
             );
             let beneficiary = Address([9u8; 32]);
-            let voters = [
-                Address([1u8; 32]),
-                Address([2u8; 32]),
-                Address([3u8; 32]),
-            ];
 
             let mut prev_ts: u64 = 0;
             let mut parent = Hash::ZERO;
             for h in 0..n {
                 let p = bft.propose(h, parent, beneficiary, vec![]).unwrap();
                 let block_hash = p.block_hash;
-                for v in &voters {
-                    bft.register_prevote(Vote {
-                        height: h,
-                        round: 0,
-                        block_hash: Some(block_hash),
-                        voter: *v,
-                        voting_power: 10,
-                    })
+                for id in [1u8, 2, 3] {
+                    let kp = test_kp(id);
+                    bft.register_prevote(signed_vote(
+                        &kp, h, 0, Some(block_hash), 10, Step::Prevote,
+                    ))
                     .unwrap();
-                    bft.register_precommit(Vote {
-                        height: h,
-                        round: 0,
-                        block_hash: Some(block_hash),
-                        voter: *v,
-                        voting_power: 10,
-                    })
+                    bft.register_precommit(signed_vote(
+                        &kp, h, 0, Some(block_hash), 10, Step::Precommit,
+                    ))
                     .unwrap();
                 }
                 let b = bft.commit().unwrap();
@@ -1019,26 +1253,28 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
-
-        for v in &voters {
-            bft.register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+        for id in [1u8, 2, 3] {
+            let kp = test_kp(id);
+            bft.register_prevote(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Prevote,
+            ))
             .unwrap();
         }
-        for v in &voters {
-            bft.register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+        for id in [1u8, 2, 3] {
+            let kp = test_kp(id);
+            bft.register_precommit(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Precommit,
+            ))
             .unwrap();
         }
 
@@ -1063,23 +1299,25 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
-        for v in &voters {
-            bft.register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+        for id in [1u8, 2, 3] {
+            let kp = test_kp(id);
+            bft.register_prevote(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Prevote,
+            ))
             .unwrap();
-            bft.register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+            bft.register_precommit(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Precommit,
+            ))
             .unwrap();
         }
         let finalised = bft.commit().unwrap();
@@ -1106,26 +1344,73 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
         // Only one precommit → below quorum.
-        bft.register_precommit(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(proposal.block_hash),
-            voter: Address([1u8; 32]),
-            voting_power: 10,
-        })
+        let kp = test_kp(1);
+        bft.register_precommit(signed_vote(
+            &kp,
+            0,
+            0,
+            Some(proposal.block_hash),
+            10,
+            Step::Precommit,
+        ))
         .unwrap();
         assert!(bft.commit().is_err());
     }
 
     #[test]
     fn proposer_rotates_by_height() {
+        // With equal voting power, weighted selection should still be deterministic
+        // Total power = 30, so height % 30 selects within cumulative ranges: [0,10), [10,20), [20,30)
         let vs = ValidatorSet {
             validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
         };
-        assert_eq!(vs.proposer(0).unwrap().pubkey, vec![1u8; 32]);
-        assert_eq!(vs.proposer(1).unwrap().pubkey, vec![2u8; 32]);
-        assert_eq!(vs.proposer(2).unwrap().pubkey, vec![3u8; 32]);
-        assert_eq!(vs.proposer(3).unwrap().pubkey, vec![1u8; 32]);
+        assert_eq!(
+            vs.proposer(0).unwrap().pubkey,
+            test_kp(1).verifying().to_bytes().to_vec()
+        ); // 0 % 30 = 0 → in [0,10) → validator 1
+        assert_eq!(
+            vs.proposer(10).unwrap().pubkey,
+            test_kp(2).verifying().to_bytes().to_vec()
+        ); // 10 % 30 = 10 → in [10,20) → validator 2
+        assert_eq!(
+            vs.proposer(20).unwrap().pubkey,
+            test_kp(3).verifying().to_bytes().to_vec()
+        ); // 20 % 30 = 20 → in [20,30) → validator 3
+        assert_eq!(
+            vs.proposer(30).unwrap().pubkey,
+            test_kp(1).verifying().to_bytes().to_vec()
+        ); // 30 % 30 = 0 → in [0,10) → validator 1
+    }
+
+    #[test]
+    fn proposer_weighted_by_stake() {
+        // With unequal voting power, higher-stake validators are selected more frequently
+        // Validator 1: 100 power, Validator 2: 10 power, Total = 110
+        // Ranges: [0,100) for validator 1, [100,110) for validator 2
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 100), validator(2, 10)],
+        };
+        // Most heights should select validator 1 due to its higher stake
+        for height in 0..100u64 {
+            assert_eq!(
+                vs.proposer(height).unwrap().pubkey,
+                test_kp(1).verifying().to_bytes().to_vec()
+            );
+        }
+        // Heights 100-109 should select validator 2
+        assert_eq!(
+            vs.proposer(100).unwrap().pubkey,
+            test_kp(2).verifying().to_bytes().to_vec()
+        );
+        assert_eq!(
+            vs.proposer(105).unwrap().pubkey,
+            test_kp(2).verifying().to_bytes().to_vec()
+        );
+        // Height 110 wraps around to validator 1 again
+        assert_eq!(
+            vs.proposer(110).unwrap().pubkey,
+            test_kp(1).verifying().to_bytes().to_vec()
+        );
     }
 
     #[test]
@@ -1194,14 +1479,16 @@ mod tests {
         assert!(bft.on_timeout(0, Step::Precommit));
         assert_eq!(bft.round(), 1);
 
+        let kp = test_kp(1);
         let err = bft
-            .register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: Address([1u8; 32]),
-                voting_power: 10,
-            })
+            .register_prevote(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Prevote,
+            ))
             .expect_err("stale round vote must error");
         assert!(matches!(
             err,
@@ -1228,18 +1515,13 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 32]);
-        let vote = Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(proposal.block_hash),
-            voter: alice,
-            voting_power: 10,
-        };
+        let alice = test_kp(1);
+        let alice_addr = alice.address();
+        let vote = signed_vote(&alice, 0, 0, Some(proposal.block_hash), 10, Step::Prevote);
         bft.register_prevote(vote.clone()).expect("first prevote");
         bft.register_prevote(vote.clone())
             .expect("duplicate same-hash prevote must not error");
-        assert!(!bft.is_slashed(&alice), "idempotent vote must not slash");
+        assert!(!bft.is_slashed(&alice_addr), "idempotent vote must not slash");
     }
 
     /// Voting for two DIFFERENT block hashes at the same height/round/step
@@ -1254,29 +1536,32 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 32]);
+        let alice = test_kp(1);
+        let alice_addr = alice.address();
         let alt_hash = Hash([0xAAu8; 32]);
         assert_ne!(alt_hash, proposal.block_hash);
 
         // First prevote: legit.
-        bft.register_prevote(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(proposal.block_hash),
-            voter: alice,
-            voting_power: 10,
-        })
+        bft.register_prevote(signed_vote(
+            &alice,
+            0,
+            0,
+            Some(proposal.block_hash),
+            10,
+            Step::Prevote,
+        ))
         .expect("first prevote");
 
         // Second prevote: different hash → DoubleVote + slashing.
         let err = bft
-            .register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(alt_hash),
-                voter: alice,
-                voting_power: 10,
-            })
+            .register_prevote(signed_vote(
+                &alice,
+                0,
+                0,
+                Some(alt_hash),
+                10,
+                Step::Prevote,
+            ))
             .expect_err("conflicting prevote must error");
         match err {
             ConsensusError::DoubleVote {
@@ -1286,13 +1571,13 @@ mod tests {
                 new_hash,
                 ..
             } => {
-                assert_eq!(voter, alice);
+                assert_eq!(voter, alice_addr);
                 assert_eq!(existing_hash, proposal.block_hash);
                 assert_eq!(new_hash, alt_hash);
             }
             other => panic!("expected DoubleVote, got {other:?}"),
         }
-        assert!(bft.is_slashed(&alice), "double-voter must be slashed");
+        assert!(bft.is_slashed(&alice_addr), "double-voter must be slashed");
     }
 
     /// Same as above but for the precommit step — slashing must work
@@ -1307,26 +1592,29 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 32]);
+        let alice = test_kp(1);
+        let alice_addr = alice.address();
         let alt_hash = Hash([0xBBu8; 32]);
 
-        bft.register_precommit(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(proposal.block_hash),
-            voter: alice,
-            voting_power: 10,
-        })
+        bft.register_precommit(signed_vote(
+            &alice,
+            0,
+            0,
+            Some(proposal.block_hash),
+            10,
+            Step::Precommit,
+        ))
         .unwrap();
 
         let err = bft
-            .register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(alt_hash),
-                voter: alice,
-                voting_power: 10,
-            })
+            .register_precommit(signed_vote(
+                &alice,
+                0,
+                0,
+                Some(alt_hash),
+                10,
+                Step::Precommit,
+            ))
             .expect_err("conflicting precommit must error");
         assert!(matches!(
             err,
@@ -1335,7 +1623,7 @@ mod tests {
                 ..
             }
         ));
-        assert!(bft.is_slashed(&alice));
+        assert!(bft.is_slashed(&alice_addr));
     }
 
     /// Once a validator is slashed, subsequent votes from them must be
@@ -1350,50 +1638,56 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
 
-        let alice = Address([1u8; 32]);
+        let alice = test_kp(1);
+        let alice_addr = alice.address();
         let alt_hash = Hash([0xCCu8; 32]);
 
         // Slash Alice via a conflicting prevote pair.
-        bft.register_prevote(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(proposal.block_hash),
-            voter: alice,
-            voting_power: 10,
-        })
+        bft.register_prevote(signed_vote(
+            &alice,
+            0,
+            0,
+            Some(proposal.block_hash),
+            10,
+            Step::Prevote,
+        ))
         .unwrap();
-        let _ = bft.register_prevote(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(alt_hash),
-            voter: alice,
-            voting_power: 10,
-        });
-        assert!(bft.is_slashed(&alice));
+        let _ = bft.register_prevote(signed_vote(
+            &alice,
+            0,
+            0,
+            Some(alt_hash),
+            10,
+            Step::Prevote,
+        ));
+        assert!(bft.is_slashed(&alice_addr));
 
         // A subsequent precommit from Alice must be ignored (not slash again,
         // not contribute power, return Ok(false)).
         let accepted = bft
-            .register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: alice,
-                voting_power: 10,
-            })
+            .register_precommit(signed_vote(
+                &alice,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Precommit,
+            ))
             .expect("ignored vote is not an error");
         assert!(!accepted, "slashed validator's vote must not be counted");
 
         // Remaining honest validators still reach quorum (2 * 10 = 20 <
         // quorum=21), so commit should fail even with Alice ignored.
-        for v in [Address([2u8; 32]), Address([3u8; 32])] {
-            bft.register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: v,
-                voting_power: 10,
-            })
+        for id in [2u8, 3] {
+            let kp = test_kp(id);
+            bft.register_precommit(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Precommit,
+            ))
             .unwrap();
         }
         assert!(
@@ -1414,23 +1708,25 @@ mod tests {
         let beneficiary = Address([9u8; 32]);
 
         let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
-        let voters = [Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])];
-        for v in &voters {
-            bft.register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+        for id in [1u8, 2, 3] {
+            let kp = test_kp(id);
+            bft.register_prevote(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Prevote,
+            ))
             .unwrap();
-            bft.register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(proposal.block_hash),
-                voter: *v,
-                voting_power: 10,
-            })
+            bft.register_precommit(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(proposal.block_hash),
+                10,
+                Step::Precommit,
+            ))
             .unwrap();
         }
 
@@ -1485,59 +1781,65 @@ mod tests {
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         ]);
 
-        let byzantine = Address([4u8; 32]);
+        let byzantine = test_kp(4);
+        let byzantine_addr = byzantine.address();
 
         // Honest validators vote correctly
         for id in [1u8, 2, 3] {
-            let voter = Address([id; 32]);
-            bft.register_prevote(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(real_hash),
-                voter,
-                voting_power: 100,
-            })
+            let kp = test_kp(id);
+            bft.register_prevote(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(real_hash),
+                100,
+                Step::Prevote,
+            ))
             .unwrap();
-            bft.register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(real_hash),
-                voter,
-                voting_power: 100,
-            })
+            bft.register_precommit(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(real_hash),
+                100,
+                Step::Precommit,
+            ))
             .unwrap();
         }
 
         // Byzantine votes for real hash (first vote — accepted)
-        bft.register_prevote(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(real_hash),
-            voter: byzantine,
-            voting_power: 100,
-        })
+        bft.register_prevote(signed_vote(
+            &byzantine,
+            0,
+            0,
+            Some(real_hash),
+            100,
+            Step::Prevote,
+        ))
         .unwrap();
 
         // Byzantine double-votes for fake hash (triggers slashing)
-        let _ = bft.register_prevote(Vote {
-            height: 0,
-            round: 0,
-            block_hash: Some(fake_hash),
-            voter: byzantine,
-            voting_power: 100,
-        });
+        let _ = bft.register_prevote(signed_vote(
+            &byzantine,
+            0,
+            0,
+            Some(fake_hash),
+            100,
+            Step::Prevote,
+        ));
 
-        assert!(bft.is_slashed(&byzantine), "Byzantine must be slashed");
+        assert!(bft.is_slashed(&byzantine_addr), "Byzantine must be slashed");
 
         // Byzantine's precommit must be ignored
         let accepted = bft
-            .register_precommit(Vote {
-                height: 0,
-                round: 0,
-                block_hash: Some(real_hash),
-                voter: byzantine,
-                voting_power: 100,
-            })
+            .register_precommit(signed_vote(
+                &byzantine,
+                0,
+                0,
+                Some(real_hash),
+                100,
+                Step::Precommit,
+            ))
             .expect("ignored vote is not an error");
         assert!(
             !accepted,
@@ -1561,34 +1863,37 @@ mod tests {
         let hash2 = proposal2.block_hash;
 
         for id in [1u8, 2, 3] {
-            let voter = Address([id; 32]);
-            bft.register_prevote(Vote {
-                height: 1,
-                round: 0,
-                block_hash: Some(hash2),
-                voter,
-                voting_power: 100,
-            })
+            let kp = test_kp(id);
+            bft.register_prevote(signed_vote(
+                &kp,
+                1,
+                0,
+                Some(hash2),
+                100,
+                Step::Prevote,
+            ))
             .unwrap();
-            bft.register_precommit(Vote {
-                height: 1,
-                round: 0,
-                block_hash: Some(hash2),
-                voter,
-                voting_power: 100,
-            })
+            bft.register_precommit(signed_vote(
+                &kp,
+                1,
+                0,
+                Some(hash2),
+                100,
+                Step::Precommit,
+            ))
             .unwrap();
         }
 
         // Any further votes from the slashed validator are ignored
         let accepted2 = bft
-            .register_prevote(Vote {
-                height: 1,
-                round: 0,
-                block_hash: Some(hash2),
-                voter: byzantine,
-                voting_power: 100,
-            })
+            .register_prevote(signed_vote(
+                &byzantine,
+                1,
+                0,
+                Some(hash2),
+                100,
+                Step::Prevote,
+            ))
             .expect("ignored vote is not an error");
         assert!(!accepted2, "slashed validator's vote remains ignored");
 
@@ -1597,6 +1902,36 @@ mod tests {
             block2.hash(),
             hash2,
             "second block committed by honest validators"
+        );
+    }
+
+    // --- Cryptographic hardening: invalid vote signature must be rejected ---
+    #[test]
+    fn invalid_vote_signature_is_rejected() {
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        let bft = BftConsensus::new(ledger, vs, None);
+        let beneficiary = Address([9u8; 32]);
+        let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+
+        let mut vote = signed_vote(
+            &test_kp(1),
+            0,
+            0,
+            Some(proposal.block_hash),
+            10,
+            Step::Prevote,
+        );
+        vote.signature = vec![0u8; 64]; // deliberately corrupt
+
+        let err = bft
+            .register_prevote(vote)
+            .expect_err("invalid vote signature must be rejected");
+        assert!(
+            matches!(err, ConsensusError::InvalidSignature { .. }),
+            "expected InvalidSignature, got {err:?}"
         );
     }
 
@@ -1640,4 +1975,69 @@ mod tests {
             elapsed.as_millis()
         );
     }
+
+#[test]
+fn block_with_proof_verifies() {
+    use std::time::Instant;
+    let ledger = InMemoryLedger::new();
+    let vs = ValidatorSet {
+        validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+    };
+    let bft = BftConsensus::new(ledger, vs, None);
+    let beneficiary = Address([9u8; 32]);
+    let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+    let block = &proposal.block;
+
+    // Verify the attached proof.
+    let start = Instant::now();
+    let stmt = zekko_stark::Statement {
+        kind: "block.v1".into(),
+        public_inputs: bincode::serialize(&(
+            block.header.height,
+            block.header.parent,
+            Hash::ZERO,
+            block.header.txs_root,
+        ))
+        .expect("serializable"),
+    };
+    MockProver
+        .verify(&stmt, &block.proof)
+        .expect("block proof must verify");
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed.as_millis() < 100,
+        "mock proof verification must complete in < 100 ms, took {} ms",
+        elapsed.as_millis()
+    );
+}
+
+#[cfg(feature = "bls")]
+#[test]
+fn test_aggregate_vote_signatures() {
+    use zekko_crypto::bls::BlsSecretKey;
+    
+    let sk1 = BlsSecretKey::from_ikm(&[1u8; 32]).unwrap();
+    let sk2 = BlsSecretKey::from_ikm(&[2u8; 32]).unwrap();
+    let pk1 = sk1.public();
+    let pk2 = sk2.public();
+    let msg = b"vote message";
+
+    let sig1 = sk1.sign(msg);
+    let sig2 = sk2.sign(msg);
+
+    let agg_sig = aggregate_vote_signatures(
+        &[sig1.clone(), sig2.clone()],
+        &[msg, msg],
+        &[pk1.clone(), pk2.clone()],
+    ).unwrap();
+
+    verify_aggregated_votes(&[msg, msg], &[pk1, pk2], &agg_sig).unwrap();
+}
+
+#[cfg(feature = "bls")]
+#[test]
+fn test_aggregate_vote_signatures_empty_fails() {
+    let result = aggregate_vote_signatures(&[], &[], &[]);
+    assert!(result.is_err());
+}
 }

@@ -103,6 +103,7 @@ impl TxBuilder {
         self.inputs.push(TxIn {
             prev_tx,
             prev_idx,
+            pubkey: vec![],
             signature: vec![],
         });
         self
@@ -145,9 +146,11 @@ impl TxBuilder {
     /// Build + sign all inputs with the wallet's key. Returns the signed tx.
     pub fn build_and_sign(self, wallet: &Wallet) -> Result<Tx, SdkError> {
         let mut tx = self.build();
-        let msg = tx.id().0;
+        let msg = tx.signing_hash().0;
         let sig: Signatur = wallet.keypair.sign(&msg);
+        let pk = wallet.keypair.verifying().to_bytes().to_vec();
         for input in &mut tx.inputs {
+            input.pubkey = pk.clone();
             input.signature = sig.to_bytes().to_vec();
         }
         Ok(tx)

@@ -8853,9 +8853,12 @@ dependencies = [
  "blake3",
  "parking_lot",
  "proptest",
+ "redb",
  "serde",
+ "tempfile",
  "thiserror 1.0.69",
  "tracing",
+ "uuid",
  "zekko-stark",
  "zekko-types",
 ]

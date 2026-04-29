@@ -124,6 +124,7 @@ struct Behaviour {
     gossipsub: libp2p::gossipsub::Behaviour,
     mdns: libp2p::mdns::Behaviour<libp2p::mdns::tokio::Tokio>,
     identify: libp2p::identify::Behaviour,
+    connection_limits: libp2p::connection_limits::Behaviour,
 }
 
 async fn run_swarm(
@@ -149,11 +150,51 @@ async fn run_swarm(
                 .validation_mode(libp2p::gossipsub::ValidationMode::Strict)
                 .build()
                 .expect("gossipsub config");
-            let gossipsub = libp2p::gossipsub::Behaviour::new(
+
+            // Peer scoring parameters for 3-second block time
+            // Penalize invalid messages, low message rate, and forwarding gaps
+            let peer_score_params = libp2p::gossipsub::PeerScoreParams {
+                // Decay intervals (in seconds) - appropriate for 3s block time
+                decay_interval: Duration::from_secs(10),
+                decay_to_zero: 0.01,
+
+                // Topic-specific scoring
+                topics: std::collections::HashMap::new(),
+
+                // App-specific score weights
+                app_specific_weight: 0.0,
+
+                // P2P scoring
+                ip_colocation_factor_weight: -35.0,
+                ip_colocation_factor_threshold: 10.0,
+                behaviour_penalty_weight: -16.0,
+                behaviour_penalty_decay: 0.99,
+                behaviour_penalty_threshold: 10.0,
+                ..Default::default()
+            };
+
+            let peer_score_thresholds = libp2p::gossipsub::PeerScoreThresholds {
+                // Gossip threshold: peers below this score are not gossiped to
+                gossip_threshold: -100.0,
+                // Publish threshold: peers below this score cannot publish
+                publish_threshold: -200.0,
+                // Graylist threshold: peers below this score are graylisted
+                graylist_threshold: -300.0,
+                // Accept PX threshold: peers below this score are excluded from PX
+                accept_px_threshold: 0.0,
+                // Opportunistic graft threshold
+                opportunistic_graft_threshold: 5.0,
+            };
+
+            let mut gossipsub = libp2p::gossipsub::Behaviour::new(
                 libp2p::gossipsub::MessageAuthenticity::Signed(keypair.clone()),
                 gossipsub_config,
             )
             .expect("gossipsub behaviour");
+
+            gossipsub
+                .with_peer_score(peer_score_params, peer_score_thresholds)
+                .expect("peer score config");
             let mdns = libp2p::mdns::Behaviour::<libp2p::mdns::tokio::Tokio>::new(
                 libp2p::mdns::Config::default(),
                 peer_id,
@@ -163,10 +204,16 @@ async fn run_swarm(
                 "/zekko/0.1.0".to_string(),
                 keypair.public(),
             ));
+            let connection_limits = libp2p::connection_limits::Behaviour::new(
+                libp2p::connection_limits::ConnectionLimits::default()
+                    .with_max_established_incoming(Some(50))
+                    .with_max_established_outgoing(Some(25)),
+            );
             Behaviour {
                 gossipsub,
                 mdns,
                 identify,
+                connection_limits,
             }
         })
         .expect("behaviour")

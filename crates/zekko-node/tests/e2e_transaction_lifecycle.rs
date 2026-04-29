@@ -19,8 +19,10 @@
 //!   - Only the coinbase may have empty inputs (BUG #1 regression).
 //!   - Money invariant: sum of live UTXO values == total issued (no fees).
 
+mod common;
+
 use std::sync::Arc;
-use zekko_consensus::{genesis_validators, BftConsensus, Vote};
+use zekko_consensus::{genesis_validators, BftConsensus};
 use zekko_crypto::threshold::InMemoryCommittee;
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_mempool::{EncryptedMempool, InMemoryMempool};
@@ -28,40 +30,16 @@ use zekko_p2p::{InProcessNetwork, Network, Topic};
 use zekko_types::{Address, Amount, Hash, Tx, TxIn, TxKind, TxOut, Utxo};
 
 const VALIDATOR_POWER: u64 = 100;
-
-fn voters() -> Vec<Address> {
-    vec![Address([1u8; 32]), Address([2u8; 32]), Address([3u8; 32])]
-}
-
-fn vote_all(bft: &BftConsensus, height: u64, hash: Hash) {
-    for voter in voters() {
-        bft.register_prevote(Vote {
-            height,
-            round: bft.round(),
-            block_hash: Some(hash),
-            voter,
-            voting_power: VALIDATOR_POWER,
-        })
-        .unwrap();
-        bft.register_precommit(Vote {
-            height,
-            round: bft.round(),
-            block_hash: Some(hash),
-            voter,
-            voting_power: VALIDATOR_POWER,
-        })
-        .unwrap();
-    }
-}
+const VALIDATOR_SEEDS: &[u8] = &[1, 2, 3];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn end_to_end_transaction_lifecycle() {
     // --- Protocol components -------------------------------------------------
     let ledger = InMemoryLedger::new();
     let validator_set = genesis_validators(vec![
-        (vec![1u8; 32], VALIDATOR_POWER as u128),
-        (vec![2u8; 32], VALIDATOR_POWER as u128),
-        (vec![3u8; 32], VALIDATOR_POWER as u128),
+        common::validator_entry(1, VALIDATOR_POWER as u128),
+        common::validator_entry(2, VALIDATOR_POWER as u128),
+        common::validator_entry(3, VALIDATOR_POWER as u128),
     ]);
     let bft = BftConsensus::new(ledger.clone(), validator_set, None);
 
@@ -72,13 +50,14 @@ async fn end_to_end_transaction_lifecycle() {
     let topic = Topic::new("blocks");
     let mut subscriber = network.subscribe(&topic);
 
-    let miner = Address([100u8; 32]);
+    let miner_kp = common::test_kp(100);
+    let miner = miner_kp.address();
     let alice = Address([0xAAu8; 32]);
     let bob = Address([0xBBu8; 32]);
 
     // --- Block 0: coinbase only ---------------------------------------------
     let proposal_0 = bft.propose(0, Hash::ZERO, miner, vec![]).unwrap();
-    vote_all(&bft, 0, proposal_0.block_hash);
+    common::vote_all(&bft, 0, proposal_0.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
     let finalised_0 = bft.commit().unwrap();
 
     assert_eq!(
@@ -103,12 +82,13 @@ async fn end_to_end_transaction_lifecycle() {
 
     // --- Build a user tx for block 1 that spends the block-0 coinbase -------
     let reward = ledger.block_reward(0);
-    let split = Tx {
+    let mut split = Tx {
         version: 1,
         kind: TxKind::Transfer,
         inputs: vec![TxIn {
             prev_tx: coinbase_0_txid,
             prev_idx: 0,
+            pubkey: vec![],
             signature: vec![],
         }],
         outputs: vec![
@@ -124,6 +104,7 @@ async fn end_to_end_transaction_lifecycle() {
         fee: Amount::from_zek(0),
         valid_until: 1_000,
     };
+    common::sign_tx(&mut split, &miner_kp);
 
     // --- Encrypt + submit + commit order + threshold decrypt at height 1 ----
     let ct = mempool.encrypt_tx(&split).unwrap();
@@ -147,7 +128,7 @@ async fn end_to_end_transaction_lifecycle() {
     let proposal_1 = bft
         .propose(1, finalised_0.hash(), miner, decrypted)
         .unwrap();
-    vote_all(&bft, 1, proposal_1.block_hash);
+    common::vote_all(&bft, 1, proposal_1.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
     let finalised_1 = bft.commit().unwrap();
 
     assert_eq!(

@@ -4,173 +4,55 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Zekko Faucet</title>
+    <meta name="description" content="Zekko devnet faucet — request free ZKO tokens for testing.">
+    <link rel="icon" type="image/png" href="/img/zekko-favicon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <style>
-        .faucet-card {
-            max-width: 520px;
-            margin: 60px auto;
-            background: #111936;
-            border: 1px solid #1e2d4d;
-            border-radius: 12px;
-            padding: 32px;
-        }
-        .faucet-title {
-            font-size: 22px;
-            font-weight: 700;
-            margin-bottom: 8px;
-            color: #fff;
-        }
-        .faucet-sub {
-            font-size: 13px;
-            color: #5a6f8a;
-            margin-bottom: 24px;
-        }
-        .form-group {
-            margin-bottom: 16px;
-        }
-        .form-label {
-            display: block;
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: #8b9bb4;
-            margin-bottom: 6px;
-        }
-        .form-input {
-            width: 100%;
-            background: #0a0e27;
-            border: 1px solid #1e2d4d;
-            border-radius: 8px;
-            padding: 12px 14px;
-            color: #e0e6ed;
-            font-family: 'SF Mono', monospace;
-            font-size: 14px;
-            outline: none;
-        }
-        .form-input:focus { border-color: #00d4aa; }
-        .form-input:invalid { border-color: #ff4757; }
-        .form-hint {
-            font-size: 12px;
-            color: #5a6f8a;
-            margin-top: 6px;
-        }
-        .btn-primary {
-            width: 100%;
-            background: #00d4aa;
-            border: none;
-            border-radius: 8px;
-            padding: 14px;
-            color: #0a0e27;
-            font-weight: 700;
-            font-size: 15px;
-            cursor: pointer;
-        }
-        .btn-primary:hover { filter: brightness(1.1); }
-        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-        .result-box {
-            margin-top: 16px;
-            padding: 14px;
-            border-radius: 8px;
-            font-size: 13px;
-            display: none;
-        }
-        .result-box.success { background: #1e3f2a; color: #00d4aa; border: 1px solid #00d4aa40; }
-        .result-box.error { background: #3a1f2a; color: #ff6b81; border: 1px solid #ff475740; }
-        .result-box.show { display: block; }
-        .nav-bar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 16px 40px;
-            border-bottom: 1px solid #1e2d4d;
-        }
-        .nav-logo { font-size: 18px; font-weight: 700; color: #00d4aa; text-decoration: none; }
-        .nav-logo span { color: #e0e6ed; }
-        .nav-link { font-size: 13px; color: #8b9bb4; text-decoration: none; }
-        .nav-link:hover { color: #00d4aa; }
-        .wallet-card {
-            max-width: 520px;
-            margin: 20px auto 40px;
-            background: #111936;
-            border: 1px solid #1e2d4d;
-            border-radius: 12px;
-            padding: 24px 32px;
-        }
-        .wallet-title { font-size: 16px; font-weight: 700; margin-bottom: 4px; color: #fff; }
-        .wallet-sub { font-size: 12px; color: #5a6f8a; margin-bottom: 16px; }
-        .network-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 16px;
-            font-size: 13px;
-        }
-        .network-table td {
-            padding: 8px 0;
-            border-bottom: 1px solid #1e2d4d;
-            color: #e0e6ed;
-        }
-        .network-table td:first-child {
-            color: #8b9bb4;
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            width: 120px;
-        }
-        .network-table tr:last-child td { border-bottom: none; }
-        .btn-row {
-            display: flex;
-            gap: 10px;
-        }
-        .btn-row .btn-primary { flex: 1; }
-        .btn-secondary {
-            flex: 1;
-            padding: 14px;
-            background: #1e2d4d;
-            border: none;
-            border-radius: 8px;
-            color: #e0e6ed;
-            font-weight: 700;
-            font-size: 14px;
-            cursor: pointer;
-        }
-        .btn-secondary:hover { background: #2a3f6a; }
-        .disclaimer {
-            font-size: 11px;
-            color: #5a6f8a;
-            margin-top: 12px;
-            line-height: 1.5;
-        }
-        .disclaimer a { color: #00d4aa; }
-    </style>
 </head>
 <body>
-    <div class="nav-bar">
-        <a href="/" class="nav-logo">Zekko<span>Wallet</span></a>
-        <a href="/" class="nav-link">&larr; Back to Wallet</a>
-    </div>
+    <header class="header" role="banner">
+        <div class="header-left">
+            <a href="/" class="logo" aria-label="Zekko Wallet home">
+                <img src="/img/zekko-logo.png" alt="Zekko logo">
+                <span>Zekko<span class="accent"> Faucet</span></span>
+            </a>
+        </div>
+        <div class="header-right">
+            <a href="/" class="btn btn-secondary back-link">&larr; Back to Wallet</a>
+        </div>
+    </header>
 
-    <div class="faucet-card">
-        <div class="faucet-title">Devnet Faucet</div>
-        <div class="faucet-sub">Request free ZKO tokens for testing. Limited to 5 drips per minute per IP.</div>
+    <main class="faucet-layout" role="main">
+        <div class="faucet-card">
+            <div class="faucet-title">Devnet Faucet</div>
+            <div class="faucet-sub">Request free ZKO tokens for testing. Limited to 5 drips per minute per IP.</div>
 
-        <form id="faucet-form">
-            <div class="form-group">
-                <label class="form-label">Address</label>
-                <input type="text" id="address" class="form-input" placeholder="zk1..." required>
-                <div class="form-hint">Your canonical Zekko wallet address beginning with zk1.</div>
-            </div>
-            <div class="form-group">
-                <label class="form-label">Amount (ZKO)</label>
-                <input type="text" id="amount" class="form-input" value="1000" placeholder="1000" pattern="^\d+(\.\d{1,18})?$" required>
-                <div class="form-hint">Default: 1000 ZKO. Maximum precision: 18 decimals.</div>
-            </div>
-            <button type="submit" class="btn-primary" id="submit-btn">Request Tokens</button>
-        </form>
+            <form id="faucet-form">
+                <div class="form-group">
+                    <label for="address" class="form-label">Address</label>
+                    <input type="text" id="address" class="form-input" placeholder="zk1..." required autocomplete="off">
+                    <div class="form-hint">Your canonical Zekko wallet address beginning with zk1.</div>
+                </div>
+                <div class="form-group">
+                    <label for="amount" class="form-label">Amount (ZKO)</label>
+                    <input type="text" id="amount" class="form-input" value="1000" placeholder="1000" pattern="^\d+(\.\d{1,18})?$" required autocomplete="off">
+                    <div class="form-hint">Default: 1000 ZKO. Maximum precision: 18 decimals.</div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-full" id="submit-btn">Request Tokens</button>
+            </form>
 
-        <div id="result" class="result-box"></div>
-    </div>
+            <div id="result" class="result-box"></div>
+        </div>
+    </main>
 
-
+    <footer class="site-footer" role="contentinfo">
+        <div class="footer-inner">
+            <span>Zekko Network · Devnet · v0.4</span>
+            <a href="https://github.com/codebytelabs/Zekko" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        </div>
+    </footer>
 
     <script>
         const form = document.getElementById('faucet-form');

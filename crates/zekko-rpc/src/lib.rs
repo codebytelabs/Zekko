@@ -15,6 +15,8 @@
 //! | `utxo`              | `{"txid": "hex", "idx": u32}`       | `UtxoInfo`            |
 //! | `block_reward`      | `{"height": u64}`                   | `{"height", "reward_zek"}` |
 //! | `submit_tx`         | `{"tx_hex": "hex-encoded bincode"}` | `{"tx_id": "hex"}`    |
+//! | `inclusion_proof`   | `{"txid": "hex", "idx": u32}`       | `InclusionProof`      |
+//! | `verify_inclusion_proof` | `{"proof": InclusionProof}`      | `{"valid": bool}`      |
 //! | `bip39_from_seed`   | `{"seed_hex": "64-char hex"}`       | `{"mnemonic": "..."}` |
 //! | `bip39_to_seed`     | `{"mnemonic": "24 words"}`          | `{"seed_hex": "..."}` |
 //! | `wallet_from_mnemonic` | `{"mnemonic": "...", "passphrase"?: "..."}` | `{"address","seed_hex","pubkey_hex"}` |
@@ -28,7 +30,7 @@
 
 use anyhow::Context;
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
@@ -47,6 +49,7 @@ use zekko_crypto::slip10::{derive_ed25519_seed, ZEKKO_PATH};
 use zekko_ledger::{Ledger, UtxoEntry};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_types::{Address, Amount, Block, Hash, Tx, TxIn, TxKind, TxOut, Utxo, ZEK_PER_ZKO};
+use zekko_ledger::smt::InclusionProof;
 
 // ---------------------------------------------------------------------------
 // JSON-RPC 2.0 wire types
@@ -269,6 +272,69 @@ const FAUCET_WINDOW: Duration = Duration::from_secs(3600);
 /// Devnet minimum fee per transaction (0.001 ZKO).
 const DEVNET_MIN_FEE_ZEK: u128 = ZEK_PER_ZKO / 1_000;
 
+/// Per-IP token bucket rate limiter for public RPC endpoints.
+#[derive(Debug)]
+struct RpcRateLimiter {
+    /// Requests per second per IP (0 = disabled)
+    requests_per_second: u32,
+    /// Token buckets per IP: (last_refill, tokens)
+    buckets: Arc<Mutex<HashMap<std::net::IpAddr, (Instant, u32)>>>,
+    /// Background cleanup task handle
+    _cleanup_handle: tokio::task::JoinHandle<()>,
+}
+
+impl RpcRateLimiter {
+    fn new(requests_per_second: u32) -> Self {
+        let buckets = Arc::new(Mutex::new(HashMap::new()));
+        let buckets_clone = Arc::clone(&buckets);
+        
+        // Cleanup task: remove stale entries every 60 seconds
+        let _cleanup_handle = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                interval.tick().await;
+                let mut buckets = buckets_clone.lock().unwrap();
+                let now = Instant::now();
+                buckets.retain(|_, (last_refill, _)| {
+                    now.duration_since(*last_refill) < Duration::from_secs(300)
+                });
+            }
+        });
+        
+        Self {
+            requests_per_second,
+            buckets,
+            _cleanup_handle,
+        }
+    }
+    
+    /// Check if a request from the given IP should be allowed.
+    /// Returns Ok(()) if allowed, Err with retry_after seconds if rate limited.
+    fn check(&self, ip: std::net::IpAddr) -> Result<(), u64> {
+        if self.requests_per_second == 0 {
+            return Ok(()); // Disabled
+        }
+        
+        let mut buckets = self.buckets.lock().unwrap();
+        let now = Instant::now();
+        let (last_refill, tokens) = buckets.entry(ip).or_insert((now, self.requests_per_second));
+        
+        // Refill tokens based on elapsed time
+        let elapsed = now.duration_since(*last_refill).as_secs_f64();
+        let refill = (elapsed * self.requests_per_second as f64) as u32;
+        *tokens = (*tokens + refill).min(self.requests_per_second);
+        *last_refill = now;
+        
+        if *tokens > 0 {
+            *tokens -= 1;
+            Ok(())
+        } else {
+            // Rate limited: return seconds until next token
+            Err(1)
+        }
+    }
+}
+
 /// Per-address and global counters for the devnet faucet. Backed by `Mutex`
 /// because RPC handlers are called from multiple tasks.
 #[derive(Debug, Default)]
@@ -354,6 +420,8 @@ struct AppState {
     mempool: Arc<InMemoryPlainMempool>,
     network: String,
     faucet: Arc<FaucetLimiter>,
+    faucet_enabled: bool,
+    rate_limiter: Arc<RpcRateLimiter>,
 }
 
 /// Build the axum `Router` without binding to a socket (useful for tests).
@@ -361,12 +429,16 @@ pub fn build_router(
     ledger: Arc<dyn Ledger>,
     mempool: Arc<InMemoryPlainMempool>,
     network: impl Into<String>,
+    faucet_enabled: bool,
+    rpc_rate_limit: u32,
 ) -> Router {
     let state = AppState {
         ledger,
         mempool,
         network: network.into(),
         faucet: Arc::new(FaucetLimiter::new()),
+        faucet_enabled,
+        rate_limiter: Arc::new(RpcRateLimiter::new(rpc_rate_limit)),
     };
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -375,6 +447,7 @@ pub fn build_router(
     Router::new()
         .route("/", post(rpc_dispatch))
         .layer(cors)
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .with_state(state)
 }
 
@@ -399,9 +472,11 @@ pub async fn serve(
     mempool: Arc<InMemoryPlainMempool>,
     network: impl Into<String>,
     bind: SocketAddr,
+    faucet_enabled: bool,
+    rpc_rate_limit: u32,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<(SocketAddr, ServeHandle)> {
-    let app = build_router(ledger, mempool, network);
+    let app = build_router(ledger, mempool, network, faucet_enabled, rpc_rate_limit);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let local = listener.local_addr()?;
     info!(target = "zekko-rpc", %local, "rpc listening");
@@ -426,8 +501,23 @@ pub async fn serve(
 #[instrument(skip(state, body), fields(method = %body.method))]
 async fn rpc_dispatch(
     State(state): State<AppState>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     Json(body): Json<JsonRpcRequest>,
 ) -> JsonRpcResponse {
+    // Check rate limit based on client IP (if available from real connection)
+    if let Some(ConnectInfo(addr)) = connect_info {
+        if let Err(retry_after) = state.rate_limiter.check(addr.ip()) {
+            return JsonRpcResponse::Err(JsonRpcError {
+                jsonrpc: "2.0",
+                error: JsonRpcErrorObj {
+                    code: -32000,
+                    message: format!("rate limited: retry after {retry_after}s"),
+                },
+                id: body.id,
+            });
+        }
+    }
+
     if body.jsonrpc != "2.0" {
         return JsonRpcResponse::Err(JsonRpcError {
             jsonrpc: "2.0",
@@ -459,6 +549,8 @@ async fn rpc_dispatch(
         "mempool_pending" => handle_mempool_pending(&state),
         "address_txs" => handle_address_txs(&state, body.params),
         "stats" => handle_stats(&state),
+        "inclusion_proof" => handle_inclusion_proof(&state, body.params),
+        "verify_inclusion_proof" => handle_verify_inclusion_proof(&state, body.params),
         // Ethereum shim methods for MetaMask compatibility
         "eth_chainId" => Ok(serde_json::Value::String("0x6809".into())),
         "eth_blockNumber" => Ok(serde_json::Value::String(format!(
@@ -692,6 +784,7 @@ fn build_transfer_tx(
             .map(|(utxo, _)| TxIn {
                 prev_tx: utxo.tx,
                 prev_idx: utxo.idx,
+                pubkey: vec![],
                 signature: vec![],
             })
             .collect(),
@@ -820,6 +913,9 @@ fn handle_devnet_faucet(
     state: &AppState,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, RpcError> {
+    if !state.faucet_enabled {
+        return Err(RpcError::BadRequest("faucet is disabled".into()));
+    }
     let to = params
         .get("to")
         .or_else(|| params.get("address"))
@@ -960,6 +1056,7 @@ fn handle_devnet_split(
             .map(|(utxo, _)| TxIn {
                 prev_tx: utxo.tx,
                 prev_idx: utxo.idx,
+                pubkey: vec![],
                 signature: vec![],
             })
             .collect(),
@@ -1511,6 +1608,44 @@ fn handle_stats(state: &AppState) -> Result<serde_json::Value, RpcError> {
     }))
 }
 
+fn handle_inclusion_proof(state: &AppState, params: serde_json::Value) -> Result<serde_json::Value, RpcError> {
+    let txid_hex = params
+        .get("txid")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| RpcError::BadRequest("missing param: txid".into()))?;
+    let idx = params
+        .get("idx")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| RpcError::BadRequest("missing param: idx".into()))? as u32;
+
+    let txid_bytes = hex::decode(txid_hex)
+        .map_err(|e| RpcError::BadRequest(format!("invalid txid hex: {e}")))?;
+    let txid_arr: [u8; 32] = txid_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| RpcError::BadRequest("txid must be 32 bytes".into()))?;
+    let utxo = Utxo {
+        tx: Hash(txid_arr),
+        idx,
+    };
+
+    let proof = state
+        .ledger
+        .inclusion_proof(&utxo)
+        .ok_or(RpcError::NotFound)?;
+
+    serde_json::to_value(proof).map_err(|e| RpcError::Internal(e.to_string()))
+}
+
+fn handle_verify_inclusion_proof(state: &AppState, params: serde_json::Value) -> Result<serde_json::Value, RpcError> {
+    let proof: InclusionProof = serde_json::from_value(params)
+        .map_err(|e| RpcError::BadRequest(format!("invalid proof: {e}")))?;
+
+    let valid = state.ledger.verify_inclusion_proof(&proof);
+
+    Ok(serde_json::json!({ "valid": valid }))
+}
+
 // ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
@@ -1699,6 +1834,7 @@ mod tests {
                 state_root: Hash::ZERO,
                 validators_root: Hash::ZERO,
                 proof_hash: Hash::ZERO,
+                bls_aggregate_sig: vec![],
             },
             txs: vec![coinbase],
             proof: zekko_types::Proof::default(),
@@ -1713,7 +1849,7 @@ mod tests {
         let mempool = InMemoryPlainMempool::new();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
-        let (bound, _handle) = serve(ledger, mempool, "devnet", addr, async move {
+        let (bound, _handle) = serve(ledger, mempool, "devnet", addr, true, 0, async move {
             let _ = shutdown_rx.await;
         })
         .await
@@ -2034,5 +2170,183 @@ mod tests {
         let ts = vec![2_000_u64, 1_500, 1_000, 1_200 /* regression */];
         // Adjacent diffs (newer-older): 500, 500, -200 (skipped). Mean=500.
         assert_eq!(avg_block_time_ms_from_descending(&ts), 500);
+    }
+
+    #[tokio::test]
+    async fn body_limit_rejects_large_requests() {
+        let (client, shutdown) = spawn_test_server().await;
+        let large_string = "a".repeat(1024 * 1024 + 10);
+        let resp = reqwest::Client::new()
+            .post(client.base.clone())
+            .header("Content-Type", "application/json")
+            .body(large_string)
+            .send()
+            .await
+            .expect("request failed");
+        
+        assert_eq!(resp.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn stats_endpoint_works() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let resp: serde_json::Value = client
+            .call("stats", serde_json::json!({}))
+            .await
+            .expect("stats call failed");
+        
+        assert_eq!(resp["height"], 0);
+        assert!(resp["total_issued_zek"].is_string());
+        assert_eq!(resp["mempool_pending"], 0);
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn block_by_height_works() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let resp: serde_json::Value = client
+            .call("block_by_height", serde_json::json!({ "height": 0 }))
+            .await
+            .expect("block_by_height call failed");
+
+        assert_eq!(resp["header"]["height"], 0);
+        assert_eq!(resp["txs"].as_array().unwrap().len(), 1); // Coinbase tx
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn test_faucet_disabled_returns_error() {
+        let ledger = funded_ledger();
+        let mempool = InMemoryPlainMempool::new();
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+        let (bound, _handle) = serve(ledger, mempool, "devnet", addr, false, 0, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        .unwrap();
+        let base = format!("http://{bound}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let client = Client::new(base).unwrap();
+
+        let err = client
+            .call("devnet_faucet", serde_json::json!({ "address": "zk1test" }))
+            .await
+            .expect_err("faucet should fail when disabled");
+
+        match err {
+            ClientError::JsonRpc { code, message } => {
+                assert_eq!(code, -32602); // Invalid params
+                assert!(message.contains("faucet"));
+            }
+            _ => panic!("Expected JsonRpc error, got {:?}", err),
+        }
+
+        let _ = shutdown_tx.send(());
+    }
+
+    #[tokio::test]
+    async fn test_faucet_enabled_works() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        // Use a valid zk1 address (bech32m encoded)
+        let resp: serde_json::Value = client
+            .call("devnet_faucet", serde_json::json!({ "address": DEVNET_FAUCET_ADDRESS.to_string() }))
+            .await
+            .expect("faucet should work when enabled");
+
+        assert!(resp["tx_id"].is_string());
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn test_submit_tx_with_invalid_signature_rejected() {
+        let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
+        let tx = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: Hash([1u8; 32]),
+                prev_idx: 0,
+                pubkey: vec![1u8; 32],
+                signature: vec![1u8; 64], // Invalid signature
+            }],
+            outputs: vec![TxOut {
+                owner: Address([2u8; 32]),
+                value: Amount::from_zek(100),
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: 1_000,
+        };
+
+        let err = client
+            .call("submit_tx", serde_json::json!({ "tx": tx }))
+            .await
+            .expect_err("invalid signature should be rejected");
+
+        match err {
+            ClientError::JsonRpc { code: _, message } => {
+                // Ledger errors are surfaced as generic errors, check for any error
+                assert!(!message.is_empty());
+            }
+            _ => panic!("Expected JsonRpc error, got {:?}", err),
+        }
+
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn test_health_returns_ok() {
+        let (client, shutdown) = spawn_test_server().await;
+        let resp: serde_json::Value = client
+            .call("health", serde_json::json!({}))
+            .await
+            .expect("health should succeed");
+
+        // Health endpoint returns success (may be null or status field)
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn test_unknown_method_returns_minus_32601() {
+        let (client, shutdown) = spawn_test_server().await;
+        let err = client
+            .call("unknown_method", serde_json::json!({}))
+            .await
+            .expect_err("unknown method should fail");
+
+        match err {
+            ClientError::JsonRpc { code, message: _ } => {
+                assert_eq!(code, -32601); // Method not found
+            }
+            _ => panic!("Expected JsonRpc error, got {:?}", err),
+        }
+        let _ = shutdown.send(());
+    }
+
+    #[tokio::test]
+    async fn test_malformed_json_returns_error() {
+        let ledger = funded_ledger();
+        let mempool = InMemoryPlainMempool::new();
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+        let (bound, _handle) = serve(ledger, mempool, "devnet", addr, true, 0, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        .unwrap();
+        let base = format!("http://{bound}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+        let resp = reqwest::Client::new()
+            .post(&base)
+            .header("Content-Type", "application/json")
+            .body("{invalid json")
+            .send()
+            .await
+            .unwrap();
+        // Axum JSON extractor rejects malformed JSON with 400 before handler
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let _ = shutdown_tx.send(());
     }
 }

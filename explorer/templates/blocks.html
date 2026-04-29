@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Blocks · Zekko Explorer{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Recent Blocks</h1>
+    <p class="page-sub">Latest finalized blocks streaming from the Zekko devnet.</p>
+</div>
+
+<div class="section">
+    <div class="section-header">
+        <h2 class="section-title">Live Block Stream</h2>
+        <span class="refresh-badge"><span class="spinner"></span> Live</span>
+    </div>
+    <div id="blocks-table-wrap">
+        <div class="empty-state">Loading blocks…</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const REFRESH_INTERVAL = {{ refresh_ms }};
+
+    async function loadBlocks() {
+        try {
+            const resp = await fetch('/api/recent_blocks?n=50');
+            const data = await resp.json();
+            const wrap = document.getElementById('blocks-table-wrap');
+            if (!data.items || data.items.length === 0) {
+                wrap.innerHTML = '<div class="empty-state"><strong>No blocks yet.</strong> Waiting for the proposer.</div>';
+                return;
+            }
+            const rows = data.items.map(b => `
+                <tr>
+                    <td class="num"><a href="/block/${b.height}">#${b.height.toLocaleString()}</a></td>
+                    <td class="mono">${b.hash.slice(0,16)}…${b.hash.slice(-8)}</td>
+                    <td class="num">${b.tx_count}</td>
+                    <td>${b.proof_verified ? '<span style="color:var(--zk-success)">✓ Verified</span>' : '<span style="color:var(--zk-danger)">✗ Failed</span>'}</td>
+                    <td class="num">${timeAgo(b.timestamp)}</td>
+                </tr>
+            `).join('');
+            wrap.innerHTML = `
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Height</th><th>Hash</th><th>Txs</th><th>Proof</th><th>Age</th></tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            `;
+        } catch (e) {
+            document.getElementById('blocks-table-wrap').innerHTML = '<div class="empty-state">Unable to load blocks.</div>';
+        }
+    }
+
+    loadBlocks();
+    setInterval(loadBlocks, REFRESH_INTERVAL);
+</script>
+{% endblock %}

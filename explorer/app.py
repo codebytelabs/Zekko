@@ -79,6 +79,18 @@ def index():
     return render_template("index.html", refresh_ms=REFRESH_MS)
 
 
+@app.route("/blocks")
+def blocks_page():
+    """Recent blocks list."""
+    return render_template("blocks.html", refresh_ms=REFRESH_MS)
+
+
+@app.route("/txs")
+def txs_page():
+    """Recent transactions / mempool list."""
+    return render_template("txs.html", refresh_ms=REFRESH_MS)
+
+
 @app.route("/block/<int:height>")
 def block_page(height):
     """Block detail page."""

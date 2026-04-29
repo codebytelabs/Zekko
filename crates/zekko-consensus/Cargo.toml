@@ -12,6 +12,11 @@ rust-version = { workspace = true }
 [lib]
 path = "src/lib.rs"
 
+[features]
+default = ["sp1-backend"]
+bls = ["zekko-crypto/bls"]
+sp1-backend = ["zekko-stark/sp1-backend"]
+
 [dependencies]
 zekko-types   = { workspace = true }
 zekko-crypto  = { workspace = true }

@@ -271,6 +271,8 @@ Full architecture → [`ARCHITECTURE.md`](./ARCHITECTURE.md) · Whitepapers → 
 
 > **Devnet Observation (v0.1.0):** On a stock single-node Docker devnet (3 internal validators, 3 s blocks, 100 user txs per block) measured on an Apple M3 Pro, Zekko sustains its configured **~33 TPS confirmed-throughput ceiling**, measured at **16.89 TPS for 50 parallel transfers in a single block** with 100% confirmation and exact balance reconciliation. Parallel JSON-RPC submit ingress peaked at **~310 RPS**. The 50k+ TPS figure is a **v1 target** on tuned validator hardware with shorter block times and recursive proof aggregation, not the current stack. Full methodology and raw data: [`BENCHMARKS.md`](./BENCHMARKS.md).
 
+> **Devnet Observation (v0.4 UI refresh, 2026-04-30):** On the same M3 Pro single-node Docker stack with the rebuilt persistent ledger and `--block-time-ms 500`, the devnet sustained **127.74 confirmed TPS** for 64 parallel `devnet_transfer`s (all in 1 block, RPC ingress 209 RPS) and **145.57 confirmed TPS** for 128 parallel transfers (across 2 consecutive blocks, RPC ingress 235 RPS). All three runs (8 / 64 / 128 senders) exited with `sink_balance_matches_expected = true` and `negative_fee_rejected = true`. Full methodology and raw data: [`docs/reports/v0.4-ui-refresh-validation.md`](./docs/reports/v0.4-ui-refresh-validation.md).
+
 ---
 
 ## Status

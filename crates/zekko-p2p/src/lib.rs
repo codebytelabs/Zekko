@@ -65,6 +65,22 @@ pub struct GossipMessage {
     pub payload: Vec<u8>,
 }
 
+/// Request for a historical block by height (sent via gossip)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BlockSyncRequest {
+    /// The block height to request
+    pub height: u64,
+}
+
+/// Response containing the requested block (sent via gossip)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BlockSyncResponse {
+    /// The block height this response is for
+    pub height: u64,
+    /// The block data, if available
+    pub block: Option<zekko_types::Block>,
+}
+
 // ---------------------------------------------------------------------------
 // Trait
 // ---------------------------------------------------------------------------

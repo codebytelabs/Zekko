@@ -147,6 +147,12 @@ enum Command {
         /// ships with --max-block-txs 1000 for higher demonstrated throughput.
         #[arg(long, default_value_t = 100)]
         max_block_txs: usize,
+        /// Disable the permissionless devnet_faucet RPC.
+        #[arg(long, default_value_t = false)]
+        disable_faucet: bool,
+        /// Per-IP rate limit for RPC in requests per second (0 = disabled).
+        #[arg(long, default_value_t = 0)]
+        rpc_rate_limit: u32,
     },
     /// Run a long-lived node: produce blocks on a timer, serve the RPC until SIGINT.
     Run {
@@ -199,6 +205,12 @@ enum Command {
         /// form so followers do not miss the genesis block.
         #[arg(long, default_value_t = 0)]
         initial_delay_ms: u64,
+        /// Disable the permissionless devnet_faucet RPC.
+        #[arg(long, default_value_t = false)]
+        disable_faucet: bool,
+        /// Per-IP rate limit for RPC in requests per second (0 = disabled).
+        #[arg(long, default_value_t = 0)]
+        rpc_rate_limit: u32,
     },
     /// Print node information (version, enabled features, monetary policy).
     Info,
@@ -221,15 +233,19 @@ async fn main() -> Result<()> {
             data_dir,
             epoch_length,
             max_block_txs,
+            disable_faucet,
+            rpc_rate_limit,
         } => {
             run_devnet(
                 validators,
                 blocks,
                 rpc,
-                genesis,
-                data_dir,
+                genesis.as_deref(),
+                data_dir.as_deref(),
                 epoch_length,
                 max_block_txs,
+                disable_faucet,
+                rpc_rate_limit,
             )
             .await
         }
@@ -246,13 +262,15 @@ async fn main() -> Result<()> {
             peers,
             produce_blocks,
             initial_delay_ms,
+            disable_faucet,
+            rpc_rate_limit,
         } => {
             run_long(
                 validators,
                 block_time_ms,
                 rpc,
-                genesis,
-                data_dir,
+                genesis.as_deref(),
+                data_dir.as_deref(),
                 epoch_length,
                 max_block_txs,
                 p2p,
@@ -260,6 +278,8 @@ async fn main() -> Result<()> {
                 peers,
                 produce_blocks,
                 initial_delay_ms,
+                disable_faucet,
+                rpc_rate_limit,
             )
             .await
         }
@@ -330,18 +350,23 @@ fn bootstrap(
 ) -> Result<Node> {
     let ledger = open_ledger(data_dir)?;
     let mempool = InMemoryPlainMempool::new();
-    let validator_entries: Vec<(Vec<u8>, u128)> = match genesis {
+    let (validator_entries, local_keys) = match genesis {
         Some(path) => {
             let cfg = GenesisConfig::from_file(path)?;
-            cfg.validator_entries()?
+            (cfg.validator_entries()?, vec![])
         }
         None => {
             if validators == 0 {
                 anyhow::bail!("--validators must be >= 1 when no genesis file is provided");
             }
-            (0..validators)
-                .map(|i| (vec![i as u8 + 1; 32], 100))
-                .collect()
+            let keys: Vec<_> = (0..validators)
+                .map(|i| zekko_crypto::signing::Keypair::from_seed([i as u8 + 1; 32]))
+                .collect();
+            let entries = keys
+                .iter()
+                .map(|k| (k.verifying().to_bytes().to_vec(), 100))
+                .collect();
+            (entries, keys)
         }
     };
     let validator_set = genesis_validators(validator_entries.clone());
@@ -350,11 +375,13 @@ fn bootstrap(
         ledger,
         mempool,
         validator_entries,
+        local_keys,
         bft,
         network,
         block_topic: Topic::new("blocks"),
         tx_topic: Topic::new("txs"),
         vote_topic: Topic::new("votes"),
+        sync_topic: Topic::new("block-sync"),
     })
 }
 
@@ -362,11 +389,137 @@ struct Node {
     ledger: Arc<dyn Ledger>,
     mempool: Arc<InMemoryPlainMempool>,
     validator_entries: Vec<(Vec<u8>, u128)>,
+    local_keys: Vec<zekko_crypto::signing::Keypair>,
     bft: Arc<BftConsensus>,
     network: Arc<dyn Network>,
     block_topic: Topic,
     tx_topic: Topic,
     vote_topic: Topic,
+    sync_topic: Topic,
+}
+
+/// Wrap a payload in a `SignedGossip` envelope and serialize for broadcast.
+///
+/// The envelope binds the payload to the broadcasting validator's identity,
+/// so receivers can drop spoofed gossip from non-validator peers (P1 of the
+/// A → A+ plan). Returns bincode-serialized envelope bytes.
+fn sign_gossip_payload(
+    payload: Vec<u8>,
+    keypair: &zekko_crypto::signing::Keypair,
+) -> Result<Vec<u8>> {
+    let signed = zekko_crypto::SignedGossip::sign(payload, keypair);
+    bincode::serialize(&signed).context("serialize SignedGossip")
+}
+
+/// Verify a `SignedGossip` envelope and decode the inner typed payload.
+///
+/// Returns `Ok(payload)` if the envelope is well-formed and its Ed25519
+/// signature verifies. Returns `Err` with a static reason otherwise.
+/// Receivers MUST drop messages that fail verification (no fallback to raw
+/// payloads — that defeats the point of identity binding).
+fn verify_signed_gossip<T: serde::de::DeserializeOwned>(
+    raw: &[u8],
+) -> std::result::Result<T, &'static str> {
+    let signed: zekko_crypto::SignedGossip =
+        bincode::deserialize(raw).map_err(|_| "not a SignedGossip envelope")?;
+    if !signed.verify() {
+        return Err("invalid gossip signature");
+    }
+    bincode::deserialize::<T>(&signed.payload).map_err(|_| "malformed inner payload")
+}
+
+/// Handle incoming block sync requests by serving blocks from the ledger.
+async fn handle_sync_requests(bft: Arc<BftConsensus>, network: Arc<dyn Network>, sync_topic: Topic) {
+    let mut sync_rx = network.subscribe(&sync_topic);
+    loop {
+        match sync_rx.recv().await {
+            Ok(msg) => {
+                if let Ok(request) = bincode::deserialize::<zekko_p2p::BlockSyncRequest>(&msg.payload) {
+                    let block = bft.get_block_by_height(request.height);
+                    let response = zekko_p2p::BlockSyncResponse {
+                        height: request.height,
+                        block,
+                    };
+                    let bytes = bincode::serialize(&response).unwrap_or_else(|_| vec![]);
+                    let _ = network.broadcast(&sync_topic, bytes);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+/// Perform startup sync: request missing blocks from peers and apply them.
+/// This ensures the node catches up to the network tip before starting to produce blocks.
+async fn startup_sync(node: &Node, target_height: u64) -> Result<()> {
+    let current_height = node.ledger.height();
+    if current_height >= target_height {
+        info!("ledger already at height {}, no sync needed", current_height);
+        return Ok(());
+    }
+
+    info!(
+        "syncing from height {} to target {}",
+        current_height,
+        target_height
+    );
+
+    // Subscribe to block-sync topic to receive responses
+    let mut sync_rx = node.network.subscribe(&node.sync_topic);
+
+    // Request blocks in batches
+    let batch_size = 10;
+    for start in (current_height + 1..=target_height).step_by(batch_size) {
+        let end = std::cmp::min(start + batch_size as u64 - 1, target_height);
+        info!("requesting blocks {}..{}", start, end);
+
+        for height in start..=end {
+            let request = zekko_p2p::BlockSyncRequest { height };
+            let bytes = bincode::serialize(&request).context("sync request serialization")?;
+            node.network
+                .broadcast(&node.sync_topic, bytes)
+                .context("broadcast sync request")?;
+        }
+
+        // Wait for responses with a timeout
+        let timeout = Duration::from_secs(5);
+        let mut received = std::collections::HashSet::new();
+        let start_time = std::time::Instant::now();
+
+        while received.len() < (end - start + 1) as usize && start_time.elapsed() < timeout {
+            match tokio::time::timeout(Duration::from_millis(100), sync_rx.recv()).await {
+                Ok(Ok(msg)) => {
+                    if let Ok(response) = bincode::deserialize::<zekko_p2p::BlockSyncResponse>(&msg.payload) {
+                        if let Some(block) = response.block {
+                            if block.header.height >= start && block.header.height <= end {
+                                info!("received block at height {}", block.header.height);
+                                // Apply block to ledger
+                                node.ledger
+                                    .apply_block(&block)
+                                    .context("apply sync block")?;
+                                received.insert(block.header.height);
+                            }
+                        }
+                    }
+                }
+                Ok(Err(_)) => break,
+                Err(_) => break,
+            }
+        }
+
+        if received.len() < (end - start + 1) as usize {
+            warn!(
+                "only received {}/{} blocks in batch {}..{}",
+                received.len(),
+                end - start + 1,
+                start,
+                end
+            );
+        }
+    }
+
+    info!("sync complete, ledger height: {}", node.ledger.height());
+    Ok(())
 }
 
 /// Produce one block at `height` using the supplied node and parent hash.
@@ -389,44 +542,62 @@ fn produce_block(
         .propose(height, parent, beneficiary, mempool_txs)
         .context("proposal")?;
 
-    for (idx, _entry) in node.validator_entries.iter().enumerate() {
-        let voter = Address([idx as u8 + 1; 32]);
-        let prevote = Vote {
+    for (_idx, keypair) in node.local_keys.iter().enumerate() {
+        let voter = keypair.address();
+        let pubkey = keypair.verifying().to_bytes().to_vec();
+
+        let mut prevote = Vote {
             height,
             round: node.bft.round(),
             block_hash: Some(proposal.block_hash),
-            voter,
+            voter: voter.clone(),
             voting_power: 100,
+            pubkey: pubkey.clone(),
+            signature: vec![],
         };
+        prevote.signature = keypair.sign(&prevote.signing_hash(zekko_consensus::Step::Prevote).0).to_bytes().to_vec();
+
         node.bft
             .register_prevote(prevote.clone())
             .context("prevote")?;
         let prevote_bytes = bincode::serialize(&prevote).context("prevote serialization")?;
+        let signed_prevote = sign_gossip_payload(prevote_bytes, keypair)?;
         node.network
-            .broadcast(&node.vote_topic, prevote_bytes)
+            .broadcast(&node.vote_topic, signed_prevote)
             .context("broadcast prevote")?;
 
-        let precommit = Vote {
+        let mut precommit = Vote {
             height,
             round: node.bft.round(),
             block_hash: Some(proposal.block_hash),
             voter,
             voting_power: 100,
+            pubkey,
+            signature: vec![],
         };
+        precommit.signature = keypair.sign(&precommit.signing_hash(zekko_consensus::Step::Precommit).0).to_bytes().to_vec();
         node.bft
             .register_precommit(precommit.clone())
             .context("precommit")?;
         let precommit_bytes = bincode::serialize(&precommit).context("precommit serialization")?;
+        let signed_precommit = sign_gossip_payload(precommit_bytes, keypair)?;
         node.network
-            .broadcast(&node.vote_topic, precommit_bytes)
+            .broadcast(&node.vote_topic, signed_precommit)
             .context("broadcast precommit")?;
     }
 
     let block = node.bft.commit().context("commit")?;
     let block_hash = block.hash();
     let bytes = bincode::serialize(&block).context("block serialization")?;
+    // Sign the block envelope with the producer's primary key so followers can
+    // verify it came from a known validator (P1 identity binding).
+    let producer_key = node
+        .local_keys
+        .first()
+        .context("producer node must have at least one local key to broadcast a block")?;
+    let signed_block = sign_gossip_payload(bytes, producer_key)?;
     node.network
-        .broadcast(&node.block_topic, bytes)
+        .broadcast(&node.block_topic, signed_block)
         .context("broadcast block")?;
 
     // Epoch transition: every N blocks, trigger validator set update.
@@ -455,10 +626,12 @@ async fn run_devnet(
     validators: u32,
     blocks: u64,
     rpc: Option<SocketAddr>,
-    genesis: Option<PathBuf>,
-    data_dir: Option<PathBuf>,
+    genesis: Option<&Path>,
+    data_dir: Option<&Path>,
     epoch_length: u64,
     max_block_txs: usize,
+    disable_faucet: bool,
+    rpc_rate_limit: u32,
 ) -> Result<()> {
     if blocks == 0 {
         warn!("--blocks == 0, nothing to produce");
@@ -475,6 +648,17 @@ async fn run_devnet(
     let mut stream = node.network.subscribe(&node.block_topic);
     let beneficiary = Address([42u8; 32]);
 
+    // Start sync request handler in background
+    tokio::spawn(handle_sync_requests(
+        node.bft.clone(),
+        node.network.clone(),
+        node.sync_topic.clone(),
+    ));
+
+    // Perform startup sync (target height is 0 for fresh devnet)
+    // In a real multi-node setup, this would be the network tip height
+    let _ = startup_sync(&node, 0).await;
+
     // Optional RPC server for the lifetime of the devnet run.
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let mut rpc_shutdown = Some(shutdown_tx);
@@ -485,6 +669,8 @@ async fn run_devnet(
             node.mempool.clone(),
             "devnet",
             bind,
+            disable_faucet,
+            rpc_rate_limit,
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -537,13 +723,29 @@ async fn run_devnet(
     Ok(())
 }
 
+#[cfg(unix)]
+async fn wait_for_sigterm() {
+    if let Ok(mut stream) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        stream.recv().await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_sigterm() {
+    std::future::pending::<()>().await;
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_long(
     validators: u32,
     block_time_ms: u64,
     bind: SocketAddr,
-    genesis: Option<PathBuf>,
-    data_dir: Option<PathBuf>,
+    genesis: Option<&Path>,
+    data_dir: Option<&Path>,
     epoch_length: u64,
     max_block_txs: usize,
     p2p: P2pBackend,
@@ -551,6 +753,8 @@ async fn run_long(
     peers: Vec<String>,
     produce_blocks: bool,
     initial_delay_ms: u64,
+    disable_faucet: bool,
+    rpc_rate_limit: u32,
 ) -> Result<()> {
     info!(
         validators,
@@ -591,6 +795,8 @@ async fn run_long(
         node.mempool.clone(),
         "devnet",
         bind,
+        disable_faucet,
+        rpc_rate_limit,
         async move {
             let _ = shutdown_rx.await;
         },
@@ -628,13 +834,17 @@ async fn run_long(
                 height += 1;
             }
             _ = tokio::signal::ctrl_c() => {
-                info!("ctrl-c received, shutting down");
+                info!("SIGINT received, shutting down");
+                break;
+            }
+            _ = wait_for_sigterm() => {
+                info!("SIGTERM received, shutting down");
                 break;
             }
             block_gossip = block_stream.recv() => {
                 match block_gossip {
                     Ok(msg) => {
-                        match bincode::deserialize::<zekko_types::Block>(&msg.payload) {
+                        match verify_signed_gossip::<zekko_types::Block>(&msg.payload) {
                             Ok(block) => {
                                 let bh = block.header.height;
                                 match node.ledger.apply_block(&block) {
@@ -656,8 +866,8 @@ async fn run_long(
                                     }
                                 }
                             }
-                            Err(e) => {
-                                warn!(target = "zekko-node", "dropping malformed block gossip: {e}");
+                            Err(reason) => {
+                                warn!(target = "zekko-node", "dropping block gossip: {reason}");
                             }
                         }
                     }
@@ -688,7 +898,7 @@ async fn run_long(
             vote_gossip = vote_stream.recv() => {
                 match vote_gossip {
                     Ok(msg) => {
-                        match bincode::deserialize::<Vote>(&msg.payload) {
+                        match verify_signed_gossip::<Vote>(&msg.payload) {
                             Ok(vote) => {
                                 // Determine if it's a prevote or precommit based on context
                                 // For now, try both - the consensus engine will reject invalid ones
@@ -699,8 +909,8 @@ async fn run_long(
                                     }
                                 }
                             }
-                            Err(e) => {
-                                warn!(target = "zekko-node", "dropping malformed vote gossip: {e}");
+                            Err(reason) => {
+                                warn!(target = "zekko-node", "dropping vote gossip: {reason}");
                             }
                         }
                     }

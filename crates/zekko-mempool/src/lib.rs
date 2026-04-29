@@ -51,6 +51,10 @@ pub enum MempoolError {
     #[error("decrypted payload is not a valid tx: {0}")]
     BadTx(String),
 
+    /// Mempool has reached its capacity limit.
+    #[error("mempool is full")]
+    Full,
+
     /// Plain crypto error bubble-up.
     #[error("crypto error: {0}")]
     Crypto(#[from] zekko_crypto::CryptoError),
@@ -58,6 +62,9 @@ pub enum MempoolError {
 
 /// Identifier for an encrypted tx inside the mempool (BLAKE3 of the ciphertext).
 pub type EncryptedTxId = Hash;
+
+/// Hard cap on the number of pending transactions in the mempool.
+pub const MAX_MEMPOOL_TXS: usize = 10_000;
 
 /// A commitment to the ordering of a proposed block's transactions.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -154,10 +161,15 @@ impl InMemoryMempool {
 
 impl EncryptedMempool for InMemoryMempool {
     fn submit(&self, ct: Ciphertext) -> Result<EncryptedTxId, MempoolError> {
+        if self.pending.len() >= MAX_MEMPOOL_TXS {
+            return Err(MempoolError::Full);
+        }
         let id_bytes = bincode::serialize(&ct).map_err(|e| MempoolError::BadTx(e.to_string()))?;
         let id = Hash::of(&id_bytes);
-        self.pending.insert(id, ct);
-        debug!(target = "zekko-mempool", id = %id, "submitted ciphertext");
+        if !self.pending.contains_key(&id) {
+            self.pending.insert(id, ct);
+            debug!(target = "zekko-mempool", id = %id, "submitted ciphertext");
+        }
         Ok(id)
     }
 
@@ -297,9 +309,14 @@ impl InMemoryPlainMempool {
 
 impl PlaintextMempool for InMemoryPlainMempool {
     fn submit(&self, tx: Tx) -> Result<Hash, MempoolError> {
+        if self.pending.len() >= MAX_MEMPOOL_TXS {
+            return Err(MempoolError::Full);
+        }
         let id = tx.id();
-        self.pending.insert(id, tx);
-        debug!(target = "zekko-mempool", %id, "submitted plaintext tx");
+        if !self.pending.contains_key(&id) {
+            self.pending.insert(id, tx);
+            debug!(target = "zekko-mempool", %id, "submitted plaintext tx");
+        }
         Ok(id)
     }
 

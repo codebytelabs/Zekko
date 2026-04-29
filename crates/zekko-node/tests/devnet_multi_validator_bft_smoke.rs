@@ -6,10 +6,12 @@
 //! `InProcessNetwork` so we still exercise the block-gossip path and verify
 //! ledger convergence across nodes.
 
+mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
-use zekko_consensus::{genesis_validators, BftConsensus, Vote};
+use zekko_consensus::{genesis_validators, BftConsensus, FixedClock};
 use zekko_ledger::{InMemoryLedger, Ledger};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
@@ -18,16 +20,25 @@ use zekko_types::{Address, Hash};
 fn make_node(
     _validator_idx: usize,
     shared_validators: &[(Vec<u8>, u128)],
+    validator_seeds: &[u8],
     network: Arc<InProcessNetwork>,
 ) -> Node {
     let ledger = InMemoryLedger::new();
     let mempool = InMemoryPlainMempool::new();
     let validator_set = genesis_validators(shared_validators.to_vec());
-    let bft = Arc::new(BftConsensus::new(ledger.clone(), validator_set, None));
+    // Use FixedClock so all nodes produce identical block timestamps, ensuring
+    // identical block hashes when proposing the same content.
+    let bft = Arc::new(BftConsensus::with_clock(
+        ledger.clone(),
+        validator_set,
+        None,
+        None,
+        Arc::new(FixedClock(1_700_000_000_000)),
+    ));
     Node {
         ledger,
         mempool,
-        validator_entries: shared_validators.to_vec(),
+        validator_seeds: validator_seeds.to_vec(),
         bft,
         network,
         block_topic: Topic::new("blocks"),
@@ -39,7 +50,7 @@ fn make_node(
 struct Node {
     ledger: Arc<InMemoryLedger>,
     mempool: Arc<InMemoryPlainMempool>,
-    validator_entries: Vec<(Vec<u8>, u128)>,
+    validator_seeds: Vec<u8>,
     bft: Arc<BftConsensus>,
     network: Arc<InProcessNetwork>,
     block_topic: Topic,
@@ -84,26 +95,15 @@ async fn round(
 
     // 2. Inject prevotes + precommits for every validator into every node
     for node in nodes {
-        for validator_idx in 0..node.validator_entries.len() {
-            let voter = Address([validator_idx as u8 + 1; 32]);
-            let power = node.validator_entries[validator_idx].1 as u64;
+        for &seed in &node.validator_seeds {
+            let kp = common::test_kp(seed);
+            let round = node.bft.round();
+            let power = node.bft.validator_set().validators[node.validator_seeds.iter().position(|&s| s == seed).unwrap()].voting_power;
             node.bft
-                .register_prevote(Vote {
-                    height,
-                    round: node.bft.round(),
-                    block_hash: Some(block_hash),
-                    voter,
-                    voting_power: power,
-                })
+                .register_prevote(common::signed_vote(&kp, height, round, Some(block_hash), power, zekko_consensus::Step::Prevote))
                 .unwrap();
             node.bft
-                .register_precommit(Vote {
-                    height,
-                    round: node.bft.round(),
-                    block_hash: Some(block_hash),
-                    voter,
-                    voting_power: power,
-                })
+                .register_precommit(common::signed_vote(&kp, height, round, Some(block_hash), power, zekko_consensus::Step::Precommit))
                 .unwrap();
         }
     }
@@ -127,15 +127,16 @@ async fn round(
 #[tokio::test]
 async fn three_validator_bft_consensus_smoke() {
     let shared = vec![
-        (vec![1u8; 32], 100),
-        (vec![2u8; 32], 100),
-        (vec![3u8; 32], 100),
+        common::validator_entry(1, 100),
+        common::validator_entry(2, 100),
+        common::validator_entry(3, 100),
     ];
+    let validator_seeds = vec![1u8, 2, 3];
     let net = InProcessNetwork::new();
 
-    let node0 = make_node(0, &shared, net.clone());
-    let node1 = make_node(1, &shared, net.clone());
-    let node2 = make_node(2, &shared, net.clone());
+    let node0 = make_node(0, &shared, &validator_seeds, net.clone());
+    let node1 = make_node(1, &shared, &validator_seeds, net.clone());
+    let node2 = make_node(2, &shared, &validator_seeds, net.clone());
 
     let nodes = vec![node0, node1, node2];
     for node in nodes.clone() {
