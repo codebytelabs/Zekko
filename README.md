@@ -14,7 +14,7 @@
   <a href="./LICENSE-MIT"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
   <a href="./LICENSE-APACHE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg"></a>
   <a href="./rust-toolchain.toml"><img alt="Rust" src="https://img.shields.io/badge/rust-1.87%2B-orange.svg?logo=rust"></a>
-  <a href="./BENCHMARKS.md"><img alt="Benchmarks" src="https://img.shields.io/badge/benchmarks-163%20TPS-blueviolet.svg"></a>
+  <a href="./BENCHMARKS.md"><img alt="Benchmarks" src="https://img.shields.io/badge/benchmarks-%7E17%20TPS%20confirmed-blueviolet.svg"></a>
   <a href="#monetary-policy-at-a-glance"><img alt="Supply cap" src="https://img.shields.io/badge/supply-21T%20ZKO-critical.svg"></a>
 </p>
 
@@ -260,7 +260,7 @@ Full architecture → [`ARCHITECTURE.md`](./ARCHITECTURE.md) · Whitepapers → 
 
 ## Performance Targets
 
-| Metric              | Bitcoin | Ethereum | Zekko v1     | Zekko v2     |
+| Metric              | Bitcoin | Ethereum | Zekko target v1 | Zekko target v2 |
 | ------------------- | ------- | -------- | ------------ | ------------ |
 | L1 TPS              | 7       | 30       | **50,000**   | **100,000+** |
 | Finality            | ~60 min | ~12 s    | **1–2 s**    | **< 1 s**    |
@@ -282,7 +282,7 @@ Full architecture → [`ARCHITECTURE.md`](./ARCHITECTURE.md) · Whitepapers → 
 | **S2 — Plaintext mempool, `submit_tx`, block production v1** | ✅ Complete      |
 | **S3 — libp2p devnet (Noise + GossipSub + Kad + mDNS)**      | ✅ Complete      |
 | **S4 — Devnet UX**: explorer, browser wallet, faucet, Snap, Enkrypt provider, **fee model (subsidy + fees)** | ✅ Complete      |
-| S5 — BLS aggregation + persistent validator set              | 🚧 In progress  |
+| **S5 — BLS aggregation + persistent validator set**          | 🚧 In progress — building in public |
 | S6 — Encrypted mempool (real threshold DKG)                  | ⏳ Planned      |
 | Phase 2 — Incentivized public testnet                        | ⏳ 2026 Q4      |
 | Phase 3 — Mainnet genesis                                    | ⏳ 2027 Q2      |

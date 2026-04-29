@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased] — v0.4.0-dev (S4 — Devnet UX: explorer, wallets, fee model)
+## [Unreleased] — v0.4.0-dev
 
 ### Added
+
+## [0.3.0] — 2026-04-29 (S4 — Devnet UX: explorer, wallets, fee model, multinode libp2p)
+
+### Added
+- **Multi-node libp2p devnet** (`docker-compose.multinode.yml`) — 7-node stack (1 producer, 6 followers) with real cross-container GossipSub + mDNS mesh, `ZEKKO_LOG` telemetry, and chaos test script (`scripts/devnet-chaos.sh`).
+- **P2P backend wiring in `zekko-node`** — `--p2p inprocess|libp2p`, `--listen`, `--peer`, `--produce-blocks`, `--initial-delay-ms` CLI flags; libp2p swarm listens on configurable multiaddrs with bootstrap peer dialing and 300s idle-connection timeout for low-traffic GossipSub stability.
 - **Public-readiness files for open-sourcing.** `SECURITY.md` (responsible disclosure policy + scope), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `ROADMAP.md` (public-facing roadmap), `.github/ISSUE_TEMPLATE/{bug_report.yml, feature_request.yml, config.yml}`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, `.github/FUNDING.yml`.
 - **Supply-chain hygiene.** `deny.toml` (cargo-deny config: permissive licenses only, registry/source allowlist, duplicate detection) and `.cargo/audit.toml` (cargo-audit ignore list with per-advisory rationale and upgrade tracking).
 - **CI hardening.** New jobs: `cargo deny check bans licenses sources` (advisories handled separately by `cargo audit` due to upstream CVSS 4.0 parse bug in `cargo-deny 0.18.x`), `gitleaks` repository scan, and `cargo doc --workspace --no-deps -D warnings`. The existing `cargo audit` job is now a required gate (no longer `continue-on-error`).
