@@ -72,3 +72,10 @@ Zekko_MASTER.md
 *.private.md
 docs/internal/
 docs/Zekko conversation.md
+
+# Internal docs — not for public consumption
+docs/.comprehensive_review.md
+docs/.next_sprint_plan.md
+docs/.recommendations.md
+docs/STATUS.md
+docs/assets/logo/*.md
