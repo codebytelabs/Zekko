@@ -144,6 +144,7 @@ async fn run_swarm(
             libp2p::yamux::Config::default,
         )
         .expect("tcp transport")
+        .with_quic()
         .with_behaviour(|keypair| {
             let peer_id = keypair.public().to_peer_id();
             let gossipsub_config = libp2p::gossipsub::ConfigBuilder::default()
@@ -227,10 +228,13 @@ async fn run_swarm(
         })
         .build();
 
-    // Listen on each configured multiaddr; fall back to the legacy default
-    // (/ip4/0.0.0.0/tcp/0 — random port, all interfaces) when none supplied.
+    // Listen on each configured multiaddr; fall back to TCP + QUIC defaults
+    // when none supplied.
     let listens: Vec<String> = if cfg.listen.is_empty() {
-        vec!["/ip4/0.0.0.0/tcp/0".to_string()]
+        vec![
+            "/ip4/0.0.0.0/tcp/0".to_string(),
+            "/ip4/0.0.0.0/udp/0/quic-v1".to_string(),
+        ]
     } else {
         cfg.listen.clone()
     };
