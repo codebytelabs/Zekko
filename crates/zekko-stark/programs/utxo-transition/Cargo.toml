@@ -1,0 +1,42 @@
+[workspace]
+# Standalone workspace — *not* a member of the main Zekko workspace.
+# This keeps the heavy SP1 / RISC-V toolchain out of the default
+# `cargo check --workspace` path. Build it explicitly with:
+#
+#     ./scripts/build-sp1-elf.sh
+#
+# (or `cd crates/zekko-stark/programs/utxo-transition && cargo prove build`).
+
+[package]
+name        = "utxo-transition"
+description = "SP1 guest program: prove a Zekko UTXO state-transition statement."
+version     = "0.1.0"
+edition     = "2021"
+license     = "MIT OR Apache-2.0"
+authors     = ["The Zekko Contributors"]
+publish     = false
+
+[[bin]]
+name = "utxo-transition"
+path = "src/main.rs"
+
+[dependencies]
+# SP1 zkVM runtime — provides `entrypoint!` macro, `sp1_zkvm::io::*`, and
+# the std-shim required by guest programs. Must match the host SDK major
+# version (`sp1-sdk = "6"` → `sp1-zkvm = "6"`).
+sp1-zkvm = "6.0.0"
+
+# In-zkVM hashing. The standard `blake3` crate compiles to RISC-V via SP1's
+# patched toolchain; no `default-features = false` needed.
+blake3   = { version = "1", default-features = false }
+
+# Compact byte-slice helpers; pulled in transitively but pinned for repro.
+hex-literal = "0.4"
+
+[profile.release]
+# SP1 expects release builds: smaller ELF → faster proving, fewer cycles.
+opt-level    = 3
+lto          = true
+codegen-units = 1
+strip        = true
+panic        = "abort"

@@ -1038,6 +1038,98 @@ pub fn genesis_validators(entries: Vec<(Vec<u8>, u128)>) -> ValidatorSet {
 }
 
 // ---------------------------------------------------------------------------
+// Async proving (S2 — off the critical path)
+// ---------------------------------------------------------------------------
+
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+/// Offload STARK proving to a background thread so consensus never blocks.
+#[derive(Debug)]
+pub struct AsyncProver {
+    /// Handle to the background thread.
+    _handle: std::thread::JoinHandle<()>,
+    /// Send proving jobs to the worker.
+    tx: Sender<ProvingJob>,
+    /// Receive completed proofs.
+    rx: Receiver<ProvingResult>,
+}
+
+/// A proving job dispatched to the background thread.
+#[derive(Debug)]
+struct ProvingJob {
+    height: u64,
+    stmt: Statement,
+    witness: Witness,
+}
+
+/// Result of a background proving job.
+#[derive(Debug, Clone)]
+pub struct ProvingResult {
+    /// Block height this proof is for.
+    pub height: u64,
+    /// The generated proof (or error message).
+    pub proof: Result<zekko_types::Proof, String>,
+    /// Elapsed proving time in milliseconds.
+    pub elapsed_ms: u64,
+}
+
+impl AsyncProver {
+    /// Spawn a background prover thread wrapping the given prover.
+    pub fn spawn(prover: Arc<dyn Prover>) -> Self {
+        let (job_tx, job_rx): (Sender<ProvingJob>, Receiver<ProvingJob>) = channel();
+        let (res_tx, res_rx): (Sender<ProvingResult>, Receiver<ProvingResult>) = channel();
+
+        let handle = std::thread::spawn(move || {
+            while let Ok(job) = job_rx.recv() {
+                let start = std::time::Instant::now();
+                let proof = prover.prove(&job.stmt, &job.witness);
+                let elapsed_ms = start.elapsed().as_millis() as u64;
+                let result = match proof {
+                    Ok(p) => ProvingResult {
+                        height: job.height,
+                        proof: Ok(p),
+                        elapsed_ms,
+                    },
+                    Err(e) => ProvingResult {
+                        height: job.height,
+                        proof: Err(e.to_string()),
+                        elapsed_ms,
+                    },
+                };
+                // Best-effort: if the receiver is dropped, silently discard.
+                let _ = res_tx.send(result);
+            }
+        });
+
+        Self {
+            _handle: handle,
+            tx: job_tx,
+            rx: res_rx,
+        }
+    }
+
+    /// Queue a proving job for `height`.
+    pub fn queue(&self, height: u64, stmt: Statement, witness: Witness) {
+        let job = ProvingJob {
+            height,
+            stmt,
+            witness,
+        };
+        let _ = self.tx.send(job);
+    }
+
+    /// Try to receive a completed proof without blocking.
+    pub fn try_recv(&self) -> Option<ProvingResult> {
+        self.rx.try_recv().ok()
+    }
+
+    /// Blocking receive (use with timeout at the integration layer).
+    pub fn recv(&self) -> Result<ProvingResult, std::sync::mpsc::RecvError> {
+        self.rx.recv()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -2027,5 +2119,30 @@ mod tests {
     fn test_aggregate_vote_signatures_empty_fails() {
         let result = aggregate_vote_signatures(&[], &[], &[]);
         assert!(result.is_err());
+    }
+
+    // -----------------------------------------------------------------------
+    // Async prover tests (S2)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn async_prover_spawns_and_returns_proof() {
+        let prover = Arc::new(MockProver);
+        let async_p = AsyncProver::spawn(prover);
+
+        let stmt = Statement {
+            kind: "block.v1".into(),
+            public_inputs: b"height=1".to_vec(),
+        };
+        async_p.queue(1, stmt.clone(), Witness::default());
+
+        let res = async_p.recv().expect("should receive proof");
+        assert_eq!(res.height, 1);
+        assert!(res.proof.is_ok(), "proof generation failed: {:?}", res.proof);
+        let proof = res.proof.unwrap();
+        assert_eq!(proof.scheme, "mock-blake3");
+        // Verify the returned proof
+        let verifier = MockProver;
+        verifier.verify(&stmt, &proof).unwrap();
     }
 }

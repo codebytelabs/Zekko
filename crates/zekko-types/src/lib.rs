@@ -429,6 +429,20 @@ pub struct Proof {
     pub bytes: Vec<u8>,
 }
 
+/// Recursive epoch proof: aggregates N block proofs into one.
+/// Produced by the Plonky3 aggregator (S3).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct EpochProof {
+    /// Start block height (inclusive).
+    pub start_height: u64,
+    /// End block height (inclusive).
+    pub end_height: u64,
+    /// Merkle root of the block proofs included.
+    pub root: Hash,
+    /// The aggregated STARK proof.
+    pub proof: Proof,
+}
+
 /// Execution receipt for a contract call. Produced by `zekko-zkvm` and included
 /// in the block's state transition.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
