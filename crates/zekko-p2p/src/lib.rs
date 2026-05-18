@@ -183,6 +183,10 @@ impl Network for InProcessNetwork {
 #[cfg(feature = "libp2p-backend")]
 pub mod libp2p_backend;
 
+// S10 — Turbine block propagation
+pub mod fec;
+pub mod turbine;
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------

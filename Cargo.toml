@@ -91,6 +91,9 @@ winterfell       = "0.9"
 pqcrypto-dilithium = "0.5"
 pqcrypto-traits    = "0.3"
 
+# Block propagation (S10 — Reed-Solomon erasure coding)
+reed-solomon-erasure = "6"
+
 # HTTP / RPC
 axum             = { version = "0.7", features = ["macros"] }
 tower            = { version = "0.5", features = ["util"] }
