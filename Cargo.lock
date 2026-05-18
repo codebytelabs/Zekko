@@ -8897,6 +8897,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "zekko-light-client"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "blake3",
+ "proptest",
+ "serde",
+ "thiserror 1.0.69",
+ "tracing",
+ "zekko-types",
+]
+
+[[package]]
 name = "zekko-mempool"
 version = "0.1.0"
 dependencies = [
