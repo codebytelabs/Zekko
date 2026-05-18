@@ -187,6 +187,28 @@ fn verify_input_signature(
             // Hybrid signatures not compiled in; reject.
             Err(())
         }
+        #[cfg(feature = "post-quantum")]
+        SignatureVersion::DilithiumOnly => {
+            // Dilithium-only: pubkey = 1952 bytes Dilithium-3 pk
+            if input.pubkey.len() != 1952 {
+                return Err(());
+            }
+            if Address::from_pubkey(&input.pubkey) != *expected_owner {
+                return Err(());
+            }
+            // Signature encoding: [0x03, dil_sig...]
+            if input.signature.len() < 2 {
+                return Err(());
+            }
+            let dil_sig_bytes = &input.signature[1..];
+            let dil_pk = zekko_crypto::dilithium::PublicKey::from_bytes(&input.pubkey).map_err(|_| ())?;
+            let dil_sig = zekko_crypto::dilithium::Signature::from_bytes(dil_sig_bytes).map_err(|_| ())?;
+            dil_pk.verify(msg, &dil_sig).map_err(|_| ())
+        }
+        #[cfg(not(feature = "post-quantum"))]
+        SignatureVersion::DilithiumOnly => {
+            Err(())
+        }
     }
 }
 
@@ -2294,6 +2316,100 @@ mod tests {
         ed_bytes[0] ^= 0xFF;
         full_sig.extend_from_slice(&ed_bytes);
         full_sig.extend_from_slice(&sig.dil.to_bytes());
+        transfer.inputs[0].signature = full_sig;
+
+        let block = wrap_block(0, vec![cb, transfer]);
+        let err = ledger.apply_block(&block).unwrap_err();
+        assert!(matches!(err, LedgerError::InvalidSignature { .. }));
+    }
+
+    #[cfg(feature = "post-quantum")]
+    #[test]
+    fn dilithium_only_transfer_is_accepted() {
+        use zekko_crypto::dilithium::Keypair as DilKeypair;
+
+        let ledger = InMemoryLedger::new();
+        let dil_kp = DilKeypair::generate();
+        let addr = Address::from_pubkey(&dil_kp.verifying().to_bytes());
+
+        let fee = Amount::from_zek(10);
+        let cb = coinbase_tx(0, GENESIS_REWARD_ZEK + fee.0, addr);
+        let cb_id = cb.id();
+
+        let mut transfer = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: cb_id,
+                prev_idx: 0,
+                pubkey: vec![],
+                signature: vec![],
+            }],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(GENESIS_REWARD_ZEK),
+                owner: addr,
+            }],
+            fee,
+            valid_until: 1_000,
+        };
+
+        let dil_pk = dil_kp.verifying().to_bytes();
+        transfer.inputs[0].pubkey = dil_pk;
+
+        let hash = transfer.signing_hash();
+        let sig = dil_kp.sign(&hash.0);
+        let mut full_sig = Vec::with_capacity(1 + sig.to_bytes().len());
+        full_sig.push(0x03); // DilithiumOnly version prefix
+        full_sig.extend_from_slice(&sig.to_bytes());
+        transfer.inputs[0].signature = full_sig;
+
+        let block = wrap_block(0, vec![cb, transfer]);
+        let root = ledger.apply_block(&block).unwrap();
+        assert_ne!(root, Hash::ZERO);
+    }
+
+    #[cfg(feature = "post-quantum")]
+    #[test]
+    fn dilithium_only_rejects_tampered_sig() {
+        use zekko_crypto::dilithium::Keypair as DilKeypair;
+
+        let ledger = InMemoryLedger::new();
+        let dil_kp = DilKeypair::generate();
+        let addr = Address::from_pubkey(&dil_kp.verifying().to_bytes());
+
+        let fee = Amount::from_zek(10);
+        let cb = coinbase_tx(0, GENESIS_REWARD_ZEK + fee.0, addr);
+        let cb_id = cb.id();
+
+        let mut transfer = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: cb_id,
+                prev_idx: 0,
+                pubkey: vec![],
+                signature: vec![],
+            }],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(GENESIS_REWARD_ZEK),
+                owner: addr,
+            }],
+            fee,
+            valid_until: 1_000,
+        };
+
+        let dil_pk = dil_kp.verifying().to_bytes();
+        transfer.inputs[0].pubkey = dil_pk;
+
+        let hash = transfer.signing_hash();
+        let sig = dil_kp.sign(&hash.0);
+        let mut full_sig = Vec::with_capacity(1 + sig.to_bytes().len());
+        full_sig.push(0x03);
+
+        // Tamper with the signature
+        let mut sig_bytes = sig.to_bytes();
+        sig_bytes[0] ^= 0xFF;
+        full_sig.extend_from_slice(&sig_bytes);
         transfer.inputs[0].signature = full_sig;
 
         let block = wrap_block(0, vec![cb, transfer]);

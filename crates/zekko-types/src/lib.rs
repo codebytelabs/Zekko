@@ -217,6 +217,7 @@ pub type TxId = Hash;
 ///
 /// - `Ed25519` (0x01): 64-byte Ed25519 signature. Default for backward compatibility.
 /// - `Hybrid` (0x02): 64-byte Ed25519 + Dilithium-3 signature (~3293 bytes).
+/// - `DilithiumOnly` (0x03): Dilithium-3 signature only (~3293 bytes). S5 default for new wallets.
 ///
 /// Encoded on the wire as a 1-byte prefix followed by the signature payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
@@ -226,6 +227,8 @@ pub enum SignatureVersion {
     Ed25519 = 0x01,
     /// Hybrid Ed25519 + Dilithium-3.
     Hybrid = 0x02,
+    /// Dilithium-3 only. Smaller block size than Hybrid, full PQ protection.
+    DilithiumOnly = 0x03,
 }
 
 impl SignatureVersion {
@@ -233,6 +236,7 @@ impl SignatureVersion {
     pub fn from_byte(b: u8) -> Self {
         match b {
             0x02 => Self::Hybrid,
+            0x03 => Self::DilithiumOnly,
             _ => Self::Ed25519,
         }
     }
@@ -266,14 +270,15 @@ pub struct TxIn {
 impl TxIn {
     /// Detect the signature scheme from the encoding of `self.signature`.
     ///
-    /// Returns `Hybrid` only if the first byte is 0x02 and the length is sufficient
+    /// Returns `Hybrid` if the first byte is 0x02 and the length is sufficient
     /// for both Ed25519 (64 bytes) and a Dilithium-3 signature (> 64 bytes).
+    /// Returns `DilithiumOnly` if the first byte is 0x03.
     /// Otherwise returns `Ed25519` for backward compatibility.
     pub fn signature_version(&self) -> SignatureVersion {
-        if self.signature.first() == Some(&0x02) && self.signature.len() > 64 {
-            SignatureVersion::Hybrid
-        } else {
-            SignatureVersion::Ed25519
+        match self.signature.first() {
+            Some(&0x02) if self.signature.len() > 64 => SignatureVersion::Hybrid,
+            Some(&0x03) => SignatureVersion::DilithiumOnly,
+            _ => SignatureVersion::Ed25519,
         }
     }
 }

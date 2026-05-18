@@ -359,6 +359,39 @@ where
                     input_index: in_idx,
                 });
             }
+            #[cfg(feature = "post-quantum")]
+            zekko_types::SignatureVersion::DilithiumOnly => {
+                if input.pubkey.len() != 1952 || input.signature.len() < 2 {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
+                let dil_sig_bytes = &input.signature[1..];
+                let dil_pk = zekko_crypto::dilithium::PublicKey::from_bytes(&input.pubkey)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                let dil_sig = zekko_crypto::dilithium::Signature::from_bytes(dil_sig_bytes)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                if dil_pk.verify(&signing_hash.0, &dil_sig).is_err() {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
+            }
+            #[cfg(not(feature = "post-quantum"))]
+            zekko_types::SignatureVersion::DilithiumOnly => {
+                return Err(LedgerError::InvalidSignature {
+                    tx_id: tx.id(),
+                    input_index: in_idx,
+                });
+            }
         }
 
         // Live UTXO lookup (may be missing for intra-block spends)
