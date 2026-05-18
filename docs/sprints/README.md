@@ -26,7 +26,7 @@ This folder holds **completion reports** for each grand-plan sprint. The authori
 | S9 | zkVM Smart Contracts v1 | [spec](../GRAND_PLAN.md#s9--zkvm-smart-contracts-v1) | — | ⚪ |
 | S10 | Turbine-Style Block Propagation | [spec](../GRAND_PLAN.md#s10--turbine-style-block-propagation) | [report](S10-completion.md) | ✅ Merged |
 | S11 | QUIC Transport | [spec](../GRAND_PLAN.md#s11--quic-transport) | [report](S11-completion.md) | ✅ Merged |
-| S12 | Performance Pass 2 (10K+ TPS) | [spec](../GRAND_PLAN.md#s12--performance-pass-2-10k-tps) | — | ⚪ |
+| S12 | Performance Pass 2 (10K+ TPS) | [spec](../GRAND_PLAN.md#s12--performance-pass-2-10k-tps) | [report](S12-completion.md) | ✅ Merged |
 | S13 | Light Client + Cross-Chain Bridges | [spec](../GRAND_PLAN.md#s13--light-client--cross-chain-bridges) | — | ⚪ |
 | S14 | Mobile SDK + Hardware Wallets | [spec](../GRAND_PLAN.md#s14--mobile-sdk--hardware-wallets) | — | ⚪ |
 | S15 | Public Testnet (6-month soak) | [spec](../GRAND_PLAN.md#s15--public-testnet-6-month-soak) | — | ⚪ |

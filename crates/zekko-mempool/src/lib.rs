@@ -24,6 +24,9 @@ use tracing::debug;
 use zekko_crypto::threshold::{Ciphertext, Committee, DecryptionShare, InMemoryCommittee};
 use zekko_types::{Hash, Tx};
 
+// S12 — Gulf-Stream-style leader-forwarding mempool
+pub mod gulf_stream;
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------

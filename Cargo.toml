@@ -122,7 +122,7 @@ zekko-sdk             = { path = "crates/zekko-sdk",             version = "0.1.
 # -----------------------------------------------------------------------------
 [profile.release]
 opt-level        = 3
-lto              = "thin"
+lto              = "fat"
 codegen-units    = 1
 debug            = false
 strip            = "symbols"

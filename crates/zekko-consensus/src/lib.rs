@@ -32,6 +32,9 @@ use zekko_crypto::{
     CryptoError,
 };
 
+// S12 — Pipelined consensus stages
+pub mod pipeline;
+
 // ---------------------------------------------------------------------------
 // BLS Signature Aggregation Helpers (feature-gated)
 // ---------------------------------------------------------------------------
