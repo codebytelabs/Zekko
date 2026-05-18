@@ -18,7 +18,7 @@ This folder holds **completion reports** for each grand-plan sprint. The authori
 | S1 | Parallel Transaction Execution | [spec](../GRAND_PLAN.md#s1--parallel-transaction-execution) | [report](S1-completion.md) | ✅ Merged |
 | S2 | Real SP1 STARK Integration | [spec](../GRAND_PLAN.md#s2--real-sp1-stark-integration) | — | ⚪ |
 | S3 | Plonky3 Migration + Recursive Aggregation | [spec](../GRAND_PLAN.md#s3--plonky3-migration--recursive-aggregation) | — | ⚪ |
-| S4 | Post-Quantum Signatures (Phase 1: Hybrid) | [spec](../GRAND_PLAN.md#s4--post-quantum-signatures-phase-1-hybrid) | — | ⚪ |
+| S4 | Post-Quantum Signatures (Phase 1: Hybrid) | [spec](../GRAND_PLAN.md#s4--post-quantum-signatures-phase-1-hybrid) | [report](S4-completion.md) | ✅ Merged |
 | S5 | Post-Quantum Signatures (Phase 2: Native) | [spec](../GRAND_PLAN.md#s5--post-quantum-signatures-phase-2-native) | — | ⚪ |
 | S6 | Real Threshold Encryption (BLS-DKG) | [spec](../GRAND_PLAN.md#s6--real-threshold-encryption-bls-dkg) | — | ⚪ |
 | S7 | Shielded Transactions v1 | [spec](../GRAND_PLAN.md#s7--shielded-transactions-v1-better-than-zcash) | — | ⚪ |

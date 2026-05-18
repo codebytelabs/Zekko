@@ -213,6 +213,36 @@ impl Amount {
 /// Identifier for a transaction — BLAKE3(bincode(tx)).
 pub type TxId = Hash;
 
+/// Signature scheme version for transaction inputs.
+///
+/// - `Ed25519` (0x01): 64-byte Ed25519 signature. Default for backward compatibility.
+/// - `Hybrid` (0x02): 64-byte Ed25519 + Dilithium-3 signature (~3293 bytes).
+///
+/// Encoded on the wire as a 1-byte prefix followed by the signature payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
+pub enum SignatureVersion {
+    /// Ed25519-only (64-byte signature).
+    #[default]
+    Ed25519 = 0x01,
+    /// Hybrid Ed25519 + Dilithium-3.
+    Hybrid = 0x02,
+}
+
+impl SignatureVersion {
+    /// Parse from a raw byte. Returns `Ed25519` for unknown values (backward compatible).
+    pub fn from_byte(b: u8) -> Self {
+        match b {
+            0x02 => Self::Hybrid,
+            _ => Self::Ed25519,
+        }
+    }
+
+    /// Encode to the wire byte.
+    pub fn to_byte(self) -> u8 {
+        self as u8
+    }
+}
+
 /// Transaction input: references a previous UTXO by tx hash + output index.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TxIn {
@@ -221,9 +251,31 @@ pub struct TxIn {
     /// Index of the output in that prior tx.
     pub prev_idx: u32,
     /// Public key of the spender, used to verify the signature.
+    ///
+    /// For `Hybrid` signatures this is the Ed25519 public key (32 bytes).
+    /// The Dilithium public key is carried separately in the signature payload.
     pub pubkey: Vec<u8>,
-    /// Signature authorizing the spend (opaque bytes; scheme declared per network).
+    /// Signature authorizing the spend.
+    ///
+    /// Encoding:
+    /// - `Ed25519` (default): raw 64-byte Ed25519 signature (backward compatible).
+    /// - `Hybrid`: 1-byte version prefix (0x02) + 64-byte Ed25519 sig + Dilithium-3 sig.
     pub signature: Vec<u8>,
+}
+
+impl TxIn {
+    /// Detect the signature scheme from the encoding of `self.signature`.
+    ///
+    /// Returns `Hybrid` only if the first byte is 0x02 and the length is sufficient
+    /// for both Ed25519 (64 bytes) and a Dilithium-3 signature (> 64 bytes).
+    /// Otherwise returns `Ed25519` for backward compatibility.
+    pub fn signature_version(&self) -> SignatureVersion {
+        if self.signature.first() == Some(&0x02) && self.signature.len() > 64 {
+            SignatureVersion::Hybrid
+        } else {
+            SignatureVersion::Ed25519
+        }
+    }
 }
 
 /// Transaction output: value locked to an address.

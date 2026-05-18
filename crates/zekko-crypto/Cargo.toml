@@ -29,9 +29,14 @@ hex            = { workspace = true }
 # Optional: real BLS signatures via blst (heavy, feature-gated).
 blst           = { workspace = true, optional = true }
 
+# Optional: post-quantum signatures (Dilithium — heavy, feature-gated).
+pqcrypto-dilithium = { workspace = true, optional = true }
+pqcrypto-traits    = { workspace = true, optional = true }
+
 [features]
 default = []
 bls     = ["dep:blst"]
+post-quantum = ["dep:pqcrypto-dilithium", "dep:pqcrypto-traits"]
 
 [dev-dependencies]
 proptest = { workspace = true }

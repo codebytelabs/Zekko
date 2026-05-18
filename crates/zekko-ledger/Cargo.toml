@@ -30,4 +30,6 @@ hex           = { workspace = true }
 proptest = { workspace = true }
 
 [features]
+default = []
 persistent = ["redb"]
+post-quantum = ["zekko-crypto/post-quantum"]

@@ -286,24 +286,79 @@ where
         };
         inputs.push(u);
 
-        // Signature verification (always required)
-        let pubkey = zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey).map_err(|_| {
-            LedgerError::InvalidSignature {
-                tx_id: tx.id(),
-                input_index: in_idx,
+        // Signature verification — Ed25519 or Hybrid (S4 post-quantum)
+        match input.signature_version() {
+            zekko_types::SignatureVersion::Ed25519 => {
+                let pk = zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                let sig = zekko_crypto::signing::Signatur::from_bytes(&input.signature)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                if pk.verify(&signing_hash.0, &sig).is_err() {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
             }
-        })?;
-        let sig = zekko_crypto::signing::Signatur::from_bytes(&input.signature).map_err(|_| {
-            LedgerError::InvalidSignature {
-                tx_id: tx.id(),
-                input_index: in_idx,
+            #[cfg(feature = "post-quantum")]
+            zekko_types::SignatureVersion::Hybrid => {
+                if input.pubkey.len() != 32 + 1952 || input.signature.len() < 1 + 64 {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
+                let (ed_pk_bytes, dil_pk_bytes) = input.pubkey.split_at(32);
+                let ed_sig_bytes = &input.signature[1..1 + 64];
+                let dil_sig_bytes = &input.signature[1 + 64..];
+
+                let ed_pk = zekko_crypto::signing::PublicKey::from_bytes(ed_pk_bytes)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                let ed_sig = zekko_crypto::signing::Signatur::from_bytes(ed_sig_bytes)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                if ed_pk.verify(&signing_hash.0, &ed_sig).is_err() {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
+
+                let dil_pk = zekko_crypto::dilithium::PublicKey::from_bytes(dil_pk_bytes)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                let dil_sig = zekko_crypto::dilithium::Signature::from_bytes(dil_sig_bytes)
+                    .map_err(|_| LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    })?;
+                if dil_pk.verify(&signing_hash.0, &dil_sig).is_err() {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
             }
-        })?;
-        if pubkey.verify(&signing_hash.0, &sig).is_err() {
-            return Err(LedgerError::InvalidSignature {
-                tx_id: tx.id(),
-                input_index: in_idx,
-            });
+            #[cfg(not(feature = "post-quantum"))]
+            zekko_types::SignatureVersion::Hybrid => {
+                return Err(LedgerError::InvalidSignature {
+                    tx_id: tx.id(),
+                    input_index: in_idx,
+                });
+            }
         }
 
         // Live UTXO lookup (may be missing for intra-block spends)
@@ -454,20 +509,18 @@ impl TxConflictGraph {
     }
 
     pub fn topological_order(&self) -> Option<Vec<usize>> {
-        let mut in_degree = vec![0usize; self.num_txs];
-        for deps in &self.dependencies {
-            for &d in deps {
-                in_degree[d] += 1;
-            }
-        }
-        let mut queue: VecDeque<usize> = (0..self.num_txs).filter(|&i| in_degree[i] == 0).collect();
+        let mut in_degree: Vec<usize> = self.dependencies.iter().map(|d| d.len()).collect();
+        let mut queue: VecDeque<usize> =
+            (0..self.num_txs).filter(|&i| in_degree[i] == 0).collect();
         let mut order = Vec::with_capacity(self.num_txs);
         while let Some(u) = queue.pop_front() {
             order.push(u);
-            for &v in &self.dependencies[u] {
-                in_degree[v] -= 1;
-                if in_degree[v] == 0 {
-                    queue.push_back(v);
+            for v in 0..self.num_txs {
+                if self.dependencies[v].contains(&u) {
+                    in_degree[v] -= 1;
+                    if in_degree[v] == 0 {
+                        queue.push_back(v);
+                    }
                 }
             }
         }

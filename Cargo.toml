@@ -87,6 +87,10 @@ wasmtime         = "24"
 blst             = "0.3"
 winterfell       = "0.9"
 
+# Post-quantum crypto (S4 — feature-gated to keep default builds fast)
+pqcrypto-dilithium = "0.5"
+pqcrypto-traits    = "0.3"
+
 # HTTP / RPC
 axum             = { version = "0.7", features = ["macros"] }
 tower            = { version = "0.5", features = ["util"] }

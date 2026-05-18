@@ -125,6 +125,72 @@ pub enum LedgerError {
 }
 
 // ---------------------------------------------------------------------------
+// Signature verification helper (S4 — post-quantum hybrid support)
+// ---------------------------------------------------------------------------
+
+use zekko_types::{SignatureVersion, TxIn};
+
+/// Verify a transaction input signature against the spending message.
+///
+/// Supports two schemes:
+/// - **Ed25519** (v1): `pubkey` = 32 bytes Ed25519 pk, `signature` = 64 bytes Ed25519 sig.
+/// - **Hybrid** (v2, S4): `pubkey` = 32 bytes Ed25519 pk + 1952 bytes Dilithium-3 pk,
+///   `signature` = `[0x02, 64 bytes Ed25519 sig, Dilithium-3 sig]`.
+fn verify_input_signature(
+    input: &TxIn,
+    msg: &[u8],
+    expected_owner: &Address,
+) -> Result<(), ()> {
+    match input.signature_version() {
+        SignatureVersion::Ed25519 => {
+            if Address::from_pubkey(&input.pubkey) != *expected_owner {
+                return Err(());
+            }
+            let pk = zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey).map_err(|_| ())?;
+            let sig = zekko_crypto::signing::Signatur::from_bytes(&input.signature).map_err(|_| ())?;
+            pk.verify(msg, &sig).map_err(|_| ())
+        }
+        #[cfg(feature = "post-quantum")]
+        SignatureVersion::Hybrid => {
+            // Hybrid: pubkey = ed_pk (32) || dil_pk (1952)
+            if input.pubkey.len() != 32 + 1952 {
+                return Err(());
+            }
+            if Address::from_pubkey(&input.pubkey) != *expected_owner {
+                return Err(());
+            }
+            let (ed_pk_bytes, dil_pk_bytes) = input.pubkey.split_at(32);
+
+            // Parse Dilithium public key
+            let _dil_pk = zekko_crypto::dilithium::PublicKey::from_bytes(dil_pk_bytes).map_err(|_| ())?;
+
+            // Signature encoding: [0x02, 64 bytes ed_sig, dil_sig...]
+            if input.signature.len() < 1 + 64 {
+                return Err(());
+            }
+            let ed_sig_bytes = &input.signature[1..1 + 64];
+            let dil_sig_bytes = &input.signature[1 + 64..];
+
+            // Verify Ed25519 part
+            let ed_pk = zekko_crypto::signing::PublicKey::from_bytes(ed_pk_bytes).map_err(|_| ())?;
+            let ed_sig = zekko_crypto::signing::Signatur::from_bytes(ed_sig_bytes).map_err(|_| ())?;
+            ed_pk.verify(msg, &ed_sig).map_err(|_| ())?;
+
+            // Verify Dilithium-3 part
+            let dil_sig = zekko_crypto::dilithium::Signature::from_bytes(dil_sig_bytes).map_err(|_| ())?;
+            _dil_pk.verify(msg, &dil_sig).map_err(|_| ())?;
+
+            Ok(())
+        }
+        #[cfg(not(feature = "post-quantum"))]
+        SignatureVersion::Hybrid => {
+            // Hybrid signatures not compiled in; reject.
+            Err(())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Monetary policy helpers
 // ---------------------------------------------------------------------------
 
@@ -598,28 +664,9 @@ fn validate_and_delta(
             });
             let entry = entry.ok_or(LedgerError::UnknownUtxo(u))?;
 
-            if zekko_types::Address::from_pubkey(&input.pubkey) != entry.owner {
-                return Err(LedgerError::InvalidSignature {
-                    tx_id: tx.id(),
-                    input_index: in_idx,
-                });
-            }
-
-            let pubkey =
-                zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey).map_err(|_| {
-                    LedgerError::InvalidSignature {
-                        tx_id: tx.id(),
-                        input_index: in_idx,
-                    }
-                })?;
-            let sig =
-                zekko_crypto::signing::Signatur::from_bytes(&input.signature).map_err(|_| {
-                    LedgerError::InvalidSignature {
-                        tx_id: tx.id(),
-                        input_index: in_idx,
-                    }
-                })?;
-            if pubkey.verify(&signing_hash.0, &sig).is_err() {
+            // Verify signature — Ed25519-only or Hybrid (Ed25519 + Dilithium-3).
+            // S4: Post-quantum hybrid signatures are compiled behind `post-quantum` feature.
+            if let Err(e) = verify_input_signature(input, &signing_hash.0, &entry.owner) {
                 return Err(LedgerError::InvalidSignature {
                     tx_id: tx.id(),
                     input_index: in_idx,
@@ -2139,6 +2186,119 @@ mod tests {
             let computed = total + reward;
             prop_assert_eq!(ok, computed <= MAX_SUPPLY_ZEK);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // S4 — Post-Quantum Hybrid Signature Tests (compiled with post-quantum feature)
+    // -----------------------------------------------------------------------
+
+    #[cfg(feature = "post-quantum")]
+    #[test]
+    fn hybrid_signature_transfer_is_accepted() {
+        use zekko_crypto::hybrid::{Keypair as HybridKeypair, Signature as HybridSignature};
+
+        let ledger = InMemoryLedger::new();
+        let hybrid_kp = HybridKeypair::generate();
+        let addr = hybrid_kp.address();
+
+        // Coinbase to hybrid address (reward must include fee for valid_until > 0)
+        let fee = Amount::from_zek(10);
+        let cb = coinbase_tx(0, GENESIS_REWARD_ZEK + fee.0, addr);
+        let cb_id = cb.id();
+
+        // Build a transfer spending the coinbase with a hybrid signature
+        let mut transfer = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: cb_id,
+                prev_idx: 0,
+                pubkey: vec![],   // will fill: ed_pk || dil_pk
+                signature: vec![], // will fill: 0x02 || ed_sig || dil_sig
+            }],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(GENESIS_REWARD_ZEK),
+                owner: addr,
+            }],
+            fee,
+            valid_until: 1_000,
+        };
+
+        // pubkey = ed_pk (32) || dil_pk (1952)
+        let ed_pk = hybrid_kp.ed25519_pk();
+        let dil_pk = hybrid_kp.dilithium_pk();
+        let mut full_pk = Vec::with_capacity(32 + 1952);
+        full_pk.extend_from_slice(&ed_pk);
+        full_pk.extend_from_slice(&dil_pk);
+        transfer.inputs[0].pubkey = full_pk;
+
+        // Sign
+        let hash = transfer.signing_hash();
+        let sig = hybrid_kp.sign(&hash.0);
+        let mut full_sig = Vec::with_capacity(1 + 64 + sig.dil.to_bytes().len());
+        full_sig.push(0x02); // Hybrid version prefix
+        full_sig.extend_from_slice(&sig.ed.to_bytes());
+        full_sig.extend_from_slice(&sig.dil.to_bytes());
+        transfer.inputs[0].signature = full_sig;
+
+        let block = wrap_block(0, vec![cb, transfer]);
+        let root = ledger.apply_block(&block).unwrap();
+        assert_ne!(root, Hash::ZERO);
+    }
+
+    #[cfg(feature = "post-quantum")]
+    #[test]
+    fn hybrid_signature_rejects_tampered_ed_portion() {
+        use zekko_crypto::hybrid::Keypair as HybridKeypair;
+        use zekko_crypto::signing::Signatur as EdSignatur;
+
+        let ledger = InMemoryLedger::new();
+        let hybrid_kp = HybridKeypair::generate();
+        let addr = hybrid_kp.address();
+
+        let fee = Amount::from_zek(10);
+        let cb = coinbase_tx(0, GENESIS_REWARD_ZEK + fee.0, addr);
+        let cb_id = cb.id();
+
+        let mut transfer = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: cb_id,
+                prev_idx: 0,
+                pubkey: vec![],
+                signature: vec![],
+            }],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(GENESIS_REWARD_ZEK),
+                owner: addr,
+            }],
+            fee,
+            valid_until: 1_000,
+        };
+
+        let ed_pk = hybrid_kp.ed25519_pk();
+        let dil_pk = hybrid_kp.dilithium_pk();
+        let mut full_pk = Vec::with_capacity(32 + 1952);
+        full_pk.extend_from_slice(&ed_pk);
+        full_pk.extend_from_slice(&dil_pk);
+        transfer.inputs[0].pubkey = full_pk;
+
+        let hash = transfer.signing_hash();
+        let sig = hybrid_kp.sign(&hash.0);
+        let mut full_sig = Vec::with_capacity(1 + 64 + sig.dil.to_bytes().len());
+        full_sig.push(0x02);
+
+        // Corrupt the Ed25519 portion
+        let mut ed_bytes = sig.ed.to_bytes();
+        ed_bytes[0] ^= 0xFF;
+        full_sig.extend_from_slice(&ed_bytes);
+        full_sig.extend_from_slice(&sig.dil.to_bytes());
+        transfer.inputs[0].signature = full_sig;
+
+        let block = wrap_block(0, vec![cb, transfer]);
+        let err = ledger.apply_block(&block).unwrap_err();
+        assert!(matches!(err, LedgerError::InvalidSignature { .. }));
     }
 }
 

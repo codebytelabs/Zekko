@@ -19,6 +19,12 @@ pub mod threshold;
 #[cfg(feature = "bls")]
 pub mod bls;
 
+#[cfg(feature = "post-quantum")]
+pub mod dilithium;
+
+#[cfg(feature = "post-quantum")]
+pub mod hybrid;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
