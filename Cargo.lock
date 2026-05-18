@@ -8772,6 +8772,7 @@ dependencies = [
  "hex",
  "parking_lot",
  "proptest",
+ "rayon",
  "redb",
  "serde",
  "thiserror 1.0.69",

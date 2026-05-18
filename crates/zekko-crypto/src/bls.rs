@@ -92,19 +92,21 @@ impl BlsSignature {
     /// Returns an error if the slice is empty.
     pub fn aggregate(signatures: &[BlsSignature]) -> Result<Self, CryptoError> {
         if signatures.is_empty() {
-            return Err(CryptoError::Signing("cannot aggregate empty signature list".into()));
+            return Err(CryptoError::Signing(
+                "cannot aggregate empty signature list".into(),
+            ));
         }
 
         // blst uses AggregateSignature for aggregation
         use blst::min_pk::AggregateSignature;
         let sig_refs: Vec<&Signature> = signatures.iter().map(|s| &s.inner).collect();
-        
+
         let mut agg = AggregateSignature::from_signature(&sig_refs[0]);
         for sig in sig_refs.iter().skip(1) {
             agg.add_signature(sig, false)
                 .map_err(|e| CryptoError::Signing(format!("aggregate failed: {e:?}")))?;
         }
-        
+
         let final_sig = Signature::from_aggregate(&agg);
         Ok(Self { inner: final_sig })
     }
@@ -117,23 +119,25 @@ impl BlsSignature {
         aggregated_sig: &BlsSignature,
     ) -> Result<(), CryptoError> {
         if pks.is_empty() {
-            return Err(CryptoError::Signing("cannot verify with empty public key list".into()));
+            return Err(CryptoError::Signing(
+                "cannot verify with empty public key list".into(),
+            ));
         }
         if msgs.is_empty() {
-            return Err(CryptoError::Signing("cannot verify with empty message list".into()));
+            return Err(CryptoError::Signing(
+                "cannot verify with empty message list".into(),
+            ));
         }
         if msgs.len() != pks.len() {
-            return Err(CryptoError::Signing("messages and public keys must have same length".into()));
+            return Err(CryptoError::Signing(
+                "messages and public keys must have same length".into(),
+            ));
         }
 
         let pk_refs: Vec<&PublicKey> = pks.iter().map(|pk| &pk.inner).collect();
-        let err = aggregated_sig.inner.aggregate_verify(
-            true,
-            msgs,
-            DST,
-            &pk_refs,
-            true,
-        );
+        let err = aggregated_sig
+            .inner
+            .aggregate_verify(true, msgs, DST, &pk_refs, true);
 
         if err == BLST_ERROR::BLST_SUCCESS {
             Ok(())

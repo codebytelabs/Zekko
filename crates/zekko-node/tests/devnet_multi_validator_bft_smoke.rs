@@ -98,12 +98,31 @@ async fn round(
         for &seed in &node.validator_seeds {
             let kp = common::test_kp(seed);
             let round = node.bft.round();
-            let power = node.bft.validator_set().validators[node.validator_seeds.iter().position(|&s| s == seed).unwrap()].voting_power;
+            let power = node.bft.validator_set().validators[node
+                .validator_seeds
+                .iter()
+                .position(|&s| s == seed)
+                .unwrap()]
+            .voting_power;
             node.bft
-                .register_prevote(common::signed_vote(&kp, height, round, Some(block_hash), power, zekko_consensus::Step::Prevote))
+                .register_prevote(common::signed_vote(
+                    &kp,
+                    height,
+                    round,
+                    Some(block_hash),
+                    power,
+                    zekko_consensus::Step::Prevote,
+                ))
                 .unwrap();
             node.bft
-                .register_precommit(common::signed_vote(&kp, height, round, Some(block_hash), power, zekko_consensus::Step::Precommit))
+                .register_precommit(common::signed_vote(
+                    &kp,
+                    height,
+                    round,
+                    Some(block_hash),
+                    power,
+                    zekko_consensus::Step::Precommit,
+                ))
                 .unwrap();
         }
     }

@@ -19,8 +19,8 @@ pub mod threshold;
 #[cfg(feature = "bls")]
 pub mod bls;
 
-use thiserror::Error;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 /// Errors emitted by the crypto layer.
 #[derive(Debug, Error)]

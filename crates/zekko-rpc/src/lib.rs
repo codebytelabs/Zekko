@@ -46,10 +46,10 @@ use tower_http::cors::{Any, CorsLayer};
 use tracing::{info, instrument, warn};
 use zekko_crypto::signing::Keypair;
 use zekko_crypto::slip10::{derive_ed25519_seed, ZEKKO_PATH};
+use zekko_ledger::smt::InclusionProof;
 use zekko_ledger::{Ledger, UtxoEntry};
 use zekko_mempool::{InMemoryPlainMempool, PlaintextMempool};
 use zekko_types::{Address, Amount, Block, Hash, Tx, TxIn, TxKind, TxOut, Utxo, ZEK_PER_ZKO};
-use zekko_ledger::smt::InclusionProof;
 
 // ---------------------------------------------------------------------------
 // JSON-RPC 2.0 wire types
@@ -287,7 +287,7 @@ impl RpcRateLimiter {
     fn new(requests_per_second: u32) -> Self {
         let buckets = Arc::new(Mutex::new(HashMap::new()));
         let buckets_clone = Arc::clone(&buckets);
-        
+
         // Cleanup task: remove stale entries every 60 seconds
         let _cleanup_handle = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -300,31 +300,31 @@ impl RpcRateLimiter {
                 });
             }
         });
-        
+
         Self {
             requests_per_second,
             buckets,
             _cleanup_handle,
         }
     }
-    
+
     /// Check if a request from the given IP should be allowed.
     /// Returns Ok(()) if allowed, Err with retry_after seconds if rate limited.
     fn check(&self, ip: std::net::IpAddr) -> Result<(), u64> {
         if self.requests_per_second == 0 {
             return Ok(()); // Disabled
         }
-        
+
         let mut buckets = self.buckets.lock().unwrap();
         let now = Instant::now();
         let (last_refill, tokens) = buckets.entry(ip).or_insert((now, self.requests_per_second));
-        
+
         // Refill tokens based on elapsed time
         let elapsed = now.duration_since(*last_refill).as_secs_f64();
         let refill = (elapsed * self.requests_per_second as f64) as u32;
         *tokens = (*tokens + refill).min(self.requests_per_second);
         *last_refill = now;
-        
+
         if *tokens > 0 {
             *tokens -= 1;
             Ok(())
@@ -1608,7 +1608,10 @@ fn handle_stats(state: &AppState) -> Result<serde_json::Value, RpcError> {
     }))
 }
 
-fn handle_inclusion_proof(state: &AppState, params: serde_json::Value) -> Result<serde_json::Value, RpcError> {
+fn handle_inclusion_proof(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
     let txid_hex = params
         .get("txid")
         .and_then(|v| v.as_str())
@@ -1637,7 +1640,10 @@ fn handle_inclusion_proof(state: &AppState, params: serde_json::Value) -> Result
     serde_json::to_value(proof).map_err(|e| RpcError::Internal(e.to_string()))
 }
 
-fn handle_verify_inclusion_proof(state: &AppState, params: serde_json::Value) -> Result<serde_json::Value, RpcError> {
+fn handle_verify_inclusion_proof(
+    state: &AppState,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, RpcError> {
     let proof: InclusionProof = serde_json::from_value(params)
         .map_err(|e| RpcError::BadRequest(format!("invalid proof: {e}")))?;
 
@@ -2183,7 +2189,7 @@ mod tests {
             .send()
             .await
             .expect("request failed");
-        
+
         assert_eq!(resp.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
         let _ = shutdown.send(());
     }
@@ -2195,7 +2201,7 @@ mod tests {
             .call("stats", serde_json::json!({}))
             .await
             .expect("stats call failed");
-        
+
         assert_eq!(resp["height"], 0);
         assert!(resp["total_issued_zek"].is_string());
         assert_eq!(resp["mempool_pending"], 0);
@@ -2251,7 +2257,10 @@ mod tests {
         let (client, shutdown) = spawn_test_server_with_ledger(funded_ledger()).await;
         // Use a valid zk1 address (bech32m encoded)
         let resp: serde_json::Value = client
-            .call("devnet_faucet", serde_json::json!({ "address": DEVNET_FAUCET_ADDRESS.to_string() }))
+            .call(
+                "devnet_faucet",
+                serde_json::json!({ "address": DEVNET_FAUCET_ADDRESS.to_string() }),
+            )
             .await
             .expect("faucet should work when enabled");
 

@@ -57,7 +57,13 @@ async fn end_to_end_transaction_lifecycle() {
 
     // --- Block 0: coinbase only ---------------------------------------------
     let proposal_0 = bft.propose(0, Hash::ZERO, miner, vec![]).unwrap();
-    common::vote_all(&bft, 0, proposal_0.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
+    common::vote_all(
+        &bft,
+        0,
+        proposal_0.block_hash,
+        VALIDATOR_SEEDS,
+        VALIDATOR_POWER,
+    );
     let finalised_0 = bft.commit().unwrap();
 
     assert_eq!(
@@ -128,7 +134,13 @@ async fn end_to_end_transaction_lifecycle() {
     let proposal_1 = bft
         .propose(1, finalised_0.hash(), miner, decrypted)
         .unwrap();
-    common::vote_all(&bft, 1, proposal_1.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
+    common::vote_all(
+        &bft,
+        1,
+        proposal_1.block_hash,
+        VALIDATOR_SEEDS,
+        VALIDATOR_POWER,
+    );
     let finalised_1 = bft.commit().unwrap();
 
     assert_eq!(

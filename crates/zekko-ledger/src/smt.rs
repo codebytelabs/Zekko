@@ -183,7 +183,10 @@ impl SparseMerkleTree {
             // Look up sibling hash. Sibling is at depth d+1.
             let sibling_hash = if depth + 1 == SMT_DEPTH {
                 // Sibling is a leaf (depth 256), look up by full key
-                self.leaves.get(&sibling_prefix).copied().unwrap_or(self.empty_hashes[SMT_DEPTH])
+                self.leaves
+                    .get(&sibling_prefix)
+                    .copied()
+                    .unwrap_or(self.empty_hashes[SMT_DEPTH])
             } else {
                 // Sibling is an internal node at depth d+1
                 self.internal
@@ -209,7 +212,8 @@ impl SparseMerkleTree {
                 self.internal.remove(&(depth as u8, current_key));
             } else {
                 // Insert into cache
-                self.internal.insert((depth as u8, current_key), parent_hash);
+                self.internal
+                    .insert((depth as u8, current_key), parent_hash);
             }
 
             current_hash = parent_hash;
@@ -269,7 +273,10 @@ impl SparseMerkleTree {
             // Look up sibling hash. Sibling is at depth d+1.
             let sibling_hash = if depth + 1 == SMT_DEPTH {
                 // Sibling is a leaf at depth 256
-                self.leaves.get(&sibling_prefix).copied().unwrap_or(self.empty_hashes[SMT_DEPTH])
+                self.leaves
+                    .get(&sibling_prefix)
+                    .copied()
+                    .unwrap_or(self.empty_hashes[SMT_DEPTH])
             } else {
                 // Sibling is an internal node at depth d+1
                 self.internal
@@ -307,7 +314,7 @@ impl SparseMerkleTree {
     fn hash_subtree(&self, entries: &[(Hash, Hash)], depth: usize) -> Hash {
         if depth == SMT_DEPTH {
             // Leaf level — exactly one entry (BLAKE3 collision resistance).
-            let (key, value) = entries.into_iter().next().unwrap();
+            let (key, value) = entries.iter().next().unwrap();
             return hash_leaf(key, value);
         }
 
@@ -427,7 +434,10 @@ mod tests {
 
         let root = smt.root();
         let proof = smt.inclusion_proof(&utxo, &entry).expect("proof exists");
-        assert!(proof.verify(&root), "proof must verify against computed root");
+        assert!(
+            proof.verify(&root),
+            "proof must verify against computed root"
+        );
     }
 
     #[test]
@@ -482,7 +492,12 @@ mod tests {
         let mut smt_b = SparseMerkleTree::new();
 
         let items: Vec<_> = (0..10u8)
-            .map(|i| (make_utxo(i, i as u32), make_entry(i, (i as u64) * 10, i as u64)))
+            .map(|i| {
+                (
+                    make_utxo(i, i as u32),
+                    make_entry(i, (i as u64) * 10, i as u64),
+                )
+            })
             .collect();
 
         for (utxo, entry) in &items {
@@ -492,7 +507,11 @@ mod tests {
             smt_b.insert(utxo, entry);
         }
 
-        assert_eq!(smt_a.root(), smt_b.root(), "root must be independent of insertion order");
+        assert_eq!(
+            smt_a.root(),
+            smt_b.root(),
+            "root must be independent of insertion order"
+        );
     }
 
     #[test]
@@ -514,7 +533,12 @@ mod tests {
         // Test that the cached implementation produces the same root as the original
         let mut smt = SparseMerkleTree::new();
         let items: Vec<_> = (0..10u8)
-            .map(|i| (make_utxo(i, i as u32), make_entry(i, (i as u64) * 10, i as u64)))
+            .map(|i| {
+                (
+                    make_utxo(i, i as u32),
+                    make_entry(i, (i as u64) * 10, i as u64),
+                )
+            })
             .collect();
 
         for (utxo, entry) in &items {
@@ -528,7 +552,10 @@ mod tests {
         let entries: Vec<(Hash, Hash)> = smt.leaves.iter().map(|(k, v)| (*k, *v)).collect();
         let recomputed_root = smt.hash_subtree(&entries, 0);
 
-        assert_eq!(cached_root, recomputed_root, "cached root should equal recomputed root");
+        assert_eq!(
+            cached_root, recomputed_root,
+            "cached root should equal recomputed root"
+        );
     }
 
     #[test]
@@ -547,7 +574,10 @@ mod tests {
         let entries: Vec<(Hash, Hash)> = smt.leaves.iter().map(|(k, v)| (*k, *v)).collect();
         let recomputed_root = smt.hash_subtree(&entries, 0);
 
-        assert_eq!(cached_root, recomputed_root, "single insert: cached root should equal recomputed root");
+        assert_eq!(
+            cached_root, recomputed_root,
+            "single insert: cached root should equal recomputed root"
+        );
     }
 
     #[test]
@@ -561,7 +591,7 @@ mod tests {
         assert_eq!(smt.internal.len(), 0, "internal cache starts empty");
 
         smt.insert(&utxo, &entry);
-        assert!(smt.internal.len() > 0, "insert should populate the cache");
+        assert!(!smt.internal.is_empty(), "insert should populate the cache");
 
         smt.remove(&utxo);
         assert_eq!(

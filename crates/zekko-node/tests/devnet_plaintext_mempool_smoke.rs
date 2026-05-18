@@ -49,7 +49,13 @@ async fn plaintext_mempool_smoke_with_rpc() {
     // NOTE: propose() creates the coinbase tx internally; pass only user txs.
     let reward_0 = ledger.block_reward(0);
     let proposal_0 = bft.propose(0, Hash::ZERO, miner, vec![]).unwrap();
-    common::vote_all(&bft, 0, proposal_0.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
+    common::vote_all(
+        &bft,
+        0,
+        proposal_0.block_hash,
+        VALIDATOR_SEEDS,
+        VALIDATOR_POWER,
+    );
     let block_0 = bft.commit().unwrap();
 
     assert_eq!(ledger.height(), 0);
@@ -116,7 +122,13 @@ async fn plaintext_mempool_smoke_with_rpc() {
     assert_eq!(mempool.pending(), 0);
 
     let proposal_1 = bft.propose(1, block_0.hash(), miner, drained).unwrap();
-    common::vote_all(&bft, 1, proposal_1.block_hash, VALIDATOR_SEEDS, VALIDATOR_POWER);
+    common::vote_all(
+        &bft,
+        1,
+        proposal_1.block_hash,
+        VALIDATOR_SEEDS,
+        VALIDATOR_POWER,
+    );
     let block_1 = bft.commit().unwrap();
 
     assert_eq!(ledger.height(), 1);

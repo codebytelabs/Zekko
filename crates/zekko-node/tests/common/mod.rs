@@ -54,19 +54,27 @@ pub fn sign_tx(tx: &mut Tx, kp: &Keypair) {
 }
 
 /// Inject prevotes + precommits from validators identified by `seeds`.
-pub fn vote_all(
-    bft: &BftConsensus,
-    height: u64,
-    hash: Hash,
-    seeds: &[u8],
-    power: u64,
-) {
+pub fn vote_all(bft: &BftConsensus, height: u64, hash: Hash, seeds: &[u8], power: u64) {
     let round = bft.round();
     for &seed in seeds {
         let kp = test_kp(seed);
-        bft.register_prevote(signed_vote(&kp, height, round, Some(hash), power, Step::Prevote))
-            .unwrap();
-        bft.register_precommit(signed_vote(&kp, height, round, Some(hash), power, Step::Precommit))
-            .unwrap();
+        bft.register_prevote(signed_vote(
+            &kp,
+            height,
+            round,
+            Some(hash),
+            power,
+            Step::Prevote,
+        ))
+        .unwrap();
+        bft.register_precommit(signed_vote(
+            &kp,
+            height,
+            round,
+            Some(hash),
+            power,
+            Step::Precommit,
+        ))
+        .unwrap();
     }
 }

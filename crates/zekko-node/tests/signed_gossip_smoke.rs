@@ -89,7 +89,13 @@ async fn tampered_signed_gossip_envelope_is_rejected() {
     let net_clone = net.clone();
     let topic_clone = vote_topic.clone();
     let receiver = tokio::spawn(async move {
-        collect_accepted_votes(net_clone, topic_clone, bft_clone, Duration::from_millis(300)).await
+        collect_accepted_votes(
+            net_clone,
+            topic_clone,
+            bft_clone,
+            Duration::from_millis(300),
+        )
+        .await
     });
 
     // Give the receiver a moment to subscribe before broadcasting.
@@ -140,7 +146,13 @@ async fn raw_unsigned_gossip_is_rejected() {
     let net_clone = net.clone();
     let topic_clone = vote_topic.clone();
     let receiver = tokio::spawn(async move {
-        collect_accepted_votes(net_clone, topic_clone, bft_clone, Duration::from_millis(300)).await
+        collect_accepted_votes(
+            net_clone,
+            topic_clone,
+            bft_clone,
+            Duration::from_millis(300),
+        )
+        .await
     });
 
     sleep(Duration::from_millis(50)).await;
@@ -188,7 +200,13 @@ async fn well_formed_signed_gossip_is_accepted() {
     let net_clone = net.clone();
     let topic_clone = vote_topic.clone();
     let receiver = tokio::spawn(async move {
-        collect_accepted_votes(net_clone, topic_clone, bft_clone, Duration::from_millis(300)).await
+        collect_accepted_votes(
+            net_clone,
+            topic_clone,
+            bft_clone,
+            Duration::from_millis(300),
+        )
+        .await
     });
 
     sleep(Duration::from_millis(50)).await;

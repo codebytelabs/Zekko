@@ -27,7 +27,10 @@ use zekko_types::{Address, Amount, Block, BlockHeader, Hash, Tx, TxKind, TxOut, 
 use zekko_stark::sp1_backend::Sp1Verifier;
 
 #[cfg(feature = "bls")]
-use zekko_crypto::{bls::{BlsPublicKey, BlsSignature}, CryptoError};
+use zekko_crypto::{
+    bls::{BlsPublicKey, BlsSignature},
+    CryptoError,
+};
 
 // ---------------------------------------------------------------------------
 // BLS Signature Aggregation Helpers (feature-gated)
@@ -35,12 +38,12 @@ use zekko_crypto::{bls::{BlsPublicKey, BlsSignature}, CryptoError};
 
 /// Aggregate BLS signatures from votes into a compact 96-byte proof.
 /// This is more efficient than verifying each signature individually.
-/// 
+///
 /// # Arguments
 /// * `signatures` - Slice of BLS signatures from voters
 /// * `messages` - Slice of vote signing hashes (one per signature)
 /// * `public_keys` - Slice of voter public keys (one per signature)
-/// 
+///
 /// # Returns
 /// * `Ok(BlsSignature)` - The aggregated signature
 /// * `Err(CryptoError)` - If aggregation fails (e.g., empty input)
@@ -55,12 +58,12 @@ pub fn aggregate_vote_signatures(
 
 /// Verify an aggregated BLS signature against a set of votes.
 /// This is more efficient than verifying each signature individually.
-/// 
+///
 /// # Arguments
 /// * `messages` - Slice of vote signing hashes (one per public key)
 /// * `public_keys` - Slice of voter public keys
 /// * `aggregated_signature` - The aggregated signature to verify
-/// 
+///
 /// # Returns
 /// * `Ok(())` - If the aggregated signature is valid
 /// * `Err(CryptoError)` - If verification fails
@@ -662,7 +665,10 @@ impl BftConsensus {
             .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
         let sig = zekko_crypto::signing::Signatur::from_bytes(&vote.signature)
             .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
-        if pubkey.verify(&vote.signing_hash(Step::Prevote).0, &sig).is_err() {
+        if pubkey
+            .verify(&vote.signing_hash(Step::Prevote).0, &sig)
+            .is_err()
+        {
             return Err(ConsensusError::InvalidSignature { voter: vote.voter });
         }
 
@@ -734,7 +740,10 @@ impl BftConsensus {
             .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
         let sig = zekko_crypto::signing::Signatur::from_bytes(&vote.signature)
             .map_err(|_| ConsensusError::InvalidSignature { voter: vote.voter })?;
-        if pubkey.verify(&vote.signing_hash(Step::Precommit).0, &sig).is_err() {
+        if pubkey
+            .verify(&vote.signing_hash(Step::Precommit).0, &sig)
+            .is_err()
+        {
             return Err(ConsensusError::InvalidSignature { voter: vote.voter });
         }
 
@@ -871,7 +880,7 @@ impl BftConsensus {
         let bls_aggregate_sig = if !bls_signatures.is_empty() {
             #[cfg(feature = "bls")]
             {
-                use zekko_crypto::bls::{BlsSignature, BlsPublicKey};
+                use zekko_crypto::bls::{BlsPublicKey, BlsSignature};
                 let sigs: Result<Vec<BlsSignature>, _> = bls_signatures
                     .iter()
                     .map(|s| BlsSignature::from_bytes(s))
@@ -1119,8 +1128,15 @@ mod tests {
         let ts0 = p0.block.header.timestamp;
         for id in [1u8, 2, 3] {
             let kp = test_kp(id);
-            bft.register_prevote(signed_vote(&kp, 0, 0, Some(p0.block_hash), 10, Step::Prevote))
-                .unwrap();
+            bft.register_prevote(signed_vote(
+                &kp,
+                0,
+                0,
+                Some(p0.block_hash),
+                10,
+                Step::Prevote,
+            ))
+            .unwrap();
             bft.register_precommit(signed_vote(
                 &kp,
                 0,
@@ -1521,7 +1537,10 @@ mod tests {
         bft.register_prevote(vote.clone()).expect("first prevote");
         bft.register_prevote(vote.clone())
             .expect("duplicate same-hash prevote must not error");
-        assert!(!bft.is_slashed(&alice_addr), "idempotent vote must not slash");
+        assert!(
+            !bft.is_slashed(&alice_addr),
+            "idempotent vote must not slash"
+        );
     }
 
     /// Voting for two DIFFERENT block hashes at the same height/round/step
@@ -1554,14 +1573,7 @@ mod tests {
 
         // Second prevote: different hash → DoubleVote + slashing.
         let err = bft
-            .register_prevote(signed_vote(
-                &alice,
-                0,
-                0,
-                Some(alt_hash),
-                10,
-                Step::Prevote,
-            ))
+            .register_prevote(signed_vote(&alice, 0, 0, Some(alt_hash), 10, Step::Prevote))
             .expect_err("conflicting prevote must error");
         match err {
             ConsensusError::DoubleVote {
@@ -1652,14 +1664,7 @@ mod tests {
             Step::Prevote,
         ))
         .unwrap();
-        let _ = bft.register_prevote(signed_vote(
-            &alice,
-            0,
-            0,
-            Some(alt_hash),
-            10,
-            Step::Prevote,
-        ));
+        let _ = bft.register_prevote(signed_vote(&alice, 0, 0, Some(alt_hash), 10, Step::Prevote));
         assert!(bft.is_slashed(&alice_addr));
 
         // A subsequent precommit from Alice must be ignored (not slash again,
@@ -1787,15 +1792,8 @@ mod tests {
         // Honest validators vote correctly
         for id in [1u8, 2, 3] {
             let kp = test_kp(id);
-            bft.register_prevote(signed_vote(
-                &kp,
-                0,
-                0,
-                Some(real_hash),
-                100,
-                Step::Prevote,
-            ))
-            .unwrap();
+            bft.register_prevote(signed_vote(&kp, 0, 0, Some(real_hash), 100, Step::Prevote))
+                .unwrap();
             bft.register_precommit(signed_vote(
                 &kp,
                 0,
@@ -1864,24 +1862,10 @@ mod tests {
 
         for id in [1u8, 2, 3] {
             let kp = test_kp(id);
-            bft.register_prevote(signed_vote(
-                &kp,
-                1,
-                0,
-                Some(hash2),
-                100,
-                Step::Prevote,
-            ))
-            .unwrap();
-            bft.register_precommit(signed_vote(
-                &kp,
-                1,
-                0,
-                Some(hash2),
-                100,
-                Step::Precommit,
-            ))
-            .unwrap();
+            bft.register_prevote(signed_vote(&kp, 1, 0, Some(hash2), 100, Step::Prevote))
+                .unwrap();
+            bft.register_precommit(signed_vote(&kp, 1, 0, Some(hash2), 100, Step::Precommit))
+                .unwrap();
         }
 
         // Any further votes from the slashed validator are ignored
@@ -1976,68 +1960,69 @@ mod tests {
         );
     }
 
-#[test]
-fn block_with_proof_verifies() {
-    use std::time::Instant;
-    let ledger = InMemoryLedger::new();
-    let vs = ValidatorSet {
-        validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
-    };
-    let bft = BftConsensus::new(ledger, vs, None);
-    let beneficiary = Address([9u8; 32]);
-    let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
-    let block = &proposal.block;
+    #[test]
+    fn block_with_proof_verifies() {
+        use std::time::Instant;
+        let ledger = InMemoryLedger::new();
+        let vs = ValidatorSet {
+            validators: vec![validator(1, 10), validator(2, 10), validator(3, 10)],
+        };
+        let bft = BftConsensus::new(ledger, vs, None);
+        let beneficiary = Address([9u8; 32]);
+        let proposal = bft.propose(0, Hash::ZERO, beneficiary, vec![]).unwrap();
+        let block = &proposal.block;
 
-    // Verify the attached proof.
-    let start = Instant::now();
-    let stmt = zekko_stark::Statement {
-        kind: "block.v1".into(),
-        public_inputs: bincode::serialize(&(
-            block.header.height,
-            block.header.parent,
-            Hash::ZERO,
-            block.header.txs_root,
-        ))
-        .expect("serializable"),
-    };
-    MockProver
-        .verify(&stmt, &block.proof)
-        .expect("block proof must verify");
-    let elapsed = start.elapsed();
-    assert!(
-        elapsed.as_millis() < 100,
-        "mock proof verification must complete in < 100 ms, took {} ms",
-        elapsed.as_millis()
-    );
-}
+        // Verify the attached proof.
+        let start = Instant::now();
+        let stmt = zekko_stark::Statement {
+            kind: "block.v1".into(),
+            public_inputs: bincode::serialize(&(
+                block.header.height,
+                block.header.parent,
+                Hash::ZERO,
+                block.header.txs_root,
+            ))
+            .expect("serializable"),
+        };
+        MockProver
+            .verify(&stmt, &block.proof)
+            .expect("block proof must verify");
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed.as_millis() < 100,
+            "mock proof verification must complete in < 100 ms, took {} ms",
+            elapsed.as_millis()
+        );
+    }
 
-#[cfg(feature = "bls")]
-#[test]
-fn test_aggregate_vote_signatures() {
-    use zekko_crypto::bls::BlsSecretKey;
-    
-    let sk1 = BlsSecretKey::from_ikm(&[1u8; 32]).unwrap();
-    let sk2 = BlsSecretKey::from_ikm(&[2u8; 32]).unwrap();
-    let pk1 = sk1.public();
-    let pk2 = sk2.public();
-    let msg = b"vote message";
+    #[cfg(feature = "bls")]
+    #[test]
+    fn test_aggregate_vote_signatures() {
+        use zekko_crypto::bls::BlsSecretKey;
 
-    let sig1 = sk1.sign(msg);
-    let sig2 = sk2.sign(msg);
+        let sk1 = BlsSecretKey::from_ikm(&[1u8; 32]).unwrap();
+        let sk2 = BlsSecretKey::from_ikm(&[2u8; 32]).unwrap();
+        let pk1 = sk1.public();
+        let pk2 = sk2.public();
+        let msg = b"vote message";
 
-    let agg_sig = aggregate_vote_signatures(
-        &[sig1.clone(), sig2.clone()],
-        &[msg, msg],
-        &[pk1.clone(), pk2.clone()],
-    ).unwrap();
+        let sig1 = sk1.sign(msg);
+        let sig2 = sk2.sign(msg);
 
-    verify_aggregated_votes(&[msg, msg], &[pk1, pk2], &agg_sig).unwrap();
-}
+        let agg_sig = aggregate_vote_signatures(
+            &[sig1.clone(), sig2.clone()],
+            &[msg, msg],
+            &[pk1.clone(), pk2.clone()],
+        )
+        .unwrap();
 
-#[cfg(feature = "bls")]
-#[test]
-fn test_aggregate_vote_signatures_empty_fails() {
-    let result = aggregate_vote_signatures(&[], &[], &[]);
-    assert!(result.is_err());
-}
+        verify_aggregated_votes(&[msg, msg], &[pk1, pk2], &agg_sig).unwrap();
+    }
+
+    #[cfg(feature = "bls")]
+    #[test]
+    fn test_aggregate_vote_signatures_empty_fails() {
+        let result = aggregate_vote_signatures(&[], &[], &[]);
+        assert!(result.is_err());
+    }
 }

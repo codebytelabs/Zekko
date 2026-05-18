@@ -30,8 +30,9 @@ use zekko_types::{
     MAX_SUPPLY_ZEK,
 };
 
+pub mod parallel;
 pub mod smt;
-use smt::{SparseMerkleTree};
+use smt::SparseMerkleTree;
 
 /// Errors emitted by the ledger.
 #[derive(Debug, Error)]
@@ -251,9 +252,7 @@ impl ValidatorRegistry {
             .collect();
 
         // Sort by voting power descending, then by pubkey for tie-breaking
-        validators.sort_by(|a, b| {
-            b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0))
-        });
+        validators.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
 
         validators
     }
@@ -464,7 +463,11 @@ impl InMemoryLedger {
     /// this is a BLAKE3 roll-up of the sorted UTXO set plus counters. The value
     /// is still deterministic across identical ledgers.
     fn recompute_root(&self, head: &Head) -> Hash {
-        let vec: Vec<_> = self.utxos.iter().map(|r| (*r.key(), r.value().clone())).collect();
+        let vec: Vec<_> = self
+            .utxos
+            .iter()
+            .map(|r| (*r.key(), r.value().clone()))
+            .collect();
         recompute_root_from_entries(&vec, head)
     }
 }
@@ -498,12 +501,12 @@ struct BlockDelta {
 /// with 256-bit depth for cryptographic inclusion proofs.
 pub(crate) fn recompute_root_from_entries(entries: &[(Utxo, UtxoEntry)], _head: &Head) -> Hash {
     let mut smt = SparseMerkleTree::new();
-    
+
     // Insert all UTXOs into the SMT
     for (utxo, entry) in entries {
         smt.insert(utxo, entry);
     }
-    
+
     smt.root()
 }
 
@@ -602,18 +605,20 @@ fn validate_and_delta(
                 });
             }
 
-            let pubkey = zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey).map_err(|_| {
-                LedgerError::InvalidSignature {
-                    tx_id: tx.id(),
-                    input_index: in_idx,
-                }
-            })?;
-            let sig = zekko_crypto::signing::Signatur::from_bytes(&input.signature).map_err(|_| {
-                LedgerError::InvalidSignature {
-                    tx_id: tx.id(),
-                    input_index: in_idx,
-                }
-            })?;
+            let pubkey =
+                zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey).map_err(|_| {
+                    LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    }
+                })?;
+            let sig =
+                zekko_crypto::signing::Signatur::from_bytes(&input.signature).map_err(|_| {
+                    LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    }
+                })?;
             if pubkey.verify(&signing_hash.0, &sig).is_err() {
                 return Err(LedgerError::InvalidSignature {
                     tx_id: tx.id(),
@@ -711,13 +716,8 @@ fn validate_and_delta(
                 // Stake bookkeeping: requested amount + already-running unstakes in
                 // this block must not exceed the validator's current stake.
                 let current = validator_stake(validator_pubkey).0;
-                let already = running_unstake
-                    .get(validator_pubkey)
-                    .copied()
-                    .unwrap_or(0);
-                let new_total = already
-                    .checked_add(amount.0)
-                    .ok_or(LedgerError::Overflow)?;
+                let already = running_unstake.get(validator_pubkey).copied().unwrap_or(0);
+                let new_total = already.checked_add(amount.0).ok_or(LedgerError::Overflow)?;
                 if new_total > current {
                     return Err(LedgerError::InvalidUnstakeTransaction {
                         reason: format!(
@@ -810,6 +810,142 @@ impl InMemoryLedger {
             |u| utxos.get(u).map(|e| e.value().clone()),
             |pk| registry.get_stake(pk),
         )
+    }
+
+    /// Parallel block validation using `rayon`. Semantically identical to
+    /// the serial path; use this when the block contains many user txs.
+    pub fn validate_and_delta_parallel(
+        &self,
+        block: &Block,
+        head: &Head,
+        utxos: &DashMap<Utxo, UtxoEntry>,
+    ) -> Result<BlockDelta, LedgerError> {
+        let registry = self.validator_registry.read();
+        crate::parallel::validate_and_delta_parallel(
+            block,
+            head,
+            |u| utxos.get(u).map(|e| e.value().clone()),
+            |pk| registry.get_stake(pk),
+        )
+    }
+
+    /// Apply a block using parallel validation. Produces the same state root
+    /// as `apply_block`; intended for benchmarking and high-throughput paths.
+    pub fn apply_block_parallel(&self, block: &Block) -> Result<Hash, LedgerError> {
+        let head = self.head.read().clone();
+        let BlockDelta {
+            mut post_head,
+            consumed,
+            created,
+            stake_updates,
+            unbonding_additions,
+            stake_decrements,
+        } = self.validate_and_delta_parallel(block, &head, &self.utxos)?;
+
+        let height = block.header.height;
+        let mut unbonding_queue = self.unbonding_queue.write();
+        let mut matured = Vec::new();
+        unbonding_queue.retain(|entry| {
+            if entry.mature_at_height <= height {
+                matured.push(entry.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for entry in matured {
+            let utxo = Utxo {
+                tx: Hash::ZERO,
+                idx: 0,
+            };
+            let utxo_entry = UtxoEntry {
+                owner: entry.destination,
+                value: entry.amount,
+                height,
+            };
+            self.utxos.insert(utxo, utxo_entry.clone());
+            let mut smt = self.smt.write();
+            smt.insert(&utxo, &utxo_entry);
+            drop(smt);
+        }
+        drop(unbonding_queue);
+
+        let block_arc = Arc::new(block.clone());
+        let mut consumed_owners = std::collections::HashMap::<Utxo, UtxoEntry>::new();
+        for u in &consumed {
+            if let Some(entry) = self.utxos.get(u).map(|e| e.value().clone()) {
+                consumed_owners.insert(*u, entry);
+            }
+        }
+        for (tx_idx, tx) in block.txs.iter().enumerate() {
+            let txid = tx.id();
+            self.tx_index.insert(txid, (block_arc.clone(), tx_idx));
+            let mut addrs = HashSet::new();
+            for input in &tx.inputs {
+                let u = Utxo {
+                    tx: input.prev_tx,
+                    idx: input.prev_idx,
+                };
+                if let Some(entry) = consumed_owners.get(&u) {
+                    addrs.insert(entry.owner);
+                }
+            }
+            for out in &tx.outputs {
+                addrs.insert(out.owner);
+            }
+            for addr in addrs {
+                self.address_tx_index
+                    .entry(addr)
+                    .and_modify(|v| v.push((block_arc.clone(), tx_idx)))
+                    .or_insert_with(|| vec![(block_arc.clone(), tx_idx)]);
+            }
+        }
+
+        self.blocks_by_height
+            .insert(block.header.height, block_arc.clone());
+        self.blocks_by_hash
+            .insert(block.hash(), block.header.height);
+
+        let mut smt = self.smt.write();
+        for u in consumed {
+            self.utxos.remove(&u);
+            smt.remove(&u);
+        }
+        for (u, entry) in created {
+            self.utxos.insert(u, entry.clone());
+            smt.insert(&u, &entry);
+        }
+        drop(smt);
+
+        post_head.state_root = self.smt.read().root();
+        post_head.tip_hash = block.hash();
+        let root = post_head.state_root;
+
+        let mut registry = self.validator_registry.write();
+        for (pubkey, stake) in stake_updates {
+            registry.update_stake(pubkey, stake, height);
+        }
+        for (pubkey, decrement) in stake_decrements {
+            let current = registry.get_stake(&pubkey);
+            let new_stake =
+                current
+                    .checked_sub(decrement)
+                    .ok_or(LedgerError::InvalidUnstakeTransaction {
+                        reason: format!(
+                            "stake decrement {} exceeds current stake {}",
+                            decrement.0, current.0
+                        ),
+                    })?;
+            registry.update_stake(pubkey, new_stake, height);
+        }
+        drop(registry);
+
+        let mut unbonding_queue = self.unbonding_queue.write();
+        unbonding_queue.extend(unbonding_additions);
+        drop(unbonding_queue);
+
+        *self.head.write() = post_head;
+        Ok(root)
     }
 }
 
@@ -923,14 +1059,15 @@ impl Ledger for InMemoryLedger {
         }
         for (pubkey, decrement) in stake_decrements {
             let current = registry.get_stake(&pubkey);
-            let new_stake = current
-                .checked_sub(decrement)
-                .ok_or(LedgerError::InvalidUnstakeTransaction {
-                    reason: format!(
-                        "stake decrement {} exceeds current stake {}",
-                        decrement.0, current.0
-                    ),
-                })?;
+            let new_stake =
+                current
+                    .checked_sub(decrement)
+                    .ok_or(LedgerError::InvalidUnstakeTransaction {
+                        reason: format!(
+                            "stake decrement {} exceeds current stake {}",
+                            decrement.0, current.0
+                        ),
+                    })?;
             registry.update_stake(pubkey, new_stake, height);
         }
         drop(registry);
@@ -997,7 +1134,9 @@ impl Ledger for InMemoryLedger {
     }
 
     fn get_block(&self, height: u64) -> Option<Block> {
-        self.blocks_by_height.get(&height).map(|b| b.as_ref().clone())
+        self.blocks_by_height
+            .get(&height)
+            .map(|b| b.as_ref().clone())
     }
 
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
@@ -1172,7 +1311,10 @@ mod tests {
                 bls_aggregate_sig: vec![],
             },
             txs,
-            proof: Proof { scheme: "mock".to_string(), bytes: vec![] },
+            proof: Proof {
+                scheme: "mock".to_string(),
+                bytes: vec![],
+            },
         }
     }
 
@@ -1570,7 +1712,10 @@ mod tests {
         let hash_after_sig = tx.signing_hash();
 
         // Signing hash must be identical before and after signature is set
-        assert_eq!(hash_before_sig, hash_after_sig, "signing_hash must exclude signature field");
+        assert_eq!(
+            hash_before_sig, hash_after_sig,
+            "signing_hash must exclude signature field"
+        );
     }
 
     #[test]
@@ -1596,7 +1741,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let stake_block = wrap_block(0, vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx]);
+        let stake_block = wrap_block(
+            0,
+            vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx],
+        );
         ledger.apply_block(&stake_block).unwrap();
 
         // Now unstake - need an input from the validator to authorize
@@ -1639,7 +1787,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let unstake_block = wrap_block(1, vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx]);
+        let unstake_block = wrap_block(
+            1,
+            vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx],
+        );
         ledger.apply_block(&unstake_block).unwrap();
 
         // Check that unbonding entry was added to the queue
@@ -1674,7 +1825,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let stake_block = wrap_block(0, vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx]);
+        let stake_block = wrap_block(
+            0,
+            vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx],
+        );
         ledger.apply_block(&stake_block).unwrap();
 
         // Unstake (with coinbase for correct reward)
@@ -1715,7 +1869,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let unstake_block = wrap_block(1, vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx]);
+        let unstake_block = wrap_block(
+            1,
+            vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx],
+        );
         ledger.apply_block(&unstake_block).unwrap();
 
         // Apply blocks until maturity
@@ -1758,7 +1915,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let stake_block = wrap_block(0, vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx]);
+        let stake_block = wrap_block(
+            0,
+            vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx],
+        );
         ledger.apply_block(&stake_block).unwrap();
 
         // Try to unstake 200 (more than staked, with coinbase for correct reward)
@@ -1799,7 +1959,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let unstake_block = wrap_block(1, vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx]);
+        let unstake_block = wrap_block(
+            1,
+            vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx],
+        );
         let err = ledger.apply_block(&unstake_block).unwrap_err();
         assert!(matches!(err, LedgerError::InvalidUnstakeTransaction { .. }));
     }
@@ -1826,7 +1989,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let stake_block = wrap_block(0, vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx]);
+        let stake_block = wrap_block(
+            0,
+            vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx],
+        );
         ledger.apply_block(&stake_block).unwrap();
 
         // Try to unstake with zero amount
@@ -1867,7 +2033,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let unstake_block = wrap_block(1, vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx]);
+        let unstake_block = wrap_block(
+            1,
+            vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx],
+        );
         let err = ledger.apply_block(&unstake_block).unwrap_err();
         assert!(matches!(err, LedgerError::InvalidUnstakeTransaction { .. }));
     }
@@ -1894,7 +2063,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let stake_block = wrap_block(0, vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx]);
+        let stake_block = wrap_block(
+            0,
+            vec![coinbase_tx(0, block_reward(0), validator_addr), stake_tx],
+        );
         ledger.apply_block(&stake_block).unwrap();
 
         // Unstake to create an unbonding entry
@@ -1935,7 +2107,10 @@ mod tests {
             fee: Amount::from_zek(0),
             valid_until: 0,
         };
-        let unstake_block = wrap_block(1, vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx]);
+        let unstake_block = wrap_block(
+            1,
+            vec![coinbase_tx(1, block_reward(1), validator_addr), unstake_tx],
+        );
         ledger.apply_block(&unstake_block).unwrap();
 
         // Verify unbonding entry exists

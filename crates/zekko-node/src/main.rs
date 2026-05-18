@@ -429,12 +429,18 @@ fn verify_signed_gossip<T: serde::de::DeserializeOwned>(
 }
 
 /// Handle incoming block sync requests by serving blocks from the ledger.
-async fn handle_sync_requests(bft: Arc<BftConsensus>, network: Arc<dyn Network>, sync_topic: Topic) {
+async fn handle_sync_requests(
+    bft: Arc<BftConsensus>,
+    network: Arc<dyn Network>,
+    sync_topic: Topic,
+) {
     let mut sync_rx = network.subscribe(&sync_topic);
     loop {
         match sync_rx.recv().await {
             Ok(msg) => {
-                if let Ok(request) = bincode::deserialize::<zekko_p2p::BlockSyncRequest>(&msg.payload) {
+                if let Ok(request) =
+                    bincode::deserialize::<zekko_p2p::BlockSyncRequest>(&msg.payload)
+                {
                     let block = bft.get_block_by_height(request.height);
                     let response = zekko_p2p::BlockSyncResponse {
                         height: request.height,
@@ -454,14 +460,16 @@ async fn handle_sync_requests(bft: Arc<BftConsensus>, network: Arc<dyn Network>,
 async fn startup_sync(node: &Node, target_height: u64) -> Result<()> {
     let current_height = node.ledger.height();
     if current_height >= target_height {
-        info!("ledger already at height {}, no sync needed", current_height);
+        info!(
+            "ledger already at height {}, no sync needed",
+            current_height
+        );
         return Ok(());
     }
 
     info!(
         "syncing from height {} to target {}",
-        current_height,
-        target_height
+        current_height, target_height
     );
 
     // Subscribe to block-sync topic to receive responses
@@ -489,7 +497,9 @@ async fn startup_sync(node: &Node, target_height: u64) -> Result<()> {
         while received.len() < (end - start + 1) as usize && start_time.elapsed() < timeout {
             match tokio::time::timeout(Duration::from_millis(100), sync_rx.recv()).await {
                 Ok(Ok(msg)) => {
-                    if let Ok(response) = bincode::deserialize::<zekko_p2p::BlockSyncResponse>(&msg.payload) {
+                    if let Ok(response) =
+                        bincode::deserialize::<zekko_p2p::BlockSyncResponse>(&msg.payload)
+                    {
                         if let Some(block) = response.block {
                             if block.header.height >= start && block.header.height <= end {
                                 info!("received block at height {}", block.header.height);
@@ -555,7 +565,10 @@ fn produce_block(
             pubkey: pubkey.clone(),
             signature: vec![],
         };
-        prevote.signature = keypair.sign(&prevote.signing_hash(zekko_consensus::Step::Prevote).0).to_bytes().to_vec();
+        prevote.signature = keypair
+            .sign(&prevote.signing_hash(zekko_consensus::Step::Prevote).0)
+            .to_bytes()
+            .to_vec();
 
         node.bft
             .register_prevote(prevote.clone())
@@ -575,7 +588,10 @@ fn produce_block(
             pubkey,
             signature: vec![],
         };
-        precommit.signature = keypair.sign(&precommit.signing_hash(zekko_consensus::Step::Precommit).0).to_bytes().to_vec();
+        precommit.signature = keypair
+            .sign(&precommit.signing_hash(zekko_consensus::Step::Precommit).0)
+            .to_bytes()
+            .to_vec();
         node.bft
             .register_precommit(precommit.clone())
             .context("precommit")?;

@@ -48,13 +48,11 @@ const SMT_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("
 
 /// Singleton validator-registry record: key is always `b"validators"`.
 /// Value = bincode-serialized `ValidatorRegistry`.
-const VALIDATOR_TABLE: TableDefinition<'static, &[u8], &[u8]> =
-    TableDefinition::new("validators");
+const VALIDATOR_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("validators");
 
 /// Singleton unbonding-queue record: key is always `b"unbonding"`.
 /// Value = bincode-serialized `Vec<UnbondingEntry>`.
-const UNBONDING_TABLE: TableDefinition<'static, &[u8], &[u8]> =
-    TableDefinition::new("unbonding");
+const UNBONDING_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("unbonding");
 
 // ---------------------------------------------------------------------------
 // PersistentLedger
@@ -182,7 +180,8 @@ impl PersistentLedger {
         if let Ok(tx) = db.begin_read() {
             if let Ok(table) = tx.open_table(VALIDATOR_TABLE) {
                 if let Some(guard) = table.get(&b"validators"[..]).ok().flatten() {
-                    if let Ok(reg) = bincode::deserialize::<crate::ValidatorRegistry>(guard.value()) {
+                    if let Ok(reg) = bincode::deserialize::<crate::ValidatorRegistry>(guard.value())
+                    {
                         return reg;
                     }
                 }
@@ -211,7 +210,9 @@ impl PersistentLedger {
         if let Ok(tx) = db.begin_read() {
             if let Ok(table) = tx.open_table(UNBONDING_TABLE) {
                 if let Some(guard) = table.get(&b"unbonding"[..]).ok().flatten() {
-                    if let Ok(queue) = bincode::deserialize::<Vec<crate::UnbondingEntry>>(guard.value()) {
+                    if let Ok(queue) =
+                        bincode::deserialize::<Vec<crate::UnbondingEntry>>(guard.value())
+                    {
                         return queue;
                     }
                 }
@@ -427,14 +428,14 @@ impl Ledger for PersistentLedger {
             }
             for (pubkey, decrement) in &stake_decrements {
                 let current = reg.get_stake(pubkey);
-                let new_stake = current
-                    .checked_sub(*decrement)
-                    .ok_or(LedgerError::InvalidUnstakeTransaction {
+                let new_stake = current.checked_sub(*decrement).ok_or(
+                    LedgerError::InvalidUnstakeTransaction {
                         reason: format!(
                             "stake decrement {} exceeds current stake {}",
                             decrement.0, current.0
                         ),
-                    })?;
+                    },
+                )?;
                 reg.update_stake(pubkey.clone(), new_stake, post_head.height);
             }
             Self::write_validator_registry_in_tx(&tx, &reg)?;
@@ -690,13 +691,20 @@ impl Ledger for PersistentLedger {
 
     fn slash_unbonding(&self, validator_pubkey: &[u8]) -> Result<usize, LedgerError> {
         let db = self.db.write();
-        let txn = db.begin_write().map_err(|e| LedgerError::Internal(e.to_string()))?;
+        let txn = db
+            .begin_write()
+            .map_err(|e| LedgerError::Internal(e.to_string()))?;
         let count = {
-            let mut table = txn.open_table(UNBONDING_TABLE).map_err(|e| LedgerError::Internal(e.to_string()))?;
+            let mut table = txn
+                .open_table(UNBONDING_TABLE)
+                .map_err(|e| LedgerError::Internal(e.to_string()))?;
             let mut count = 0;
             // Collect keys to delete (can't delete while iterating)
             let mut keys_to_delete = Vec::new();
-            for result in table.iter().map_err(|e| LedgerError::Internal(e.to_string()))? {
+            for result in table
+                .iter()
+                .map_err(|e| LedgerError::Internal(e.to_string()))?
+            {
                 let (key, _) = result.map_err(|e| LedgerError::Internal(e.to_string()))?;
                 if key.value().starts_with(validator_pubkey) {
                     keys_to_delete.push(key.value().to_vec());
@@ -704,11 +712,14 @@ impl Ledger for PersistentLedger {
                 }
             }
             for key in keys_to_delete {
-                table.remove(key.as_slice()).map_err(|e| LedgerError::Internal(e.to_string()))?;
+                table
+                    .remove(key.as_slice())
+                    .map_err(|e| LedgerError::Internal(e.to_string()))?;
             }
             count
         };
-        txn.commit().map_err(|e| LedgerError::Internal(e.to_string()))?;
+        txn.commit()
+            .map_err(|e| LedgerError::Internal(e.to_string()))?;
         Ok(count)
     }
 }
@@ -839,7 +850,10 @@ mod tests {
         // Verify validator is present
         let validators = ledger.get_validators();
         assert_eq!(validators.len(), 1, "should have one validator");
-        assert_eq!(validators[0].0, validator_pubkey, "validator pubkey should match");
+        assert_eq!(
+            validators[0].0, validator_pubkey,
+            "validator pubkey should match"
+        );
         assert_eq!(validators[0].1, stake_amount, "stake amount should match");
 
         // Drop and reopen the ledger
@@ -848,8 +862,15 @@ mod tests {
 
         // Verify validator still present after restart
         let validators = reopened.get_validators();
-        assert_eq!(validators.len(), 1, "should still have one validator after restart");
-        assert_eq!(validators[0].0, validator_pubkey, "validator pubkey should persist");
+        assert_eq!(
+            validators.len(),
+            1,
+            "should still have one validator after restart"
+        );
+        assert_eq!(
+            validators[0].0, validator_pubkey,
+            "validator pubkey should persist"
+        );
         assert_eq!(validators[0].1, stake_amount, "stake amount should persist");
     }
 
@@ -896,7 +917,13 @@ mod tests {
         // Verify validator is still present with updated stake
         let validators = ledger.get_validators();
         assert_eq!(validators.len(), 1, "should still have one validator");
-        assert_eq!(validators[0].0, validator_pubkey, "validator pubkey should match");
-        assert_eq!(validators[0].1, stake_amount2, "stake amount should be updated");
+        assert_eq!(
+            validators[0].0, validator_pubkey,
+            "validator pubkey should match"
+        );
+        assert_eq!(
+            validators[0].1, stake_amount2,
+            "stake amount should be updated"
+        );
     }
 }

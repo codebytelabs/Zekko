@@ -185,11 +185,9 @@ impl PersistentMarket {
     /// If the database already exists, it will be opened.
     pub fn new(path: impl AsRef<Path>) -> Result<Arc<Self>, MarketError> {
         let db = if path.as_ref().exists() {
-            Database::open(path.as_ref())
-                .map_err(|e| MarketError::Persistence(e.to_string()))?
+            Database::open(path.as_ref()).map_err(|e| MarketError::Persistence(e.to_string()))?
         } else {
-            Database::create(path.as_ref())
-                .map_err(|e| MarketError::Persistence(e.to_string()))?
+            Database::create(path.as_ref()).map_err(|e| MarketError::Persistence(e.to_string()))?
         };
 
         let write_txn = db
@@ -208,7 +206,9 @@ impl PersistentMarket {
 
             // Initialize next_job if not present
             if next_job_table.get(()).is_err() {
-                next_job_table.insert((), 1).map_err(|e| MarketError::Persistence(e.to_string()))?;
+                next_job_table
+                    .insert((), 1)
+                    .map_err(|e| MarketError::Persistence(e.to_string()))?;
             }
         }
         write_txn
@@ -278,7 +278,12 @@ impl Market for PersistentMarket {
             .commit()
             .map_err(|e| MarketError::Persistence(e.to_string()))
             .unwrap();
-        debug!(target = "zekko-prover-market", job = id, fee, "posted job (persistent)");
+        debug!(
+            target = "zekko-prover-market",
+            job = id,
+            fee,
+            "posted job (persistent)"
+        );
         id
     }
 

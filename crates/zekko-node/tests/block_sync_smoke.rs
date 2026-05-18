@@ -121,7 +121,9 @@ async fn block_sync_serves_historical_blocks_over_gossip() {
                     if let Some(block) = resp.block {
                         if !received.contains(&block.header.height)
                             && block.header.height == ledger1.height() + 1
-                                || (block.header.height == 0 && ledger1.height() == 0 && ledger1.tip_hash() == Hash::ZERO)
+                            || (block.header.height == 0
+                                && ledger1.height() == 0
+                                && ledger1.tip_hash() == Hash::ZERO)
                         {
                             // Apply if it's the next expected block (or genesis).
                             if ledger1.apply_block(&block).is_ok() {

@@ -25,7 +25,7 @@ authors       = ["The Zekko Contributors"]
 repository    = "https://github.com/codebytelabs/Zekko"
 homepage      = "https://zekko.org"
 readme        = "README.md"
-keywords      = ["blockchain", "zk", "stark", "layer1", "privacy"]
+keywords      = ["blockchain", "stark", "post-quantum", "layer1", "utxo"]
 categories    = ["cryptography", "network-programming"]
 
 # -----------------------------------------------------------------------------
