@@ -26,6 +26,9 @@ use zekko_types::{Address, Amount, Block, BlockHeader, Hash, Tx, TxKind, TxOut, 
 #[cfg(feature = "sp1-backend")]
 use zekko_stark::sp1_backend::Sp1Verifier;
 
+#[cfg(feature = "plonky3-backend")]
+use zekko_stark::plonky3_backend::Plonky3Verifier;
+
 #[cfg(feature = "bls")]
 use zekko_crypto::{
     bls::{BlsPublicKey, BlsSignature},
@@ -34,6 +37,12 @@ use zekko_crypto::{
 
 // S12 — Pipelined consensus stages
 pub mod pipeline;
+
+// R9 — Anonymous staking
+pub mod anon_stake;
+
+// R10 — Slashing mechanism
+pub mod slashing;
 
 // ---------------------------------------------------------------------------
 // BLS Signature Aggregation Helpers (feature-gated)
@@ -148,6 +157,10 @@ pub enum ConsensusError {
         /// Threshold required.
         need: u64,
     },
+
+    /// STARK proof verification failed (R1).
+    #[error("invalid STARK proof")]
+    InvalidProof,
 
     /// Wrapped ledger error.
     #[error("ledger: {0}")]
@@ -374,6 +387,10 @@ impl Vote {
         Hash::of(&bytes)
     }
 }
+/// Callback invoked when the validator set rotates at an epoch boundary.
+/// The node layer uses this to trigger a new DKG ceremony.
+pub type DkgEpochTrigger = Arc<dyn Fn(ValidatorSet) + Send + Sync>;
+
 /// Tendermint-lite BFT engine. Single-threaded state machine; callers wrap in
 /// a `tokio::Mutex` at the integration layer (`zekko-node`).
 pub struct BftConsensus {
@@ -382,6 +399,8 @@ pub struct BftConsensus {
     verifier: Arc<dyn Verifier>,
     clock: Arc<dyn Clock>,
     state: RwLock<EngineState>,
+    /// Optional hook called when the validator set changes (e.g., epoch boundary).
+    dkg_trigger: Option<DkgEpochTrigger>,
 }
 
 #[derive(Debug)]
@@ -461,10 +480,13 @@ impl BftConsensus {
             ..EngineState::default()
         };
         let prover_arc: Arc<dyn Prover> = prover.unwrap_or_else(|| Arc::new(MockProver));
-        // Default verifier: use Sp1Verifier if sp1-backend feature is enabled, otherwise MockProver.
-        #[cfg(feature = "sp1-backend")]
+        // Default verifier: use Plonky3Verifier when plonky3-backend is enabled,
+        // Sp1Verifier when sp1-backend is enabled, otherwise MockProver.
+        #[cfg(feature = "plonky3-backend")]
+        let verifier_arc: Arc<dyn Verifier> = verifier.unwrap_or_else(|| Arc::new(Plonky3Verifier::default()));
+        #[cfg(all(not(feature = "plonky3-backend"), feature = "sp1-backend"))]
         let verifier_arc: Arc<dyn Verifier> = verifier.unwrap_or_else(|| Arc::new(Sp1Verifier));
-        #[cfg(not(feature = "sp1-backend"))]
+        #[cfg(all(not(feature = "plonky3-backend"), not(feature = "sp1-backend")))]
         let verifier_arc: Arc<dyn Verifier> = verifier.unwrap_or_else(|| Arc::new(MockProver));
         Self {
             ledger,
@@ -472,7 +494,14 @@ impl BftConsensus {
             verifier: verifier_arc,
             clock,
             state: RwLock::new(state),
+            dkg_trigger: None,
         }
+    }
+
+    /// Register a callback to be invoked whenever the validator set rotates.
+    /// The receiver should start a new DKG ceremony for the given set.
+    pub fn on_validator_change(&mut self, trigger: DkgEpochTrigger) {
+        self.dkg_trigger = Some(trigger);
     }
 
     /// Current consensus round for the active height.
@@ -658,6 +687,9 @@ impl BftConsensus {
     /// Register a prevote. Only accepted if the vote matches the current round.
     /// Slashing detection is performed: a validator voting for two different
     /// proposals at the same height/round/step is recorded as slashed.
+    /// 
+    /// R1: Real STARK verification - if plonky3-backend is enabled, the block's
+    /// STARK proof is verified before accepting the prevote.
     pub fn register_prevote(&self, vote: Vote) -> Result<bool, ConsensusError> {
         let mut state = self.state.write();
 
@@ -686,6 +718,23 @@ impl BftConsensus {
         let Some(hash) = vote.block_hash else {
             return Ok(false);
         };
+        
+        // R1: Verify STARK proof before accepting prevote
+        #[cfg(feature = "plonky3-backend")]
+        if let Some(block) = self.ledger.get_block(vote.height) {
+            if !block.proof.bytes.is_empty() { let proof = &block.proof;// already a reference via let binding pattern
+                let stmt = Statement {
+                    kind: "block.v1".into(),
+                    public_inputs: bincode::serialize(&hash).unwrap_or_default(),
+                };
+                let verifier = Plonky3Verifier::default();
+                if verifier.verify(&stmt, proof).is_err() {
+                    warn!(target = "zekko-consensus", height = vote.height, hash = %hash, "STARK proof verification failed, rejecting prevote");
+                    return Err(ConsensusError::InvalidProof);
+                }
+            }
+        }
+        
         if state.slashed.contains(&vote.voter) {
             return Ok(false);
         }
@@ -904,9 +953,33 @@ impl BftConsensus {
             vec![]
         };
 
-        // Update block header with aggregated BLS signature
+        // R3: Aggregate Dilithium validator signatures for bandwidth reduction
+        #[cfg(feature = "post-quantum")]
+        let dilithium_agg_sig = {
+            use zekko_crypto::dilithium_agg::{DilithiumSignature, AggregationMethod, aggregate_signatures};
+            let sigs: Vec<DilithiumSignature> = bls_signatures
+                .iter()
+                .map(|s| DilithiumSignature { bytes: s.clone() })
+                .collect();
+            if !sigs.is_empty() {
+                match aggregate_signatures(&sigs, AggregationMethod::HashTree {
+                    merkle_root: [0u8; 32],
+                    proofs: vec![],
+                }) {
+                    Ok(agg) => agg.data,
+                    Err(_) => vec![],
+                }
+            } else {
+                vec![]
+            }
+        };
+        #[cfg(not(feature = "post-quantum"))]
+        let dilithium_agg_sig: Vec<u8> = vec![];
+
+        // Update block header with aggregated signatures
         let mut block = block;
         block.header.bls_aggregate_sig = bls_aggregate_sig;
+        // TODO: Add dilithium_agg_sig field to BlockHeader in zekko-types
 
         self.ledger
             .apply_block(&block)
@@ -1003,8 +1076,13 @@ impl BftConsensus {
                     validators = new_set.validators.len(),
                     "epoch boundary: rotating validator set"
                 );
-                state.validator_set = new_set;
+                state.validator_set = new_set.clone();
                 state.total_voting_power = state.validator_set.total_power();
+                // Notify the node layer that a new DKG ceremony is needed.
+                if let Some(ref trigger) = self.dkg_trigger {
+                    drop(state); // release RwLock before calling out
+                    trigger(new_set);
+                }
             }
         }
 
@@ -1270,7 +1348,6 @@ mod tests {
     //
     // Cases are bounded to 16 to keep wall-clock cost bounded; the property
     // is cheap to verify per case (no heavy crypto), so 16 cases is enough
-    // to flush most timing-related regressions without bloating CI runtime.
     proptest::proptest! {
         #![proptest_config(proptest::test_runner::Config {
             cases: 16,

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use thiserror::Error;
 use tracing::debug;
-use zekko_crypto::threshold::{Ciphertext, Committee, DecryptionShare, InMemoryCommittee};
+use zekko_crypto::threshold::{Ciphertext, Committee, DecryptionShare};
 use zekko_types::{Hash, Tx};
 
 // S12 — Gulf-Stream-style leader-forwarding mempool
@@ -136,8 +136,8 @@ pub trait EncryptedMempool: Send + Sync {
 /// Default in-memory implementation of [`EncryptedMempool`].
 #[derive(Debug)]
 pub struct InMemoryMempool {
-    /// Committee responsible for (non-secure) threshold encryption.
-    committee: Arc<InMemoryCommittee>,
+    /// Committee responsible for threshold encryption/decryption.
+    committee: Arc<dyn Committee>,
     /// Pending ciphertexts indexed by their id.
     pending: DashMap<EncryptedTxId, Ciphertext>,
     /// Committed ordering per height.
@@ -146,8 +146,8 @@ pub struct InMemoryMempool {
 
 impl InMemoryMempool {
     /// Construct with the given committee. The committee governs both encryption
-    /// and decryption in this scaffold.
-    pub fn new(committee: Arc<InMemoryCommittee>) -> Arc<Self> {
+    /// and decryption.
+    pub fn new(committee: Arc<dyn Committee>) -> Arc<Self> {
         Arc::new(Self {
             committee,
             pending: DashMap::new(),
@@ -346,6 +346,7 @@ impl PlaintextMempool for InMemoryPlainMempool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zekko_crypto::threshold::InMemoryCommittee;
     use zekko_types::{Address, Amount, TxKind, TxOut};
 
     fn sample_tx(fee: u128) -> Tx {
@@ -363,8 +364,17 @@ mod tests {
     }
 
     fn mempool_with_committee(t: u32, n: u32) -> Arc<InMemoryMempool> {
-        let committee = InMemoryCommittee::deterministic(n, t, [7u8; 32]).unwrap();
-        InMemoryMempool::new(Arc::new(committee))
+        // R2: Default to BlsThresholdCommittee for production threshold encryption
+        #[cfg(feature = "bls")]
+        {
+            let committee = zekko_crypto::threshold::BlsThresholdCommittee::run_dkg(1, n, t).unwrap();
+            InMemoryMempool::new(Arc::new(committee))
+        }
+        #[cfg(not(feature = "bls"))]
+        {
+            let committee = InMemoryCommittee::deterministic(n, t, [7u8; 32]).unwrap();
+            InMemoryMempool::new(Arc::new(committee))
+        }
     }
 
     #[test]
@@ -476,5 +486,53 @@ mod tests {
         let id2 = mp.submit(tx.clone()).unwrap(); // same tx, same id
         assert_eq!(id1, id2);
         assert_eq!(mp.pending(), 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // Real DKG-backed committee tests (S6)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bls_dkg_committee_encrypt_decrypt_roundtrip() {
+        use zekko_crypto::threshold::BlsThresholdCommittee;
+
+        // Run DKG for 4-of-7, use member 1 as the mempool operator.
+        let committee = BlsThresholdCommittee::run_dkg(1, 7, 4).unwrap();
+        let mp = InMemoryMempool::new(Arc::new(committee));
+
+        let tx_a = sample_tx(1);
+        let tx_b = sample_tx(2);
+
+        let ct_a = mp.encrypt_tx(&tx_a).unwrap();
+        let ct_b = mp.encrypt_tx(&tx_b).unwrap();
+        mp.submit(ct_a).unwrap();
+        mp.submit(ct_b).unwrap();
+        assert_eq!(mp.pending(), 2);
+
+        let commitment = mp.propose_order(10, 7);
+        mp.commit_order(commitment).unwrap();
+
+        // Collect shares from t=4 members (indexes 0..4).
+        let mut all_shares = vec![];
+        for member in 0..4 {
+            let shares = mp.contribute_share(7, member).unwrap();
+            assert_eq!(shares.len(), 2);
+            all_shares.push(shares);
+        }
+        // Flatten in per-ciphertext lots.
+        let mut flat = Vec::new();
+        for ct_idx in 0..2 {
+            for share_lot in &all_shares {
+                flat.push(share_lot[ct_idx].clone());
+            }
+        }
+        let decrypted = mp.threshold_decrypt(7, &flat).unwrap();
+        assert_eq!(decrypted.len(), 2);
+
+        let mut recovered: Vec<_> = decrypted.iter().map(|t| t.fee.0).collect();
+        recovered.sort();
+        let mut expected = vec![tx_a.fee.0, tx_b.fee.0];
+        expected.sort();
+        assert_eq!(recovered, expected);
     }
 }

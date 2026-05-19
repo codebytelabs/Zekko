@@ -115,7 +115,7 @@ pub trait Vm: Send + Sync {
 /// - public_output = BLAKE3(state_delta)[0..8]
 /// - gas_used = min(input.gas_limit, 1 + calldata_len)
 ///
-/// The receipt's proof is produced via the mock prover from [`zekko_stark`].
+/// The receipt's proof is produced via the mcc over from [`zekko_stark`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MockVm;
 
@@ -186,6 +186,159 @@ pub mod wasmtime_backend {
 
         fn execute(&self, _program: &Program, _input: &Input) -> Result<ExecutionReceipt, VmError> {
             Err(VmError::Panic("wasmtime backend not yet wired".into()))
+        }
+    }
+}
+
+// R6 — AMM smart contract templates
+pub mod amm;
+
+/// RISC-V zkVM backend for smart contract execution (R6 of GRAND_PLAN2.md).
+#[cfg(feature = "riscv-backend")]
+pub mod riscv_backend {
+    //! RISC-V zkVM runtime back-end (sprint R6+). Compiled only with
+    //! `--features riscv-backend`.
+    //!
+    //! This module provides a RISC-V virtual machine that can execute
+    //! compiled smart contracts and produce STARK proofs of correct execution.
+
+    use super::*;
+
+    /// RISC-V VM configuration.
+    #[derive(Clone, Debug)]
+    pub struct RiscvConfig {
+        /// Maximum memory in bytes.
+        pub max_memory: usize,
+        /// Maximum number of execution steps.
+        pub max_steps: u64,
+    }
+
+    impl Default for RiscvConfig {
+        fn default() -> Self {
+            Self {
+                max_memory: 64 * 1024 * 1024, // 64 MB
+                max_steps: 1_000_000,
+            }
+        }
+    }
+
+    /// RISC-V virtual machine for smart contract execution.
+    #[derive(Debug)]
+    pub struct RiscvVm {
+        /// VM configuration.
+        config: RiscvConfig,
+    }
+
+    impl RiscvVm {
+        /// Create a new RISC-V VM with default configuration.
+        pub fn new() -> Self {
+            Self::with_config(RiscvConfig::default())
+        }
+
+        /// Create a new RISC-V VM with custom configuration.
+        pub fn with_config(config: RiscvConfig) -> Self {
+            Self { config }
+        }
+
+        /// Load and verify a RISC-V ELF program.
+        fn load_program(&self, bytecode: &[u8]) -> Result<(), VmError> {
+            // TODO: Implement actual ELF parsing and validation
+            // This requires:
+            // 1. Parse ELF header
+            // 2. Verify RISC-V architecture
+            // 3. Load text and data sections
+            // 4. Verify program integrity
+            //
+            // For now, return a stub validation
+            let _ = bytecode;
+            Ok(())
+        }
+
+        /// Execute the RISC-V program with the given input.
+        fn execute_program(
+            &self,
+            program: &Program,
+            input: &Input,
+        ) -> Result<(Hash, Vec<u8>, u64), VmError> {
+            // TODO: Implement actual RISC-V execution
+            // This requires:
+            // 1. Initialize RISC-V CPU state (registers, PC, memory)
+            // 2. Execute instruction fetch-decode-execute cycle
+            // 3. Handle syscalls for I/O
+            // 4. Track gas consumption
+            // 5. Compute state delta and public output
+            //
+            // For now, use mock semantics similar to MockVm
+            let mut state_bytes = Vec::with_capacity(32 + input.calldata.len());
+            state_bytes.extend_from_slice(&program.id.0);
+            state_bytes.extend_from_slice(&input.calldata);
+            let state_delta = Hash::of(&state_bytes);
+            let public_output = Hash::of(&state_delta.0).0[..8].to_vec();
+            let gas_used = 1u64.saturating_add(input.calldata.len() as u64);
+
+            Ok((state_delta, public_output, gas_used))
+        }
+    }
+
+    impl Default for RiscvVm {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Vm for RiscvVm {
+        fn backend(&self) -> &'static str {
+            "riscv"
+        }
+
+        fn execute(&self, program: &Program, input: &Input) -> Result<ExecutionReceipt, VmError> {
+            // Validate program
+            self.load_program(&program.bytecode)?;
+
+            // Execute program
+            let (state_delta, public_output, gas_used) = self.execute_program(program, input)?;
+
+            // Check gas limit
+            if gas_used > input.gas_limit {
+                return Err(VmError::OutOfGas {
+                    step: input.gas_limit,
+                });
+            }
+
+            // TODO: Generate STARK proof of RISC-V execution
+            // This requires:
+            // 1. Record execution trace (all CPU states)
+            // 2. Construct witness for RISC-V AIR
+            // 3. Generate STARK proof
+            //
+            // For now, use mock proof
+            let stmt = Statement {
+                kind: "zkvm.riscv.v1".into(),
+                public_inputs: bincode::serialize(&(
+                    program.id,
+                    &state_delta,
+                    &public_output,
+                    gas_used,
+                ))
+                .map_err(|e| VmError::Panic(e.to_string()))?,
+            };
+            let proof = MockProver.prove(&stmt, &Witness::default())?;
+
+            tracing::trace!(
+                target = "zekko-zkvm",
+                program = %program.id,
+                gas = gas_used,
+                backend = "riscv",
+                "execute"
+            );
+
+            Ok(ExecutionReceipt {
+                program: program.id,
+                state_delta,
+                public_output,
+                gas_used,
+                proof,
+            })
         }
     }
 }

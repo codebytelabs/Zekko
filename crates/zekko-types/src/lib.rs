@@ -319,6 +319,12 @@ pub enum TxKind {
         /// Opaque calldata. May be encrypted in the mempool layer.
         calldata: Vec<u8>,
     },
+    /// Shielded transaction — amounts and parties hidden via zero-knowledge proofs.
+    /// The `payload` is the serialized `ShieldedTx` from `zekko-shielded`.
+    Shielded {
+        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        payload: Vec<u8>,
+    },
 }
 
 /// A Zekko transaction. Canonical wire form.

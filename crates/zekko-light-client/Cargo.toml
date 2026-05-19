@@ -7,13 +7,13 @@ license     = { workspace = true }
 authors     = { workspace = true }
 repository  = { workspace = true }
 readme      = { workspace = true }
-rust-version = { workspace = true }
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
 zekko-types  = { workspace = true }
+zekko-stark  = { path = "../zekko-stark" }
 serde        = { workspace = true }
 bincode      = { workspace = true }
 thiserror    = { workspace = true }

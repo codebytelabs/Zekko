@@ -1,0 +1,27 @@
+[package]
+name          = "zekko-shielded"
+version       = { workspace = true }
+edition       = { workspace = true }
+license       = { workspace = true }
+authors       = { workspace = true }
+repository    = { workspace = true }
+homepage      = { workspace = true }
+readme        = { workspace = true }
+keywords      = { workspace = true }
+categories    = { workspace = true }
+description   = "Shielded transaction primitives — Pedersen commitments, nullifiers, and STARK proofs"
+
+[dependencies]
+# Workspace deps
+zekko-types = { path = "../zekko-types" }
+zekko-crypto = { path = "../zekko-crypto" }
+zekko-stark = { path = "../zekko-stark", features = ["plonky3-backend"] }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+blake3 = "1"
+bincode = { workspace = true }
+rand = { version = "0.8", features = ["getrandom"] }
+
+[dev-dependencies]
+rand = { version = "0.8", features = ["getrandom", "std_rng"] }

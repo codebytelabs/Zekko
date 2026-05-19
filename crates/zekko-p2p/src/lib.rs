@@ -54,6 +54,21 @@ impl Topic {
     pub fn new(name: &str) -> Self {
         Self(name.to_owned())
     }
+
+    /// Gossip topic for DKG deal broadcasts (Phase 1).
+    pub fn dkg_deals() -> Self {
+        Self::new("dkg-deals")
+    }
+
+    /// Gossip topic for DKG response / complaint broadcasts (Phase 2).
+    pub fn dkg_responses() -> Self {
+        Self::new("dkg-responses")
+    }
+
+    /// Gossip topic for DKG justification broadcasts (Phase 3).
+    pub fn dkg_justifications() -> Self {
+        Self::new("dkg-justifications")
+    }
 }
 
 /// A message as seen by consumers of [`Network::subscribe`].
@@ -186,6 +201,12 @@ pub mod libp2p_backend;
 // S10 — Turbine block propagation
 pub mod fec;
 pub mod turbine;
+
+// R2 — DKG protocol over libp2p
+pub mod dkg_protocol;
+
+// R5 — QUIC transport with Turbine shredding
+pub mod quic_transport;
 
 // ---------------------------------------------------------------------------
 // Tests

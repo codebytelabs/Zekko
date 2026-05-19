@@ -212,6 +212,65 @@ fn verify_input_signature(
     }
 }
 
+/// Batch verify multiple transaction input signatures in parallel.
+///
+/// R3: Amortized cost should be <100µs per signature.
+/// This function uses parallel verification for better performance.
+pub fn batch_verify_input_signatures(
+    inputs: &[TxIn],
+    messages: &[Vec<u8>],
+    expected_owners: &[Address],
+) -> Result<bool, ()> {
+    if inputs.len() != messages.len() || inputs.len() != expected_owners.len() {
+        return Err(());
+    }
+
+    // R3: Use parallel batch verification for Dilithium signatures
+    #[cfg(feature = "post-quantum")]
+    {
+        use zekko_crypto::dilithium_agg::{DilithiumSignature, batch_verify_signatures};
+        
+        // Collect Dilithium signatures for batch verification
+        let mut dilithium_sigs = Vec::new();
+        let mut dilithium_msgs = Vec::new();
+        let mut dilithium_pks = Vec::new();
+        
+        for ((input, msg), owner) in inputs.iter().zip(messages).zip(expected_owners) {
+            if input.signature_version() == SignatureVersion::DilithiumOnly {
+                if input.signature.len() < 2 {
+                    return Err(());
+                }
+                let dil_sig_bytes = &input.signature[1..];
+                dilithium_sigs.push(DilithiumSignature {
+                    bytes: dil_sig_bytes.to_vec(),
+                });
+                dilithium_msgs.push(msg.clone());
+                dilithium_pks.push(input.pubkey.clone());
+            } else {
+                // Verify non-Dilithium signatures individually
+                verify_input_signature(input, msg, owner)?;
+            }
+        }
+        
+        // Batch verify Dilithium signatures
+        if !dilithium_sigs.is_empty() {
+            batch_verify_signatures(&dilithium_sigs, &dilithium_msgs, &dilithium_pks)
+                .map_err(|_| ())?;
+        }
+        
+        Ok(true)
+    }
+    
+    #[cfg(not(feature = "post-quantum"))]
+    {
+        // Fallback to sequential verification
+        for ((input, msg), owner) in inputs.iter().zip(messages).zip(expected_owners) {
+            verify_input_signature(input, msg, owner)?;
+        }
+        Ok(true)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Monetary policy helpers
 // ---------------------------------------------------------------------------
@@ -388,6 +447,10 @@ pub trait Ledger: Send + Sync {
     /// Hash of the latest applied block, or zero at genesis.
     fn tip_hash(&self) -> Hash;
 
+    /// R1: Generate witness trace for STARK prover.
+    /// Returns serialized witness bytes for the given block.
+    fn generate_witness(&self, block: &Block) -> Result<Vec<u8>, LedgerError>;
+
     /// Slash all unbonding entries for a validator. This is called when a
     /// validator is slashed for double-voting during their unbonding period.
     /// Returns the number of unbonding entries that were slashed.
@@ -414,6 +477,20 @@ pub trait Ledger: Send + Sync {
     fn get_validators(&self) -> Vec<(Vec<u8>, Amount, u64)> {
         vec![]
     }
+
+    // -----------------------------------------------------------------------
+    // R9 — Anonymous staking support
+    // -----------------------------------------------------------------------
+
+    /// Register an anonymous stake commitment from a shielded note.
+    /// Returns the total anonymous voting power after registration.
+    fn register_anonymous_stake(&self, commitment: Hash, power: u64) -> Result<u64, LedgerError>;
+
+    /// Get the total anonymous stake commitment.
+    fn anonymous_stake_commitment(&self) -> Hash;
+
+    /// Get the total anonymous voting power.
+    fn anonymous_voting_power(&self) -> u64;
 
     // -----------------------------------------------------------------------
     // Explorer indexes (optional — default to no-op so InMemoryLedger and
@@ -494,6 +571,11 @@ pub struct InMemoryLedger {
     validator_registry: RwLock<ValidatorRegistry>,
     /// Queue of pending unbonding withdrawals. Drained when entries mature.
     unbonding_queue: RwLock<Vec<UnbondingEntry>>,
+    // R9 — Anonymous staking tracking
+    /// Total anonymous stake commitment.
+    anon_stake_commitment: RwLock<Hash>,
+    /// Total anonymous voting power.
+    anon_voting_power: RwLock<u64>,
     // Explorer indexes (optional — maintained on best-effort basis).
     /// Blocks keyed by height.
     blocks_by_height: DashMap<u64, Arc<Block>>,
@@ -529,6 +611,8 @@ impl Default for InMemoryLedger {
             head: RwLock::new(Head::default()),
             validator_registry: RwLock::new(ValidatorRegistry::new()),
             unbonding_queue: RwLock::new(Vec::new()),
+            anon_stake_commitment: RwLock::new(Hash([0u8; 32])),
+            anon_voting_power: RwLock::new(0),
             blocks_by_height: DashMap::new(),
             blocks_by_hash: DashMap::new(),
             tx_index: DashMap::new(),
@@ -1208,6 +1292,40 @@ impl Ledger for InMemoryLedger {
             .map(|b| b.as_ref().clone())
     }
 
+    fn generate_witness(&self, block: &Block) -> Result<Vec<u8>, LedgerError> {
+        // R1: Generate witness trace for STARK prover
+        // For TransferAIR, the witness contains:
+        // - Block height
+        // - Previous state root
+        // - New state root
+        // - Block hash
+        // - Serialized transactions
+        
+        let head = self.head.read();
+        let prev_state_root = head.state_root;
+        let height = block.header.height;
+        let block_hash = block.hash();
+        
+        // Serialize transactions
+        let tx_bytes: Vec<Vec<u8>> = block.txs.iter()
+            .map(|tx| bincode::serialize(tx).map_err(|e| LedgerError::Internal(e.to_string())))
+            .collect::<Result<Vec<_>, _>>()?;
+        
+        // Encode witness (matches UtxoTransitionWitness format from zekko-stark)
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&height.to_le_bytes());
+        buf.extend_from_slice(&prev_state_root.0);
+        buf.extend_from_slice(&head.state_root.0); // Will be updated after apply, use current for now
+        buf.extend_from_slice(&block_hash.0);
+        buf.extend_from_slice(&(tx_bytes.len() as u32).to_le_bytes());
+        for tx in &tx_bytes {
+            buf.extend_from_slice(&(tx.len() as u32).to_le_bytes());
+            buf.extend_from_slice(tx);
+        }
+        
+        Ok(buf)
+    }
+
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
         self.utxos.get(utxo).map(|e| e.value().clone())
     }
@@ -1333,6 +1451,31 @@ impl Ledger for InMemoryLedger {
         } else {
             (total / count as u128) as u64
         }
+    }
+
+    // R9 — Anonymous staking support
+    fn register_anonymous_stake(&self, commitment: Hash, power: u64) -> Result<u64, LedgerError> {
+        let mut commitment_lock = self.anon_stake_commitment.write();
+        let mut power_lock = self.anon_voting_power.write();
+        
+        // Update commitment (simple hash combination for now)
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&commitment_lock.0);
+        hasher.update(&commitment.0);
+        *commitment_lock = Hash(hasher.finalize().into());
+        
+        // Update voting power
+        *power_lock += power;
+        
+        Ok(*power_lock)
+    }
+
+    fn anonymous_stake_commitment(&self) -> Hash {
+        *self.anon_stake_commitment.read()
+    }
+
+    fn anonymous_voting_power(&self) -> u64 {
+        *self.anon_voting_power.read()
     }
 }
 

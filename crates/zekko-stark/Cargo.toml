@@ -7,41 +7,57 @@ license     = { workspace = true }
 authors     = { workspace = true }
 repository  = { workspace = true }
 readme      = { workspace = true }
-rust-version = { workspace = true }
 
 [lib]
 path = "src/lib.rs"
 
 [dependencies]
 zekko-types  = { workspace = true }
-serde        = { workspace = true }
-bincode      = { workspace = true }
 thiserror    = { workspace = true }
+bincode      = { workspace = true }
+serde        = { workspace = true }
 tracing      = { workspace = true }
 blake3       = { workspace = true }
 
 # Feature-gated real prover back-ends. Default build uses the mock prover.
-winterfell   = { workspace = true, optional = true }
+winterfell   = { version = "0.4", optional = true }
 # SP1 SDK is heavy (~2GB build artifacts, p3-* + alloy + k256). Gated behind
 # `sp1-backend` so default `cargo check`/`cargo build` stays fast.
-sp1-sdk      = { version = "6.0.0", optional = true }
+# Temporarily removed due to Rust version compatibility (requires rustc 1.88)
+# sp1-sdk      = { version = "3.0.0-rc2", optional = true }
+
+# Plonky3 dependencies for real STARK proofs (R1)
+p3-field     = { version = "0.2", optional = true }
+p3-air       = { version = "0.2", optional = true }
+p3-uni-stark = { version = "0.2", optional = true }
+p3-fri       = { version = "0.2", optional = true }
+p3-commit    = { version = "0.2", optional = true }
+p3-challenger = { version = "0.2", optional = true }
+p3-matrix    = { version = "0.2", optional = true }
+p3-symmetric  = { version = "0.2", optional = true }
+p3-util      = { version = "0.2", optional = true }
+p3-dft       = { version = "0.2", optional = true }
+p3-interpolation = { version = "0.2", optional = true }
+p3-merkle-tree = { version = "0.2", optional = true }
+p3-baby-bear = { version = "0.2", optional = true }
+p3-poseidon2 = { version = "0.2", optional = true }
+rand         = { version = "0.8", optional = true }
+rand_chacha  = { version = "0.3", optional = true }
 
 [features]
-default = []
+default = ["mock"]
+mock = []
 # Wire Winterfell as the real STARK back-end (pure Rust, Facebook Research).
 winterfell-backend = ["dep:winterfell"]
 # `sp1-backend` enables the SP1-tagged scheme (`sp1-stark`) using a fast
-# BLAKE3-based stub. The stub is wire-compatible with the real SDK and is
-# what runs in CI by default.
-sp1-backend   = []
+# BLAKE3-based stub. Temporarily disabled due to Rust version compatibility (requires rustc 1.88)
+# sp1-backend   = []
 # `sp1-real` swaps the BLAKE3 stub for a real `sp1_sdk::ProverClient`-backed
-# prover/verifier that runs an SP1 RISC-V ELF. Requires the SP1 toolchain
-# (`cargo-prove`) and the pre-built ELF at
-# `programs/blake3-transition/elf/blake3-transition.elf`. See
-# `programs/README.md` for the one-shot build script.
-sp1-real      = ["sp1-backend", "dep:sp1-sdk"]
+# prover/verifier that runs an SP1 RISC-V ELF. Temporarily disabled due to
+# Rust version compatibility (requires rustc 1.88)
+# sp1-real      = ["sp1-backend", "dep:sp1-sdk"]
 risc0-backend = []
-plonky3-backend = []
+plonky3-backend = ["dep:p3-field", "dep:p3-air", "dep:p3-matrix", "dep:p3-uni-stark", "dep:p3-challenger", "dep:p3-commit", "dep:p3-fri", "dep:p3-symmetric", "dep:p3-util", "dep:p3-merkle-tree", "dep:p3-baby-bear", "dep:p3-poseidon2", "dep:p3-dft", "dep:rand", "dep:rand_chacha"]
 
 [build-dependencies]
 # Used by build.rs to detect whether the SP1 ELF is present.

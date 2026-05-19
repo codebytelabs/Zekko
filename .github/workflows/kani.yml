@@ -1,0 +1,12 @@
+name: Kani Formal Verification
+on: [push, pull_request]
+jobs:
+  kani:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: model-checking/kani-verifier-action@v1
+      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml
+      - run: cargo kani --manifest-path crates/zekko-consensus/Cargo.toml
+      - run: cargo kani --manifest-path crates/zekko-shielded/Cargo.toml

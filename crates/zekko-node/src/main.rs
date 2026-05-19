@@ -35,6 +35,9 @@ use zekko_p2p::libp2p_backend::{LibP2pConfig, LibP2pNetwork};
 use zekko_p2p::{InProcessNetwork, Network, Topic};
 use zekko_types::{Address, Hash, Tx};
 
+// R2 — DKG orchestrator
+mod dkg_runner;
+
 /// P2P transport selection for the long-lived node.
 ///
 /// `Inprocess` is the historical default (single-container devnet, no real
@@ -153,6 +156,10 @@ enum Command {
         /// Per-IP rate limit for RPC in requests per second (0 = disabled).
         #[arg(long, default_value_t = 0)]
         rpc_rate_limit: u32,
+        /// Use plaintext mempool (insecure, for testing only).
+        /// Disables encryption of mempool transactions for debugging.
+        #[arg(long, default_value_t = false)]
+        insecure_plaintext_mempool: bool,
     },
     /// Run a long-lived node: produce blocks on a timer, serve the RPC until SIGINT.
     Run {
@@ -211,6 +218,10 @@ enum Command {
         /// Per-IP rate limit for RPC in requests per second (0 = disabled).
         #[arg(long, default_value_t = 0)]
         rpc_rate_limit: u32,
+        /// Use plaintext mempool (insecure, for testing only).
+        /// Disables encryption of mempool transactions for debugging.
+        #[arg(long, default_value_t = false)]
+        insecure_plaintext_mempool: bool,
     },
     /// Print node information (version, enabled features, monetary policy).
     Info,
@@ -231,6 +242,7 @@ async fn main() -> Result<()> {
             rpc,
             genesis,
             data_dir,
+            insecure_plaintext_mempool,
             epoch_length,
             max_block_txs,
             disable_faucet,
@@ -246,6 +258,7 @@ async fn main() -> Result<()> {
                 max_block_txs,
                 disable_faucet,
                 rpc_rate_limit,
+                insecure_plaintext_mempool,
             )
             .await
         }
@@ -258,6 +271,7 @@ async fn main() -> Result<()> {
             epoch_length,
             max_block_txs,
             p2p,
+            insecure_plaintext_mempool,
             listen_addrs,
             peers,
             produce_blocks,
@@ -280,6 +294,7 @@ async fn main() -> Result<()> {
                 initial_delay_ms,
                 disable_faucet,
                 rpc_rate_limit,
+                insecure_plaintext_mempool,
             )
             .await
         }
@@ -648,6 +663,7 @@ async fn run_devnet(
     max_block_txs: usize,
     disable_faucet: bool,
     rpc_rate_limit: u32,
+    _insecure_plaintext_mempool: bool,
 ) -> Result<()> {
     if blocks == 0 {
         warn!("--blocks == 0, nothing to produce");
@@ -759,7 +775,7 @@ async fn wait_for_sigterm() {
 async fn run_long(
     validators: u32,
     block_time_ms: u64,
-    bind: SocketAddr,
+    rpc: SocketAddr,
     genesis: Option<&Path>,
     data_dir: Option<&Path>,
     epoch_length: u64,
@@ -771,11 +787,12 @@ async fn run_long(
     initial_delay_ms: u64,
     disable_faucet: bool,
     rpc_rate_limit: u32,
+    _insecure_plaintext_mempool: bool,
 ) -> Result<()> {
     info!(
         validators,
         block_time_ms,
-        %bind,
+        %rpc,
         backend = ?p2p,
         listens = listen_addrs.len(),
         peers = peers.len(),
@@ -810,7 +827,7 @@ async fn run_long(
         node.ledger.clone(),
         node.mempool.clone(),
         "devnet",
-        bind,
+        rpc,
         disable_faucet,
         rpc_rate_limit,
         async move {

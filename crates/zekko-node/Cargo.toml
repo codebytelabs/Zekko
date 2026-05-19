@@ -7,7 +7,6 @@ license     = { workspace = true }
 authors     = { workspace = true }
 repository  = { workspace = true }
 readme      = { workspace = true }
-rust-version = { workspace = true }
 
 [[bin]]
 name = "zekko-node"
@@ -16,6 +15,7 @@ path = "src/main.rs"
 [features]
 default = []
 persistent = ["zekko-ledger/persistent"]
+plonky3-backend = ["zekko-stark/plonky3-backend", "zekko-consensus/plonky3-backend"]
 
 [dependencies]
 zekko-types         = { workspace = true }

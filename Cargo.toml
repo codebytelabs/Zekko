@@ -15,6 +15,12 @@ members = [
     "crates/zekko-sdk",
     "crates/zekko-cli",
     "crates/zekko-light-client",
+    "crates/zekko-shielded",
+    "crates/zekko-contracts",
+    "crates/zekko-defi",
+]
+exclude = [
+    "crates/zekko-stark/programs",
 ]
 
 [workspace.package]
@@ -117,6 +123,7 @@ zekko-prover-market   = { path = "crates/zekko-prover-market",   version = "0.1.
 zekko-p2p             = { path = "crates/zekko-p2p",             version = "0.1.0" }
 zekko-rpc             = { path = "crates/zekko-rpc",             version = "0.1.0" }
 zekko-sdk             = { path = "crates/zekko-sdk",             version = "0.1.0" }
+zekko-defi            = { path = "crates/zekko-defi",            version = "0.1.0" }
 zekko-light-client    = { path = "crates/zekko-light-client",    version = "0.1.0" }
 
 # -----------------------------------------------------------------------------

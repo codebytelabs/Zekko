@@ -7,7 +7,6 @@ license     = { workspace = true }
 authors     = { workspace = true }
 repository  = { workspace = true }
 readme      = { workspace = true }
-rust-version = { workspace = true }
 
 [[bin]]
 name = "zekko-cli"

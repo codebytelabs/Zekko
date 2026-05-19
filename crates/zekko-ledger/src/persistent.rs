@@ -567,6 +567,33 @@ impl Ledger for PersistentLedger {
         self.block_by_height(height).map(|b| (*b).clone())
     }
 
+    fn generate_witness(&self, block: &Block) -> Result<Vec<u8>, LedgerError> {
+        // R1: Generate witness trace for STARK prover (same as InMemoryLedger)
+        let head = self.read_head().unwrap_or_default();
+        let prev_state_root = head.state_root;
+        let height = block.header.height;
+        let block_hash = block.hash();
+        
+        // Serialize transactions
+        let tx_bytes: Vec<Vec<u8>> = block.txs.iter()
+            .map(|tx| bincode::serialize(tx).map_err(|e| LedgerError::Internal(e.to_string())))
+            .collect::<Result<Vec<_>, _>>()?;
+        
+        // Encode witness
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&height.to_le_bytes());
+        buf.extend_from_slice(&prev_state_root.0);
+        buf.extend_from_slice(&head.state_root.0);
+        buf.extend_from_slice(&block_hash.0);
+        buf.extend_from_slice(&(tx_bytes.len() as u32).to_le_bytes());
+        for tx in &tx_bytes {
+            buf.extend_from_slice(&(tx.len() as u32).to_le_bytes());
+            buf.extend_from_slice(tx);
+        }
+        
+        Ok(buf)
+    }
+
     fn get_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
         self.read_utxo(utxo)
     }
@@ -721,6 +748,21 @@ impl Ledger for PersistentLedger {
         txn.commit()
             .map_err(|e| LedgerError::Internal(e.to_string()))?;
         Ok(count)
+    }
+
+    fn register_anonymous_stake(&self, _commitment: Hash, power: u64) -> Result<u64, LedgerError> {
+        // Stub for persistent ledger.
+        Ok(power)
+    }
+
+    fn anonymous_stake_commitment(&self) -> Hash {
+        // Stub for persistent ledger.
+        Hash::ZERO
+    }
+
+    fn anonymous_voting_power(&self) -> u64 {
+        // Stub for persistent ledger.
+        0
     }
 }
 

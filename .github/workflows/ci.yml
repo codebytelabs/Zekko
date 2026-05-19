@@ -110,3 +110,58 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --no-deps
+
+  byzantine-tests:
+    name: byzantine + partition harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p zekko-consensus byzantine_33 partition_49 -- --test-threads=1
+
+  property-tests:
+    name: property tests (proptest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace -- --test-threads=1
+
+  defi-invariants:
+    name: DeFi invariant tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: DeFi invariant tests
+        run: |
+          cargo test -p zekko-defi test_k_invariant_holds_after_swap -- --nocapture
+          cargo test -p zekko-defi test_swap_zero_input_rejected -- --nocapture
+          cargo test -p zekko-defi test_swap_drain_rejected -- --nocapture
+          cargo test -p zekko-defi test_liquidate_manager -- --nocapture
+          cargo test -p zekko-defi test_undercollateralised_borrow_rejected -- --nocapture
+
+  stark-roundtrips:
+    name: STARK prove-verify round-trips
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: STARK prove-verify round-trips
+        run: |
+          cargo test -p zekko-stark test_transfer_prove_verify_roundtrip -- --nocapture
+          cargo test -p zekko-stark test_shielded_roundtrip -- --nocapture
+          cargo test -p zekko-stark test_verify_rejects_tampered_proof_bytes -- --nocapture
+
+  shielded-integration:
+    name: ShieldedProver integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p zekko-shielded prove_spend_and_output_succeed -- --nocapture

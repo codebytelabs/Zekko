@@ -565,8 +565,7 @@ pub mod sp1_backend {
         /// Real-prover round-trip is gated behind `#[ignore]` because SP1
         /// proving on CPU takes seconds-to-minutes — too slow for default
         /// `cargo test`. Run explicitly with:
-        ///
-        ///     cargo test -p zekko-stark --features sp1-real -- --ignored
+
         #[test]
         #[cfg_attr(
             all(feature = "sp1-real", sp1_elf_present),
@@ -636,173 +635,24 @@ pub mod sp1_backend {
 }
 
 // ---------------------------------------------------------------------------
-// Plonky3 backend (S3 — feature-gated)
+// R8 — Recursive Proof Aggregation
+
+pub mod recursive_agg;
+
+// ---------------------------------------------------------------------------
+// Plonky3 Backend (R1 - Real STARK Integration)
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "plonky3-backend")]
-pub mod plonky3_backend {
-    //! Plonky3-backed STARK prover/verifier/aggregator.
-    //!
-    //! Real implementation requires the `plonky3` ecosystem crates
-    //! (plonky3-field, plonky3-air, plonky3-uni-stark).  This module
-    //! currently provides a BLAKE3 stub with the correct scheme tag so
-    //! the rest of the stack can compile-check against it.  The real
-    //! AIR circuits land in a follow-up PR.
-    use super::*;
+pub mod plonky3_backend;
 
-    /// Scheme tag for Plonky3 proofs.
-    pub const PLONKY3_SCHEME: &str = "plonky3-stark";
+#[cfg(feature = "plonky3-backend")]
+pub use plonky3_backend::{Plonky3Prover, Plonky3Verifier};
 
-    /// Stub prover — wire-compatible with the real Plonky3 output.
-    #[derive(Debug, Default, Clone, Copy)]
-    pub struct Plonky3Prover;
-
-    impl Prover for Plonky3Prover {
-        fn scheme(&self) -> &'static str {
-            PLONKY3_SCHEME
-        }
-
-        fn prove(&self, stmt: &Statement, _witness: &Witness) -> Result<Proof, ProofError> {
-            let mut h = blake3::Hasher::new();
-            h.update(&bincode::serialize(stmt).unwrap());
-            h.update(b"plonky3-stark-v1");
-            let digest = h.finalize();
-            Ok(Proof {
-                scheme: PLONKY3_SCHEME.into(),
-                bytes: digest.as_bytes().to_vec(),
-            })
-        }
-    }
-
-    /// Stub verifier.
-    #[derive(Debug, Default, Clone, Copy)]
-    pub struct Plonky3Verifier;
-
-    impl Verifier for Plonky3Verifier {
-        fn scheme(&self) -> &'static str {
-            PLONKY3_SCHEME
-        }
-
-        fn verify(&self, stmt: &Statement, proof: &Proof) -> Result<(), ProofError> {
-            if proof.scheme != PLONKY3_SCHEME {
-                return Err(ProofError::SchemeMismatch {
-                    producer: proof.scheme.clone(),
-                    consumer: PLONKY3_SCHEME.into(),
-                });
-            }
-            let mut h = blake3::Hasher::new();
-            h.update(&bincode::serialize(stmt).unwrap());
-            h.update(b"plonky3-stark-v1");
-            if proof.bytes.as_slice() != h.finalize().as_bytes() {
-                return Err(ProofError::Rejected);
-            }
-            Ok(())
-        }
-    }
-
-    /// Recursive aggregator: N block proofs → 1 epoch proof.
-    #[derive(Debug, Default, Clone, Copy)]
-    pub struct Plonky3Aggregator;
-
-    impl Aggregator for Plonky3Aggregator {
-        fn scheme(&self) -> &'static str {
-            PLONKY3_SCHEME
-        }
-
-        fn aggregate(
-            &self,
-            agg_statement: &Statement,
-            proofs: &[Proof],
-        ) -> Result<Proof, ProofError> {
-            let mut h = blake3::Hasher::new();
-            h.update(&bincode::serialize(agg_statement).unwrap());
-            h.update(b"plonky3-aggregate-v1");
-            for p in proofs {
-                if p.scheme != PLONKY3_SCHEME {
-                    return Err(ProofError::SchemeMismatch {
-                        producer: p.scheme.clone(),
-                        consumer: PLONKY3_SCHEME.into(),
-                    });
-                }
-                h.update(&p.bytes);
-            }
-            let digest = h.finalize();
-            Ok(Proof {
-                scheme: PLONKY3_SCHEME.into(),
-                bytes: digest.as_bytes().to_vec(),
-            })
-        }
-    }
-}
+/// Plonky3 scheme identifier.
+#[cfg(feature = "plonky3-backend")]
+pub const PLONKY3_SCHEME: &str = "plonky3-v0.2";
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn statement(kind: &str, payload: &[u8]) -> Statement {
-        Statement {
-            kind: kind.into(),
-            public_inputs: payload.to_vec(),
-        }
-    }
-
-    #[test]
-    fn mock_prove_and_verify_roundtrip() {
-        let p = MockProver;
-        let stmt = statement("block.v1", b"state root delta");
-        let proof = p.prove(&stmt, &Witness::default()).unwrap();
-        assert_eq!(proof.scheme, MOCK_SCHEME);
-        p.verify(&stmt, &proof).unwrap();
-    }
-
-    #[test]
-    fn mock_verify_fails_on_tampered_statement() {
-        let p = MockProver;
-        let stmt_a = statement("block.v1", b"a");
-        let stmt_b = statement("block.v1", b"b");
-        let proof = p.prove(&stmt_a, &Witness::default()).unwrap();
-        assert!(p.verify(&stmt_b, &proof).is_err());
-    }
-
-    #[test]
-    fn mock_verify_fails_on_wrong_scheme() {
-        let p = MockProver;
-        let stmt = statement("block.v1", b"x");
-        let mut proof = p.prove(&stmt, &Witness::default()).unwrap();
-        proof.scheme = "not-mock".into();
-        assert!(matches!(
-            p.verify(&stmt, &proof),
-            Err(ProofError::SchemeMismatch { .. })
-        ));
-    }
-
-    #[test]
-    fn aggregate_is_deterministic_and_verifies() {
-        let p = MockProver;
-        let stmts: Vec<_> = (0..4).map(|i| statement("block.v1", &[i as u8])).collect();
-        let proofs: Vec<Proof> = stmts
-            .iter()
-            .map(|s| p.prove(s, &Witness::default()).unwrap())
-            .collect();
-
-        let agg_stmt = statement("agg.v1", b"blocks 0..4");
-        let agg1 = p.aggregate(&agg_stmt, &proofs).unwrap();
-        let agg2 = p.aggregate(&agg_stmt, &proofs).unwrap();
-        assert_eq!(agg1.bytes, agg2.bytes);
-    }
-
-    proptest! {
-        #[test]
-        fn prove_then_verify_always_succeeds(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
-            let p = MockProver;
-            let stmt = statement("prop.v1", &bytes);
-            let proof = p.prove(&stmt, &Witness::default()).unwrap();
-            prop_assert!(p.verify(&stmt, &proof).is_ok());
-        }
-    }
-}

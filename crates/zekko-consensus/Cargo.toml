@@ -7,15 +7,14 @@ license     = { workspace = true }
 authors     = { workspace = true }
 repository  = { workspace = true }
 readme      = { workspace = true }
-rust-version = { workspace = true }
 
 [lib]
 path = "src/lib.rs"
 
 [features]
-default = ["sp1-backend"]
-bls = ["zekko-crypto/bls"]
-sp1-backend = ["zekko-stark/sp1-backend"]
+default = []
+"plonky3-backend" = ["zekko-stark/plonky3-backend"]
+# sp1-backend = ["zekko-stark/sp1-backend"]  # Temporarily disabled due to Rust version compatibility
 
 [dependencies]
 zekko-types   = { workspace = true }
@@ -30,4 +29,7 @@ tracing       = { workspace = true }
 blake3        = { workspace = true }
 
 [dev-dependencies]
-proptest = { workspace = true }
+proptest    = { workspace = true }
+tokio       = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+zekko-p2p   = { workspace = true }
+zekko-ledger = { workspace = true }
