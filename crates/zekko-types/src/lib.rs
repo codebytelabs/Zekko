@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Shared primitives for the Zekko protocol.
 //!
 //! Every crate in the workspace depends on this one. Types here are intentionally
@@ -6,6 +7,13 @@
 
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
+pub mod envelope;
+
+pub use envelope::{
+    CryptoScheme, EnvelopeError, HybridEnvelope, HybridPublicKeyBytes, HybridSignatureBytes,
+};
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -127,8 +135,11 @@ impl Address {
 
     /// Encode as bech32m with HRP `zk`.
     pub fn to_bech32m(&self) -> String {
-        let hrp = bech32::Hrp::parse(ADDRESS_HRP).expect("ADDRESS_HRP is valid");
-        bech32::encode::<bech32::Bech32m>(hrp, &self.0).expect("32 bytes always encodable")
+        if let Ok(hrp) = bech32::Hrp::parse(ADDRESS_HRP) {
+            bech32::encode::<bech32::Bech32m>(hrp, &self.0).unwrap_or_default()
+        } else {
+            String::new()
+        }
     }
 
     /// Parse a user-supplied bech32m string. Strict: rejects EVM `0x` and
@@ -325,6 +336,21 @@ pub enum TxKind {
         /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
         payload: Vec<u8>,
     },
+    /// Shield transaction — transfers funds from transparent to shielded pool.
+    Shield {
+        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        payload: Vec<u8>,
+    },
+    /// Spend transaction — transfers funds within the shielded pool.
+    Spend {
+        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        payload: Vec<u8>,
+    },
+    /// Unshield transaction — transfers funds from shielded back to transparent pool.
+    Unshield {
+        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        payload: Vec<u8>,
+    },
 }
 
 /// A Zekko transaction. Canonical wire form.
@@ -347,7 +373,7 @@ pub struct Tx {
 impl Tx {
     /// Stable content hash — bincode serialize + BLAKE3.
     pub fn id(&self) -> TxId {
-        let bytes = bincode::serialize(self).expect("Tx is always serializable");
+        let bytes = bincode::serialize(self).unwrap_or_default();
         Hash::of(&bytes)
     }
 
@@ -357,7 +383,7 @@ impl Tx {
         for input in &mut clone.inputs {
             input.signature.clear();
         }
-        let bytes = bincode::serialize(&clone).expect("Tx is always serializable");
+        let bytes = bincode::serialize(&clone).unwrap_or_default();
         Hash::of(&bytes)
     }
 }
@@ -416,7 +442,7 @@ pub struct Block {
 impl Block {
     /// Content hash of the block = hash of the header.
     pub fn hash(&self) -> Hash {
-        let bytes = bincode::serialize(&self.header).expect("BlockHeader is always serializable");
+        let bytes = bincode::serialize(&self.header).unwrap_or_default();
         Hash::of(&bytes)
     }
 }
@@ -509,6 +535,7 @@ pub enum ZekkoError {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use proptest::prelude::*;

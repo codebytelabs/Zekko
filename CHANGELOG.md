@@ -6,9 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased] — v0.4.0-dev
+## [0.1.0-pq-sdk] — 2026-12-17 — **Zekko PQ SDK Pivot & Security Hardening**
+
+> The legacy L1 blockchain prototype (`v0.1.0`–`v0.5.0-oss-preview`) was archived to local git branch `archive/l1-prototype-2026`. `main` now ships **Zekko PQ (`zekko-pq`)** — a pure-Rust + WebAssembly + TypeScript post-quantum hybrid custody SDK and offline CBOM quantum-exposure scanner.
 
 ### Added
+- **Pure-Rust NIST FIPS 204 Hybrid Custody (`zekko-types`, `zekko-crypto`)** — finalized `fips204 = "0.5.1"` (ML-DSA-44/65/87) paired with `k256` (`secp256k1`, Ethereum/Bitcoin) and `ed25519-dalek` (Solana/Cosmos), zero C-FFI, `#![deny(unsafe_code)]`.
+- **WebAssembly & TypeScript SDK (`zekko-wasm`, `@zekko/pq-sdk`)** — `wasm-bindgen` bindings (~246 KiB gzipped `.wasm`) with dual `wasm` / `wasm-node` builds and Vitest suite.
+- **Offline CBOM Quantum-Exposure Scanner (`zekko-scan`)** — scans repositories and keystores completely offline to emit CycloneDX 1.6 CBOM JSON and Markdown Quantum Readiness Scores.
+- **Browser Wallet Extension & Playground (`apps/wallet-extension`, `apps/pq-playground`)** — Chrome MV3 local-signing hybrid wallet with AES-GCM encrypted vault and zero-backend WASM playground.
+- **Benchmarks & Fuzzing** — Criterion suite (`benches/pq_bench.rs`), deterministic benchmark smoke test (`crates/zekko-crypto/tests/bench_smoke.rs`), and 3 `cargo-fuzz` targets (`fuzz/`).
+- **Hardened Multi-Stage Docker Setup (`Dockerfile`, `docker-compose.yml`, `.dockerignore`)** — non-root `scanner` (`uid 10001`) and `playground` (`nginx` `uid 101`, `application/wasm` MIME, strict CSP, `HEALTHCHECK`, read-only FS, `cap_drop: ALL`).
+
+### Security
+- **Public-key binding in `HybridEnvelope::signing_preimage()`** — binds length-prefixed `classical_pk` and `pq_pk` into the signed preimage to prevent key-substitution / cross-scheme malleability.
+- **Bounded deserialization & WASM DoS limits** — enforced `MAX_PAYLOAD_LEN` (1 MiB), `MAX_ENVELOPE_BYTES` (2 MiB), `bincode` byte limits, and WASM `iterations <= 10_000` cap.
+- **Cryptographic hygiene** — domain-separated KDF by `scheme.id()`, `Zeroizing`/`ZeroizeOnDrop` on secret material, `0o600` keyfile permissions on Unix, Ed25519 `verify_strict()`, ML-DSA `from_bytes` pk-derivation consistency check, redacted SLIP-10 `chain_code` Debug output.
+- **Ledger hardening (`zekko-ledger`)** — closed empty-input `TxKind::Stake` exemption, eliminated `PersistentLedger::apply_block` TOCTOU race under a single write lock, made `InMemoryLedger::commit_delta` atomic.
+- **Vault & CSP hardening (`apps/wallet-extension`, `apps/pq-playground`)** — in-place key scrubbing on lock, AES-GCM AAD binding (vault schema v4), bounded PBKDF2 iterations (`100k..=2M`), strict MV3 & HTML CSP (`connect-src 'none'`).
+- **Scanner & supply-chain hardening** — `MAX_WALK_DEPTH = 64`, 2 MiB file/binary/symlink guards, Markdown injection escaping, zero Trivy CVEs and zero Gitleaks findings.
+
+---
+
+## [0.5.0-oss-preview] — 2026-05-20 (Legacy L1 Prototype — Archived to `archive/l1-prototype-2026`)
+
+### Added
+- **40 Kani mathematical formal harnesses** verifying `supply_cap_never_exceeded` and `bft_quorum_requires_two_thirds` classic BFT quorum safety bounds, fully integrated into CI.
+- **5 fuzz targets expanded** (`fuzz_stark_verifier`, `fuzz_ledger_deserialize_block`, `fuzz_ledger_apply`, `fuzz_bft_message`, `fuzz_rpc_json`) with 300 seconds execution run time wired in CI.
+- **SPDX license headers CI hygiene check** to automatically enforce Apache 2.0 / MIT headers on all `.rs` workspace files.
+- **`apps/wallet-extension` Chromium popup wallet** fully configured with react, webpack, and typescript loader builds.
+- **Next.js rate-limited Faucet API** enforcing IP-based windows (3 requests/hour/IP), with retry-after header and strict RPC error handling.
+- **`docs/THREAT_MODEL.md`** classifying adversary types, capabilities, and system mitigation vectors.
+- **`docs/CRYPTO_REVIEW.md`** detailing cryptographic assumptions and verification checklist.
+- **`docs/AUDIT_SCOPE.md`** defining in-scope components, out-of-scope components, and pre-audit security coverage.
+- **`deny.toml` permissive license checks** and required CI `cargo audit` CVE vulnerability screening.
+- **`cargo geiger` SAST baseline scan** integrated into CI checks.
+- **Dilithium-3 post-quantum signature suite** with high-throughput cryptographic benchmarks.
+
+### Changed
+- **Plonky3 STARK defaults** — enabled `plonky3-backend` as the default prover in default cargo builds, feature-gated `mock-prover`.
+- **Compile-time mainnet protection** — introduced `PEDERSEN_G = 7` BabyBear generator compile-time safety checks when compiling under `--features mainnet`.
+- **BLS signature length parity verification** — aggregated votes verify that the public key roster length strictly matches the signatures list.
+- **Ledger modularization** — split single `zekko-ledger` file into 6 separate focused modules.
+- **Proposer weighted stake rotation** — updated Tendermint-lite proposer rotation to select proposers deterministically proportional to active staking power.
+- **Unstaking cooldown & unbonding queue** — implemented 2000-block cooldown queue for unstaking, with automated slashing during double-voting consensus faults.
+- **Persistent Prover Market reference** — persistent redb-backed prover marketplace indexing stake balances, job queues, and counter tables.
+
+---
 
 ## [0.3.0] — 2026-04-29 (S4 — Devnet UX: explorer, wallets, fee model, multinode libp2p)
 

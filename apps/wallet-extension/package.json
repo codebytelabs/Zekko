@@ -1,0 +1,28 @@
+{
+  "name": "zekko-wallet-extension",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "webpack --config webpack.config.js && node scripts/copy-assets.mjs",
+    "dev": "webpack --watch --config webpack.config.js",
+    "test": "jest --config jest.config.js",
+    "verify": "bash scripts/verify-extension.sh"
+  },
+  "dependencies": {
+    "@zekko/pq-sdk": "file:../../packages/pq-sdk",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.268",
+    "@types/jest": "^29.5.12",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.2",
+    "ts-loader": "^9.5.1",
+    "typescript": "^5.4.0",
+    "webpack": "^5.91.0",
+    "webpack-cli": "^5.1.4"
+  }
+}

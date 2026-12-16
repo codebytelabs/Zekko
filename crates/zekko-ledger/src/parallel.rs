@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Module M2-S1 — Parallel Transaction Execution.
 //!
 //! Two-phase block validation:
@@ -18,15 +19,17 @@ use crate::{
 
 /// Parallel block validation. Semantically equivalent to the serial
 /// `validate_and_delta`; returns the same `LedgerError` variants.
-pub fn validate_and_delta_parallel<L, S>(
+pub fn validate_and_delta_parallel<L, S, N>(
     block: &Block,
     head: &Head,
     lookup: L,
     validator_stake: S,
+    _is_nullifier_spent: N,
 ) -> Result<BlockDelta, LedgerError>
 where
     L: Fn(&Utxo) -> Option<UtxoEntry> + Sync,
     S: Fn(&[u8]) -> Amount + Sync,
+    N: Fn(&[u8; 32]) -> bool,
 {
     // Phase 1: serial pre-checks
     let expected_height = if head.height == 0 && head.total_issued == 0 {
@@ -81,6 +84,7 @@ where
     let mut consumed = Vec::<Utxo>::new();
     let mut created = HashMap::<Utxo, UtxoEntry>::new();
     let mut spent_this_block = HashSet::<Utxo>::new();
+    let spent_nullifiers = Vec::<[u8; 32]>::new();
     let mut stake_updates: Vec<(Vec<u8>, Amount)> = Vec::new();
     let mut unbonding_additions: Vec<UnbondingEntry> = Vec::new();
     let mut stake_decrements: Vec<(Vec<u8>, Amount)> = Vec::new();
@@ -90,7 +94,7 @@ where
         let per = per_tx[idx].as_ref().map_err(clone_ledger_error)?;
 
         let mut sum_in = per.sum_in;
-        for (u, entry_opt) in per.inputs.iter().zip(&per.live_entries) {
+        for (in_idx, (u, entry_opt)) in per.inputs.iter().zip(&per.live_entries).enumerate() {
             // Double-spend check
             if !spent_this_block.insert(*u) {
                 return Err(LedgerError::DoubleSpend(*u));
@@ -100,6 +104,13 @@ where
             let entry = if let Some(e) = entry_opt {
                 e.clone()
             } else if let Some(e) = created.remove(u) {
+                let signer_addr = zekko_types::Address::from_pubkey(&tx.inputs[in_idx].pubkey);
+                if signer_addr != e.owner {
+                    return Err(LedgerError::InvalidSignature {
+                        tx_id: tx.id(),
+                        input_index: in_idx,
+                    });
+                }
                 e
             } else {
                 return Err(LedgerError::UnknownUtxo(*u));
@@ -112,7 +123,7 @@ where
                     .ok_or(LedgerError::Overflow)?;
             }
 
-            if !created.contains_key(u) {
+            if entry_opt.is_some() {
                 consumed.push(*u);
             }
         }
@@ -120,38 +131,11 @@ where
         let sum_out = per.sum_out;
 
         if tx.inputs.is_empty() {
-            if idx != 0 && !matches!(tx.kind, TxKind::Stake { .. }) {
+            if idx != 0 || !matches!(tx.kind, TxKind::Transfer) {
                 return Err(LedgerError::NonCoinbaseEmptyInputs { index: idx });
             }
-            if let TxKind::Stake { validator_pubkey } = &tx.kind {
-                if tx.outputs.len() != 1 {
-                    return Err(LedgerError::InvalidStakeTransaction {
-                        reason: "stake tx must have exactly one output".into(),
-                    });
-                }
-                let validator_addr = zekko_types::Address::from_pubkey(validator_pubkey);
-                if tx.outputs[0].owner != validator_addr {
-                    return Err(LedgerError::InvalidStakeTransaction {
-                        reason: "stake output must be to the validator address".into(),
-                    });
-                }
-                stake_updates.push((validator_pubkey.clone(), tx.outputs[0].value));
-            }
-        } else if matches!(tx.kind, TxKind::Stake { .. }) {
-            if tx.outputs.len() != 1 {
-                return Err(LedgerError::InvalidStakeTransaction {
-                    reason: "stake tx must have exactly one output".into(),
-                });
-            }
-            if let TxKind::Stake { validator_pubkey } = &tx.kind {
-                let validator_addr = zekko_types::Address::from_pubkey(validator_pubkey);
-                if tx.outputs[0].owner != validator_addr {
-                    return Err(LedgerError::InvalidStakeTransaction {
-                        reason: "stake output must be to the validator address".into(),
-                    });
-                }
-                stake_updates.push((validator_pubkey.clone(), tx.outputs[0].value));
-            }
+        } else if let TxKind::Stake { validator_pubkey } = &tx.kind {
+            let stake_amount = crate::validation::validate_stake_tx(tx, validator_pubkey)?;
             let total_out = sum_out.checked_add(tx.fee.0).ok_or(LedgerError::Overflow)?;
             if total_out > sum_in {
                 return Err(LedgerError::ValueConservation {
@@ -160,6 +144,7 @@ where
                     reward: 0,
                 });
             }
+            stake_updates.push((validator_pubkey.clone(), stake_amount));
         } else if let TxKind::Unstake {
             validator_pubkey,
             amount,
@@ -172,9 +157,10 @@ where
                 });
             }
             let validator_addr = zekko_types::Address::from_pubkey(validator_pubkey);
-            let authorised = tx.inputs.iter().any(|input| {
-                zekko_types::Address::from_pubkey(&input.pubkey) == validator_addr
-            });
+            let authorised = tx
+                .inputs
+                .iter()
+                .any(|input| zekko_types::Address::from_pubkey(&input.pubkey) == validator_addr);
             if !authorised {
                 return Err(LedgerError::InvalidUnstakeTransaction {
                     reason: "unstake must be signed by the validator's address".into(),
@@ -211,6 +197,16 @@ where
                 destination: *destination,
             });
             stake_decrements.push((validator_pubkey.clone(), *amount));
+        } else if matches!(
+            tx.kind,
+            TxKind::Shielded { .. }
+                | TxKind::Shield { .. }
+                | TxKind::Spend { .. }
+                | TxKind::Unshield { .. }
+        ) {
+            return Err(LedgerError::UnsupportedTxKind(
+                "shielded transactions are not supported".into(),
+            ));
         } else {
             let total_out = sum_out.checked_add(tx.fee.0).ok_or(LedgerError::Overflow)?;
             if total_out > sum_in {
@@ -223,7 +219,13 @@ where
         }
 
         let txid = tx.id();
+        let is_stake_tx = matches!(tx.kind, TxKind::Stake { .. });
         for (i, out) in tx.outputs.iter().enumerate() {
+            // For Stake txs, outputs[0] is locked as validator stake and MUST NOT
+            // enter the spendable UTXO set. Change outputs (outputs[1..]) remain spendable.
+            if is_stake_tx && i == 0 {
+                continue;
+            }
             let u = Utxo {
                 tx: txid,
                 idx: i as u32,
@@ -252,6 +254,7 @@ where
         stake_updates,
         unbonding_additions,
         stake_decrements,
+        spent_nullifiers,
     })
 }
 
@@ -274,6 +277,18 @@ fn validate_tx_parallel<L>(idx: usize, tx: &Tx, lookup: &L) -> Result<PerTxValid
 where
     L: Fn(&Utxo) -> Option<UtxoEntry> + Sync,
 {
+    if matches!(
+        tx.kind,
+        TxKind::Shielded { .. }
+            | TxKind::Shield { .. }
+            | TxKind::Spend { .. }
+            | TxKind::Unshield { .. }
+    ) {
+        return Err(LedgerError::UnsupportedTxKind(
+            "shielded transactions are not supported".into(),
+        ));
+    }
+
     let mut sum_in: u128 = 0;
     let signing_hash = tx.signing_hash();
     let mut inputs = Vec::with_capacity(tx.inputs.len());
@@ -289,16 +304,19 @@ where
         // Signature verification — Ed25519 or Hybrid (S4 post-quantum)
         match input.signature_version() {
             zekko_types::SignatureVersion::Ed25519 => {
-                let pk = zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey)
-                    .map_err(|_| LedgerError::InvalidSignature {
+                let pk =
+                    zekko_crypto::signing::PublicKey::from_bytes(&input.pubkey).map_err(|_| {
+                        LedgerError::InvalidSignature {
+                            tx_id: tx.id(),
+                            input_index: in_idx,
+                        }
+                    })?;
+                let sig = zekko_crypto::signing::Signature::from_bytes(&input.signature).map_err(
+                    |_| LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
-                    })?;
-                let sig = zekko_crypto::signing::Signatur::from_bytes(&input.signature)
-                    .map_err(|_| LedgerError::InvalidSignature {
-                        tx_id: tx.id(),
-                        input_index: in_idx,
-                    })?;
+                    },
+                )?;
                 if pk.verify(&signing_hash.0, &sig).is_err() {
                     return Err(LedgerError::InvalidSignature {
                         tx_id: tx.id(),
@@ -308,25 +326,36 @@ where
             }
             #[cfg(feature = "post-quantum")]
             zekko_types::SignatureVersion::Hybrid => {
-                if input.pubkey.len() != 32 + 1952 || input.signature.len() < 1 + 64 {
+                use zekko_crypto::mldsa::{MlDsaLevel, MlDsaPublicKey, MlDsaSignature};
+
+                const MLDSA65_PK_LEN: usize = 1952;
+                const MLDSA65_SIG_LEN: usize = 3309;
+
+                if input.pubkey.len() != 32 + MLDSA65_PK_LEN
+                    || input.signature.len() != 1 + 64 + MLDSA65_SIG_LEN
+                {
                     return Err(LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
                     });
                 }
-                let (ed_pk_bytes, dil_pk_bytes) = input.pubkey.split_at(32);
+                let (ed_pk_bytes, mldsa_pk_bytes) = input.pubkey.split_at(32);
                 let ed_sig_bytes = &input.signature[1..1 + 64];
-                let dil_sig_bytes = &input.signature[1 + 64..];
+                let mldsa_sig_bytes = &input.signature[1 + 64..];
 
-                let ed_pk = zekko_crypto::signing::PublicKey::from_bytes(ed_pk_bytes)
-                    .map_err(|_| LedgerError::InvalidSignature {
-                        tx_id: tx.id(),
-                        input_index: in_idx,
+                let ed_pk =
+                    zekko_crypto::signing::PublicKey::from_bytes(ed_pk_bytes).map_err(|_| {
+                        LedgerError::InvalidSignature {
+                            tx_id: tx.id(),
+                            input_index: in_idx,
+                        }
                     })?;
-                let ed_sig = zekko_crypto::signing::Signatur::from_bytes(ed_sig_bytes)
-                    .map_err(|_| LedgerError::InvalidSignature {
-                        tx_id: tx.id(),
-                        input_index: in_idx,
+                let ed_sig =
+                    zekko_crypto::signing::Signature::from_bytes(ed_sig_bytes).map_err(|_| {
+                        LedgerError::InvalidSignature {
+                            tx_id: tx.id(),
+                            input_index: in_idx,
+                        }
                     })?;
                 if ed_pk.verify(&signing_hash.0, &ed_sig).is_err() {
                     return Err(LedgerError::InvalidSignature {
@@ -335,17 +364,17 @@ where
                     });
                 }
 
-                let dil_pk = zekko_crypto::dilithium::PublicKey::from_bytes(dil_pk_bytes)
+                let mldsa_pk = MlDsaPublicKey::from_bytes(MlDsaLevel::MlDsa65, mldsa_pk_bytes)
                     .map_err(|_| LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
                     })?;
-                let dil_sig = zekko_crypto::dilithium::Signature::from_bytes(dil_sig_bytes)
+                let mldsa_sig = MlDsaSignature::from_bytes(MlDsaLevel::MlDsa65, mldsa_sig_bytes)
                     .map_err(|_| LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
                     })?;
-                if dil_pk.verify(&signing_hash.0, &dil_sig).is_err() {
+                if mldsa_pk.verify(&signing_hash.0, b"", &mldsa_sig).is_err() {
                     return Err(LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
@@ -361,24 +390,31 @@ where
             }
             #[cfg(feature = "post-quantum")]
             zekko_types::SignatureVersion::DilithiumOnly => {
-                if input.pubkey.len() != 1952 || input.signature.len() < 2 {
+                use zekko_crypto::mldsa::{MlDsaLevel, MlDsaPublicKey, MlDsaSignature};
+
+                const MLDSA65_PK_LEN: usize = 1952;
+                const MLDSA65_SIG_LEN: usize = 3309;
+
+                if input.pubkey.len() != MLDSA65_PK_LEN
+                    || input.signature.len() != 1 + MLDSA65_SIG_LEN
+                {
                     return Err(LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
                     });
                 }
-                let dil_sig_bytes = &input.signature[1..];
-                let dil_pk = zekko_crypto::dilithium::PublicKey::from_bytes(&input.pubkey)
+                let mldsa_sig_bytes = &input.signature[1..];
+                let mldsa_pk = MlDsaPublicKey::from_bytes(MlDsaLevel::MlDsa65, &input.pubkey)
                     .map_err(|_| LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
                     })?;
-                let dil_sig = zekko_crypto::dilithium::Signature::from_bytes(dil_sig_bytes)
+                let mldsa_sig = MlDsaSignature::from_bytes(MlDsaLevel::MlDsa65, mldsa_sig_bytes)
                     .map_err(|_| LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
                     })?;
-                if dil_pk.verify(&signing_hash.0, &dil_sig).is_err() {
+                if mldsa_pk.verify(&signing_hash.0, b"", &mldsa_sig).is_err() {
                     return Err(LedgerError::InvalidSignature {
                         tx_id: tx.id(),
                         input_index: in_idx,
@@ -418,7 +454,7 @@ where
             .ok_or(LedgerError::Overflow)?;
     }
 
-    if tx.inputs.is_empty() && idx != 0 && !matches!(tx.kind, TxKind::Stake { .. }) {
+    if tx.inputs.is_empty() && (idx != 0 || !matches!(tx.kind, TxKind::Transfer)) {
         return Err(LedgerError::NonCoinbaseEmptyInputs { index: idx });
     }
 
@@ -477,12 +513,17 @@ fn clone_ledger_error(e: &LedgerError) -> LedgerError {
             tx_id: *tx_id,
             input_index: *input_index,
         },
+        LedgerError::DoubleSpendNullifier(n) => LedgerError::DoubleSpendNullifier(*n),
+        LedgerError::ShieldedTxError(s) => LedgerError::ShieldedTxError(s.clone()),
+        LedgerError::InvalidProof { height } => LedgerError::InvalidProof { height: *height },
+        LedgerError::UnsupportedTxKind(s) => LedgerError::UnsupportedTxKind(s.clone()),
     }
 }
 
 /// Directed conflict graph for transactions within a single block.
 #[derive(Debug)]
 pub struct TxConflictGraph {
+    /// Number of transactions in the analyzed block.
     pub num_txs: usize,
     /// `dependencies[i]` = tx indices that tx `i` depends on (earlier tx produces an output consumed by i).
     pub dependencies: Vec<Vec<usize>>,
@@ -491,6 +532,7 @@ pub struct TxConflictGraph {
 }
 
 impl TxConflictGraph {
+    /// Build a conflict/dependency graph for all transactions in `block`.
     pub fn from_block(block: &Block) -> Self {
         let n = block.txs.len();
         let mut deps: Vec<Vec<usize>> = vec![vec![]; n];
@@ -498,7 +540,11 @@ impl TxConflictGraph {
         let mut output_to_tx: HashMap<Utxo, usize> = HashMap::new();
         for (idx, tx) in block.txs.iter().enumerate() {
             let txid = tx.id();
+            let is_stake_tx = matches!(tx.kind, TxKind::Stake { .. });
             for (out_idx, _) in tx.outputs.iter().enumerate() {
+                if is_stake_tx && out_idx == 0 {
+                    continue;
+                }
                 output_to_tx.insert(
                     Utxo {
                         tx: txid,
@@ -537,21 +583,22 @@ impl TxConflictGraph {
         }
     }
 
+    /// Returns `true` when no pair of transactions spends the same input.
     pub fn is_conflict_free(&self) -> bool {
         self.conflicts.iter().all(|v| v.is_empty())
     }
 
+    /// Returns a topological order if all dependencies are acyclic.
     pub fn topological_order(&self) -> Option<Vec<usize>> {
         let mut in_degree: Vec<usize> = self.dependencies.iter().map(|d| d.len()).collect();
-        let mut queue: VecDeque<usize> =
-            (0..self.num_txs).filter(|&i| in_degree[i] == 0).collect();
+        let mut queue: VecDeque<usize> = (0..self.num_txs).filter(|&i| in_degree[i] == 0).collect();
         let mut order = Vec::with_capacity(self.num_txs);
         while let Some(u) = queue.pop_front() {
             order.push(u);
-            for v in 0..self.num_txs {
+            for (v, degree) in in_degree.iter_mut().enumerate().take(self.num_txs) {
                 if self.dependencies[v].contains(&u) {
-                    in_degree[v] -= 1;
-                    if in_degree[v] == 0 {
+                    *degree -= 1;
+                    if *degree == 0 {
                         queue.push_back(v);
                     }
                 }
@@ -563,6 +610,44 @@ impl TxConflictGraph {
             None
         }
     }
+}
+
+/// Groups a batch of transactions into non-conflicting execution buckets.
+/// Complexity: O(N × avg_inputs) — linear in transaction count.
+///
+/// Returns: `Vec<Vec<Tx>>` where each inner Vec is a bucket of disjoint txs
+///          that can be validated in parallel.
+pub fn conflict_partition(txs: Vec<Tx>) -> Vec<Vec<Tx>> {
+    let mut spent: HashSet<Utxo> = HashSet::new();
+    let mut buckets: Vec<Vec<Tx>> = Vec::new();
+    let mut current_bucket: Vec<Tx> = Vec::new();
+
+    for tx in txs {
+        let inputs: HashSet<Utxo> = tx
+            .inputs
+            .iter()
+            .map(|input| Utxo {
+                tx: input.prev_tx,
+                idx: input.prev_idx,
+            })
+            .collect();
+        if inputs.is_disjoint(&spent) {
+            spent.extend(inputs);
+            current_bucket.push(tx);
+        } else {
+            // Conflict: start new bucket
+            if !current_bucket.is_empty() {
+                buckets.push(std::mem::take(&mut current_bucket));
+                spent.clear();
+            }
+            spent.extend(inputs);
+            current_bucket.push(tx);
+        }
+    }
+    if !current_bucket.is_empty() {
+        buckets.push(current_bucket);
+    }
+    buckets
 }
 
 #[cfg(test)]
@@ -699,5 +784,109 @@ mod tests {
         let pos_a = order.iter().position(|&x| x == 1).unwrap();
         let pos_b = order.iter().position(|&x| x == 2).unwrap();
         assert!(pos_a < pos_b);
+    }
+
+    #[test]
+    fn test_conflict_partition_disjointness() {
+        let addr = sample_address();
+        let kp = Keypair::from_seed([1u8; 32]);
+        let utxo_a = Hash::of(b"utxo_a");
+        let utxo_b = Hash::of(b"utxo_b");
+
+        let tx1 = transfer_tx(vec![(utxo_a, 0, 50, &kp)], vec![(40, addr)], 10, 100);
+        let tx2 = transfer_tx(vec![(utxo_b, 0, 50, &kp)], vec![(40, addr)], 10, 100);
+        // tx3 conflicts with tx1
+        let tx3 = transfer_tx(vec![(utxo_a, 0, 50, &kp)], vec![(30, addr)], 20, 100);
+
+        let txs = vec![tx1.clone(), tx2.clone(), tx3.clone()];
+        let buckets = conflict_partition(txs);
+
+        // Verify that tx1 and tx2 are in the first bucket, and tx3 is in the second
+        assert_eq!(buckets.len(), 2);
+        assert_eq!(buckets[0].len(), 2);
+        assert_eq!(buckets[0][0].id(), tx1.id());
+        assert_eq!(buckets[0][1].id(), tx2.id());
+        assert_eq!(buckets[1].len(), 1);
+        assert_eq!(buckets[1][0].id(), tx3.id());
+
+        // Check bucket disjointness property
+        for bucket in &buckets {
+            let mut seen_inputs = HashSet::new();
+            for tx in bucket {
+                for input in &tx.inputs {
+                    let u = Utxo {
+                        tx: input.prev_tx,
+                        idx: input.prev_idx,
+                    };
+                    assert!(
+                        seen_inputs.insert(u),
+                        "Duplicate input UTXO in the same bucket!"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_consumed_matches_serial_on_intra_block_spend() -> Result<(), LedgerError> {
+        let kp = Keypair::from_seed([7u8; 32]);
+        let addr = Address::from_pubkey(&kp.verifying().to_bytes());
+        let reward = crate::block_reward(0);
+
+        let cb = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(reward),
+                owner: addr,
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: 100,
+        };
+        let cb_id = cb.id();
+
+        let mut spend = Tx {
+            version: 1,
+            kind: TxKind::Transfer,
+            inputs: vec![TxIn {
+                prev_tx: cb_id,
+                prev_idx: 0,
+                pubkey: kp.verifying().to_bytes().to_vec(),
+                signature: vec![],
+            }],
+            outputs: vec![TxOut {
+                value: Amount::from_zek(reward),
+                owner: addr,
+            }],
+            fee: Amount::from_zek(0),
+            valid_until: 100,
+        };
+        let sig = kp.sign(&spend.signing_hash().0);
+        spend.inputs[0].signature = sig.to_bytes().to_vec();
+
+        let block = wrap_block(0, vec![cb, spend]);
+        let head = Head::default();
+
+        let serial =
+            crate::validate_and_delta(&block, &head, |_| None, |_| Amount::from_zek(0), |_| false)?;
+        let parallel = validate_and_delta_parallel(
+            &block,
+            &head,
+            |_| None,
+            |_| Amount::from_zek(0),
+            |_| false,
+        )?;
+
+        assert!(
+            serial.consumed.is_empty(),
+            "intra-block spend must not mark intra-block UTXO as pre-block consumed"
+        );
+        assert_eq!(
+            parallel.consumed, serial.consumed,
+            "parallel consumed set must match serial consumed set"
+        );
+        assert_eq!(parallel.created.len(), serial.created.len());
+        Ok(())
     }
 }

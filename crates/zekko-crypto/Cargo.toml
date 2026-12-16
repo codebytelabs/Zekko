@@ -1,6 +1,6 @@
 [package]
 name        = "zekko-crypto"
-description = "Hashing, signatures, and threshold crypto primitives for Zekko."
+description = "Hashing, pure-Rust FIPS 204 ML-DSA, and hybrid signature primitives for Zekko."
 version     = { workspace = true }
 edition     = { workspace = true }
 license     = { workspace = true }
@@ -23,21 +23,37 @@ ed25519-dalek  = { workspace = true }
 rand           = { workspace = true }
 rand_chacha    = { workspace = true }
 zeroize        = { workspace = true }
-crypto-bigint  = "0.5.5"
 hex            = { workspace = true }
+getrandom      = "0.2"
+getrandom_04   = { package = "getrandom", version = "0.4", optional = true, features = ["wasm_js"] }
+
+# Optional: pure-Rust NIST FIPS 204 ML-DSA-44/65/87 (#![no_std], WASM-safe).
+fips204        = { workspace = true, optional = true }
+
+# Optional: pure-Rust secp256k1 ECDSA + Schnorr (for W2-01 dual-curve hybrid).
+k256           = { workspace = true, optional = true }
 
 # Optional: real BLS signatures via blst (heavy, feature-gated).
 blst           = { workspace = true, optional = true }
 
-# Optional: post-quantum signatures (Dilithium — heavy, feature-gated).
-pqcrypto-dilithium = { workspace = true, optional = true }
-pqcrypto-traits    = { workspace = true, optional = true }
-
 [features]
-default = []
-bls     = ["dep:blst"]
-post-quantum = ["dep:pqcrypto-dilithium", "dep:pqcrypto-traits"]
+default   = ["std", "ml-dsa", "secp256k1"]
+std       = []
+ml-dsa    = ["dep:fips204"]
+secp256k1 = ["dep:k256"]
+bls       = ["dep:blst"]
+wasm      = ["getrandom/js", "dep:getrandom_04"]
 
 [dev-dependencies]
-proptest = { workspace = true }
-bincode  = { workspace = true }
+proptest  = { workspace = true }
+bincode   = { workspace = true }
+criterion = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bench]]
+name    = "pq_bench"
+path    = "../../benches/pq_bench.rs"
+harness = false
+

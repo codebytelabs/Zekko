@@ -1,64 +1,65 @@
-# Security Policy
+# Security Policy & Threat Model (`zekko-pq`)
 
-Thank you for helping keep Zekko and its users safe.
+> **Audit Status:** External cryptographic audit is **pending**. Use `zekko-pq` for evaluation, R&D, and pilot integrations until an independent third-party audit is completed.
+
+---
 
 ## Supported Versions
 
-Zekko is **pre-mainnet, devnet-only software**. Security updates are applied to the latest `main` branch and the most recent tagged release.
+| Version / Target | Supported | Notes |
+|---|---|---|
+| `v0.1.0-pq-sdk` (`main`) | Yes | Active Path C release (`zekko-types`, `zekko-crypto`, `zekko-wasm`, `zekko-scan`, `zekko-ledger`, `@zekko/pq-sdk`) |
+| `archive/l1-prototype-2026` | No | Archived L1/zkVM prototype; unmaintained |
 
-| Version       | Status            | Security fixes |
-|---------------|-------------------|----------------|
-| `main`        | active devnet     | yes            |
-| Latest tag    | active devnet     | yes            |
-| Older tags    | not supported     | no             |
+---
 
-There is no production mainnet, no token, and no financial value secured by this software at this time. Once a public testnet (and eventually mainnet) is launched, this policy will be revised and a formal bug bounty program announced.
+## Threat Model & Cryptographic Guarantees
+
+`zekko-pq` is designed for post-quantum hybrid custody and off-chain/L2 transaction authorization under the following security model:
+
+### 1. Dual-Curve Hybrid Verification (`HybridEnvelope`)
+- **Conjunction (AND) Semantics:** For hybrid schemes (`HybridEd25519MlDsa65`, `HybridEd25519MlDsa87`, `HybridSecp256k1MlDsa65`, `HybridSecp256k1MlDsa87`), `verify_envelope` **requires both** the classical signature (`Ed25519` or `secp256k1` ECDSA) **and** the NIST FIPS 204 `ML-DSA` signature to verify.
+- **Fault Isolation:** If a cryptanalytically relevant quantum computer breaks `Ed25519`/`secp256k1`, the `ML-DSA` leg remains secure. Conversely, if a classical flaw is discovered in `ML-DSA`, the classical leg preserves pre-quantum security.
+
+### 2. Downgrade, Cross-Leg Substitution & Replay Resistance
+- **Public-Key-Bound Preimage:** Every signature commits to the envelope version (`ZEKKO_ENV_V1`), explicit `CryptoScheme` identifier, caller-supplied domain separation tag (`<= 128 B`), payload (`<= 1 MiB`), **`classical_pk`**, and **`pq_pk`**. Neither leg can be substituted with another signer's keypair, and an attacker cannot strip `ML-DSA` to downgrade a hybrid envelope.
+- **Bounded Wire Decoding:** `HybridEnvelope::from_bytes` enforces a strict `2 MiB` deserialization limit (`bincode::DefaultOptions::with_limit`) to prevent allocation/OOM DoS on untrusted inputs.
+
+### 3. Malleability Prevention
+- **Low-S ECDSA Normalization:** `secp256k1` signatures are normalized and verified against canonical low-S bounds via `k256 = "0.14.0"`, preventing third-party signature malleability.
+- **Strict Ed25519 Verification:** `ed25519-dalek` uses `verify_strict()` to reject small-order keys and non-canonical signatures.
+- **Strict FIPS 204 Lengths & Key Consistency:** `ML-DSA-44` (`1312` / `2560` / `2420` B), `ML-DSA-65` (`1952` / `4032` / `3309` B), and `ML-DSA-87` (`2592` / `4896` / `4627` B) enforce exact finalized NIST FIPS 204 byte lengths and verify `pk == sk.get_public_key()` on import.
+
+### 4. Memory Safety & Key Hygiene
+- **Zero `unsafe` Code:** All workspace crates enforce `#![deny(unsafe_code)]`, `unwrap_used = "deny"`, `expect_used = "deny"`, and `panic = "deny"` in non-test code.
+- **Zeroize on Drop & Temporaries:** Secret key structs (`AgileKeypair`, `MlDsaKeypair`, `HybridEdKeypair`, `HybridSecp256k1Keypair`) and intermediate seed/secret buffers use `ZeroizeOnDrop` / `Zeroizing`, redact secrets in `fmt::Debug`, enforce scheme-domain-separated KDFs, and write Unix key files with `0o600` permissions.
+- **Zero C-FFI:** Core cryptography is 100% pure Rust (`fips204 = "0.5.1"`, `ed25519-dalek = "2"`, `k256 = "0.14.0"`), eliminating C memory-corruption surfaces and enabling deterministic `wasm32-unknown-unknown` builds.
+
+### 5. Local-Only Browser Key Custody (`wallet-extension` & `pq-playground`)
+- **Zero Server Key Transmission:** All key generation, deterministic seed derivation, and signing execute locally inside the browser's WebAssembly sandbox (`@zekko/pq-sdk`) using `crypto.getRandomValues` (`getrandom`), enforced with `connect-src 'none'` CSP in the MV3 extension.
+- **Authenticated Vault Encryption:** `apps/wallet-extension` encrypts keys at rest with PBKDF2-SHA256 (`600,000` iterations, bounded `100k–2M`) and AES-256-GCM binding `name`, `address`, `scheme`, `schema`, and `iterations` via `additionalData` (AAD), scrubbing secrets in-place on lock.
+
+---
+
+## Supply-Chain & Fuzzing Controls
+
+- **Dependency Auditing:** Enforced in CI via `cargo audit` and `cargo deny check` (`deny.toml`).
+- **Secret Scanning:** Enforced in CI via `gitleaks` (`.gitleaks.toml`).
+- **Continuous Fuzzing:** Nightly `cargo-fuzz` targets in `fuzz/` (`fuzz_hybrid_envelope`, ML-DSA verification, ledger state transitions).
+- **Formal Verification:** Kani bounded model checking harnesses in `crates/zekko-ledger` for supply-cap conservation.
+
+---
 
 ## Reporting a Vulnerability
 
-**Do not open a public GitHub issue or pull request for a suspected vulnerability.**
+Please **do not** open public GitHub issues for security vulnerabilities.
 
-Please email **`security@zekko.org`** with:
+- **Email:** `codebyte.devs@gmail.com` (subject: `[SECURITY] zekko-pq: <short summary>`)
+- **GitHub:** Private Security Advisories via the repository's **Security** tab.
 
-- A clear description of the issue.
-- Steps to reproduce, ideally with a minimal proof-of-concept (commit hash, command line, expected vs. observed behaviour).
-- Affected modules / crates.
-- Your assessment of impact and severity.
-- Optional: any suggested mitigation or fix.
+Include:
+1. Affected crate/package and version or commit hash.
+2. Minimal reproduction steps or proof-of-concept input.
+3. Expected vs. actual security behavior and potential impact.
 
-You may encrypt your report with our PGP key — published at <https://zekko.org/.well-known/security.txt> once the public website is live (placeholder pending the move from devnet).
-
-### What to expect
-
-- **Acknowledgement** within 48 hours (best effort while pre-mainnet).
-- **Initial triage** within 7 days, including a severity assessment using CVSS 3.1.
-- **Coordinated disclosure**: we'll work with you on a timeline and credit you in the changelog and security advisory if you wish.
-- We do **not** currently offer monetary bounties; once mainnet launches a formal program will be put in place.
-
-## Scope
-
-In scope:
-
-- All crates under `crates/` (consensus, ledger, mempool, p2p, rpc, stark, zkvm, prover-market, types, crypto, node, cli, sdk).
-- Provided devnet operator tooling under `scripts/`.
-- The reference Docker stack (`docker-compose.devnet.yml`, `Dockerfile`).
-- The bundled wallets and explorer UIs.
-
-Out of scope (please do not file these as security issues):
-
-- Vulnerabilities in third-party dependencies that are already publicly tracked (`cargo audit` advisories).
-- Issues that require physical access to the operator's machine or compromised CI credentials.
-- Theoretical attacks on stubbed components (e.g. the BLAKE3 placeholder STARK prover) that no longer apply once the real SP1 backend lands.
-- Findings purely about devnet ergonomics, log verbosity, or rate-limiting (file a normal issue instead).
-
-## Hardening commitments
-
-Zekko maintains the following defensive practices on `main`:
-
-- `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace` are required CI gates.
-- `cargo audit` runs on every PR.
-- Cryptographic primitives (`zekko-crypto`, address scheme, signature paths) require dual review under `CODEOWNERS`.
-- Monetary policy invariants in `zekko-ledger` are property-tested.
-- All commits are PR-reviewed; direct push to `main` is not permitted.
-
-We welcome reports that identify weaknesses in any of these processes themselves.
+We aim to acknowledge reports within **48 hours** and provide an initial triage assessment within **5 business days**.

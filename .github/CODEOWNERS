@@ -10,13 +10,14 @@
 # Default owner for everything
 *                                       @vishnuvardhanmedara
 
-# Security-sensitive crates require dual review per CONTRIBUTING.md.
+# Security-sensitive crates & packages require careful review per CONTRIBUTING.md.
+/crates/zekko-types/                    @vishnuvardhanmedara
 /crates/zekko-crypto/                   @vishnuvardhanmedara
+/crates/zekko-wasm/                     @vishnuvardhanmedara
+/crates/zekko-scan/                     @vishnuvardhanmedara
 /crates/zekko-ledger/                   @vishnuvardhanmedara
-/crates/zekko-consensus/                @vishnuvardhanmedara
-/crates/zekko-mempool/                  @vishnuvardhanmedara
-/crates/zekko-stark/                    @vishnuvardhanmedara
-/crates/zekko-zkvm/                     @vishnuvardhanmedara
+/packages/pq-sdk/                       @vishnuvardhanmedara
+/apps/wallet-extension/                 @vishnuvardhanmedara
 
 # Build / supply-chain — review every dependency change.
 /Cargo.toml                             @vishnuvardhanmedara

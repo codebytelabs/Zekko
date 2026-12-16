@@ -29,6 +29,9 @@ hex           = { workspace = true }
 proptest = { workspace = true }
 
 [features]
-default = []
+default = ["post-quantum"]
 persistent = ["redb"]
-post-quantum = ["zekko-crypto/post-quantum"]
+post-quantum = ["zekko-crypto/ml-dsa"]
+
+[lints]
+workspace = true

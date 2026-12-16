@@ -1,32 +1,33 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Cryptographic primitives for Zekko.
 //!
-//! - **Hashing:** BLAKE3 (content addressing), SHA‑256 / SHA‑3 (interop).
-//! - **User signatures:** Ed25519 via `ed25519-dalek`.
-//! - **Validator signatures (BLS):** feature‑gated behind `bls` via `blst`.
-//! - **Threshold signatures / DKG:** a minimal in‑memory stub is provided so the
-//!   rest of the stack can compile and be exercised in tests. A production
-//!   implementation will replace [`threshold::InMemoryCommittee`] in a future
-//!   sprint (see `SPRINT_PLAN.md`).
+//! - **Hashing:** BLAKE3 (content addressing), SHA-256 / SHA-3 / Keccak-256 (interop).
+//! - **Classical signatures:** Ed25519 via `ed25519-dalek`.
+//! - **Post-quantum signatures:** Pure-Rust NIST FIPS 204 ML-DSA-44/65/87 via `fips204` (`ml-dsa`).
+//! - **Hybrid signatures:** Ed25519 + ML-DSA-65 (`hybrid`).
+//! - **Key derivation:** SLIP-10 Ed25519 hierarchical derivation (`slip10`).
+//! - **Validator signatures (BLS):** feature-gated behind `bls` via `blst`.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
 
-pub mod dkg;
-pub mod dilithium_agg;
 pub mod hash;
-pub mod pedersen;
 pub mod signing;
 pub mod slip10;
-pub mod threshold;
 
 #[cfg(feature = "bls")]
 pub mod bls;
 
-#[cfg(feature = "post-quantum")]
-pub mod dilithium;
+#[cfg(feature = "ml-dsa")]
+pub mod mldsa;
 
-#[cfg(feature = "post-quantum")]
+#[cfg(feature = "ml-dsa")]
 pub mod hybrid;
+
+#[cfg(all(feature = "secp256k1", feature = "ml-dsa"))]
+pub mod hybrid_secp256k1;
+
+pub mod agility;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -41,10 +42,6 @@ pub enum CryptoError {
     /// Signature did not verify against the provided message and key.
     #[error("verification failed")]
     VerifyFailed,
-
-    /// Threshold scheme failed (not enough shares, wrong committee, etc.).
-    #[error("threshold error: {0}")]
-    Threshold(String),
 
     /// Key material decode failed.
     #[error("invalid key material: {0}")]
@@ -95,7 +92,7 @@ pub fn verify_gossip_signature(payload: &[u8], pubkey: &[u8], signature: &[u8]) 
         Ok(pk) => pk,
         Err(_) => return false,
     };
-    let sig = match signing::Signatur::from_bytes(signature) {
+    let sig = match signing::Signature::from_bytes(signature) {
         Ok(s) => s,
         Err(_) => return false,
     };

@@ -48,6 +48,33 @@ __pycache__/
 # Node.js dependencies
 node_modules/
 
+# Path C / Graphify / WASM / Private Seed CRM
+.graphify_*
+graphify-out/
+pkg/
+packages/pq-sdk/wasm/
+packages/pq-sdk/wasm-node/
+apps/pq-playground/dist/
+packages/pq-sdk/dist/
+seed/
+
+# App / package build outputs (wallet extension, Next.js apps)
+apps/*/dist/
+apps/*/build/
+apps/*/.next/
+apps/packages/*/dist/
+packages/*/dist/
+
+# Coverage / E2E artifacts
+coverage/
+**/coverage/
+playwright-report/
+**/playwright-report/
+test-results/
+**/test-results/
+blob-report/
+**/blob-report/
+
 # Windsurf IDE
 .windsurf/
 
@@ -64,20 +91,25 @@ data/
 
 # Private working documents (never commit)
 PLAN.md
+implementation_plan_*.md
 .forme.md
 LLM.md
 SPRINT_PLAN.md
 ZEKKO_DEEP_DIVE_REVIEW.md
 Zekko_MASTER.md
 *.private.md
-docs/internal/
 docs/Zekko conversation.md
 
-# Internal docs — not for public consumption
+# Internal docs directories — all gitignored
+docs/archive/
+docs/sprints/
+docs/session-chat/
+docs/funding/
+docs/reports/
+docs/internal/
+
+# Dot-file drafts in docs/
 docs/.comprehensive_review.md
 docs/.next_sprint_plan.md
 docs/.recommendations.md
-docs/STATUS.md
 docs/assets/logo/*.md
-docs/masterplan-oss-launch.md
-docs/internal/

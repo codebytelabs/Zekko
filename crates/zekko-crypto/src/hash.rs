@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Hashing primitives.
 //!
 //! BLAKE3 is the default content hash; SHA‑256 / SHA‑3 are exposed for interop
@@ -36,6 +37,7 @@ pub fn sha3_256(data: &[u8]) -> [u8; 32] {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+services:
+  pq-playground:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: playground
+    ports:
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  zekko-scan:
+    profiles:
+      - cli
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: scanner
+    volumes:
+      - .:/workspace:ro
+    working_dir: /workspace
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command:
+      - repo
+      - /workspace/crates/zekko-crypto
+      - --format
+      - markdown

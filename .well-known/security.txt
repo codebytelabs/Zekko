@@ -1,0 +1,5 @@
+Contact: https://github.com/codebytelabs/Zekko/security/advisories/new
+Expires: 2027-06-05T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://github.com/codebytelabs/Zekko/blob/main/.well-known/security.txt
+Policy: https://github.com/codebytelabs/Zekko/blob/main/SECURITY.md

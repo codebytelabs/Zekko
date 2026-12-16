@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Zekko Wallet",
+  "name": "Zekko PQ Wallet",
   "version": "0.1.0",
-  "description": "Zekko zk1 wallet extension",
-  "permissions": ["storage", "activeTab"],
+  "description": "Zekko Post-Quantum Hybrid Custody & Signing Extension (Local FIPS 204 WASM)",
+  "permissions": ["storage", "alarms"],
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
@@ -15,10 +15,7 @@
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"]
-    }
-  ]
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; connect-src 'none'"
+  }
 }

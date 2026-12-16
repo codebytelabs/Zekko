@@ -1,105 +1,51 @@
 <p align="center">
-  <img src="docs/assets/logo/zekko-logo-128.png" alt="Zekko" width="96" height="96">
+  <img src="docs/assets/logo/zekko-logo-128.png" alt="Zekko PQ" width="96" height="96">
 </p>
 
-# Contributing to Zekko
+# Contributing to Zekko PQ (`zekko-pq`)
 
-Thanks for your interest in Zekko. Zekko is a store‑of‑value protocol — code in this repository will eventually secure user funds at civilizational scale. Please hold every change to that standard.
+Thanks for contributing to Zekko PQ. Every crate in this workspace handles cryptographic key material, post-quantum verification, or custody invariants — please keep changes small, well-tested, and auditable.
 
 ---
 
 ## Ground Rules
 
-1. **Less is better than more.** Prefer minimal, DRY changes. If a behavior change can be done in 5 lines, do not write 50.
-2. **Tests are mandatory.** Every feature lands with unit tests; every invariant (monetary policy, consensus, crypto) also lands with property tests. Do not weaken or delete existing tests without explicit direction.
-3. **No fallback `try/catch` everywhere.** Handle real failures explicitly. Use `Result` + `?` idiomatically.
-4. **No hard‑coded shortcuts.** Write general‑purpose solutions even when a single call site exists today.
-5. **Security first.** Any change touching crypto, consensus, the ledger, or the mempool requires sign‑off from a second agent.
-6. **Secrets never land in code.** Use environment variables or the standard config loader. Zeroize any key material; never log it.
-7. **No secrets in logs.** `tracing::debug!` and up must be safe to publish.
+1. **Zero `unsafe` & zero non-test panics:** `#![deny(unsafe_code)]`, `unwrap_used = "deny"`, `expect_used = "deny"`, and `panic = "deny"` are enforced across the Rust workspace.
+2. **Pure Rust in default builds:** Never introduce C-FFI dependencies into `zekko-types`, `zekko-crypto` (default features), `zekko-wasm`, or `zekko-scan`. Everything in the signing path must compile cleanly to `wasm32-unknown-unknown`.
+3. **Tests & regression cases are mandatory:** Every security fix or feature requires unit/regression tests covering both happy and adversarial paths.
+4. **Never commit secrets or private CRM data:** Keep `.env`, key files, and `seed/` untracked. `gitleaks` runs on every PR.
 
 ---
 
-## Development Environment
+## Pre-Commit Verification Checklist
 
 ```bash
-# Install rustup (if not already)
-curl https://sh.rustup.rs -sSf | sh
-
-# Pinned toolchain is installed automatically from rust-toolchain.toml
-rustup component add rustfmt clippy
-
-# Additional tools (recommended)
-cargo install cargo-audit cargo-deny cargo-nextest
-```
-
-Clone the repo and build:
-
-```bash
-git clone https://github.com/codebytelabs/Zekko && cd zekko
-cargo build --workspace
-cargo test --workspace
-```
-
----
-
-## Pre‑Commit Checklist
-
-Every PR must pass:
-
-```bash
+# Rust workspace + benchmarks + WASM
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo audit           # no known vulnerable deps
-cargo deny check      # license + source policy (Apache‑2.0 / MIT allowed)
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo bench -p zekko-crypto --bench pq_bench -- --test
+cargo check -p zekko-types -p zekko-crypto -p zekko-wasm \
+  --target wasm32-unknown-unknown --no-default-features --features "ml-dsa,secp256k1,wasm"
+
+# TypeScript SDK, Wallet Extension & Playground
+(cd packages/pq-sdk && npm ci && npm run build:wasm && npm run build && npm test -- --run)
+(cd apps/wallet-extension && npm ci && npm test && npm run build && npm run verify)
+(cd apps/pq-playground && npm ci && npm run build)
 ```
 
-CI enforces the same gates on every PR.
+---
+
+## Commit Conventions
+
+Use [Conventional Commits](https://www.conventionalcommits.org/):
+- `feat(crypto): ...`
+- `fix(ledger): ...`
+- `sec(wallet): ...`
+- `docs(readme): ...`
 
 ---
 
-## Commit / PR Conventions
+## Security Disclosures
 
-- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(ledger): enforce 21T supply cap`, `fix(consensus): handle equivocation slash`, `chore(ci): pin rust 1.78`.
-- PRs should be small, focused, and reference an open issue when one exists.
-- PR description must include: **what** changed, **why**, **what could break**, and **how it was tested**.
-- Add an entry to [`CHANGELOG.md`](./CHANGELOG.md) under `[Unreleased]` in the appropriate section (`Added` / `Changed` / `Fixed` / `Security`).
-
----
-
-## Code Style
-
-- Edition 2021. Rust stable pinned in [`rust-toolchain.toml`](./rust-toolchain.toml).
-- **Naming:** `snake_case` for functions/variables; `PascalCase` for types/traits; `SCREAMING_SNAKE_CASE` for constants.
-- **Modules:** keep public surface minimal; prefer `pub(crate)` / `pub(super)`.
-- **Errors:** use `thiserror` for library errors, `anyhow` only at binary boundaries.
-- **Logging:** use `tracing` everywhere (`info!`, `warn!`, `error!`, `debug!`, `trace!`). Never `println!`.
-- **Comments & docs:** do not add or delete comments unless requested; keep rustdoc on all public items.
-
----
-
-## Security‑Sensitive Changes
-
-Files or modules that require dual review:
-
-- `crates/zekko-crypto/**`
-- `crates/zekko-ledger/**` (especially monetary‑policy functions)
-- `crates/zekko-consensus/**`
-- `crates/zekko-mempool/**` (threshold crypto paths)
-- `crates/zekko-stark/**` (proof verification)
-- Anything that changes `Cargo.toml` dependencies
-
-Mark the PR with the `security-sensitive` label and request review from a second owner before merge.
-
----
-
-## Reporting Vulnerabilities
-
-**Do not** open a public issue. Email `security@zekko.org` (placeholder — replace with the real contact once bootstrapped). Reports are acknowledged within 48 hours.
-
----
-
-## License
-
-By contributing, you agree that your contributions are dual‑licensed under the terms of [`LICENSE-MIT`](./LICENSE-MIT) and [`LICENSE-APACHE`](./LICENSE-APACHE), without any additional terms or conditions.
+Do **not** open public issues for vulnerabilities. Follow [`SECURITY.md`](SECURITY.md).

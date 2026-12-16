@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Sparse Merkle Tree (SMT) for UTXO state root with inclusion proofs.
 //!
 //! This module implements a depth-256 binary Sparse Merkle Tree where:
@@ -65,8 +66,9 @@ fn precompute_empty_hashes() -> Vec<Hash> {
 
     // Build empty internal nodes bottom-up: parent = hash(empty_child, empty_child)
     for _ in (0..SMT_DEPTH).rev() {
-        let child = *hashes.last().unwrap();
-        hashes.push(hash_internal(&child, &child));
+        if let Some(child) = hashes.last().copied() {
+            hashes.push(hash_internal(&child, &child));
+        }
     }
     hashes.reverse(); // now hashes[d] corresponds to depth d
     hashes
@@ -234,9 +236,7 @@ impl SparseMerkleTree {
         let bit_offset = depth % 8; // how many bits into this byte
 
         // Zero out all bytes after the current byte
-        for i in (byte_idx + 1)..32 {
-            hash.0[i] = 0;
-        }
+        hash.0[(byte_idx + 1)..32].fill(0);
 
         // Mask the current byte: keep top bit_offset bits
         // bit_offset=0 means keep 0 bits in this byte (zero it)
@@ -376,6 +376,7 @@ impl Default for SparseMerkleTree {
 // ==========================================================================
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use zekko_types::{Address, Amount};

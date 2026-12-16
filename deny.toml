@@ -1,9 +1,8 @@
-# cargo-deny configuration for Zekko.
+# cargo-deny configuration for Zekko PQ Custody & Migration Kit.
 # Run locally:   cargo deny check
 # Categories:    advisories, licenses, sources, bans
 
 [graph]
-# Only check the host target by default; CI is welcome to expand this list.
 all-features = false
 no-default-features = false
 
@@ -21,6 +20,8 @@ ignore = []
 
 # -----------------------------------------------------------------------------
 # Licenses — Zekko is dual MIT OR Apache-2.0; only permissive deps allowed.
+# Explicitly includes MIT, Apache-2.0, and Unicode-3.0 for fips204, k256,
+# wasm-bindgen, and their transitive dependencies.
 # -----------------------------------------------------------------------------
 [licenses]
 confidence-threshold = 0.93
@@ -41,11 +42,6 @@ allow = [
 ]
 exceptions = []
 
-[[licenses.clarify]]
-name = "ring"
-expression = "MIT AND ISC AND OpenSSL"
-license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
-
 # -----------------------------------------------------------------------------
 # Bans — duplicate crate detection.
 # -----------------------------------------------------------------------------
@@ -65,5 +61,4 @@ skip-tree = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Add trusted git sources here as needed (e.g. SP1 fork while upstreaming).
 allow-git = []

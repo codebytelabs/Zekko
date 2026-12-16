@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! SLIP-10 ed25519 hierarchical key derivation.
 //!
 //! Implements the ed25519 curve variant of [SLIP-0010] used by Solana,
@@ -12,10 +13,13 @@
 use crate::CryptoError;
 use hmac::{Hmac, Mac};
 use sha2::Sha512;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// SLIP-10 master key constant for the ed25519 curve.
 const ED25519_MASTER_KEY: &[u8] = b"ed25519 seed";
+
+/// Minimum allowed SLIP-10 seed length in bytes (128 bits per SLIP-0010).
+pub const MIN_SEED_LEN: usize = 16;
 
 /// Hardened-derivation offset from BIP-32. Every ed25519 child must use it.
 const HARDENED_OFFSET: u32 = 0x8000_0000;
@@ -36,23 +40,33 @@ pub struct Slip10Node {
 impl std::fmt::Debug for Slip10Node {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Slip10Node")
-            .field("chain_code", &hex::encode(self.chain_code))
-            .finish_non_exhaustive()
+            .field("private_key", &"[REDACTED]")
+            .field("chain_code", &"[REDACTED]")
+            .finish()
     }
 }
 
 impl Slip10Node {
-    /// Compute the master node `m` from a BIP-39 seed (typically 64 bytes).
+    /// Compute the master node `m` from a BIP-39 seed (at least [`MIN_SEED_LEN`] = 16 bytes;
+    /// typically 64 bytes).
     pub fn master(seed: &[u8]) -> Result<Self, CryptoError> {
+        if seed.len() < MIN_SEED_LEN {
+            return Err(CryptoError::InvalidKey(format!(
+                "SLIP-10 seed must be at least {MIN_SEED_LEN} bytes, got {}",
+                seed.len()
+            )));
+        }
         let mut mac = <Hmac<Sha512> as Mac>::new_from_slice(ED25519_MASTER_KEY)
             .map_err(|e| CryptoError::InvalidKey(format!("hmac init: {e}")))?;
         mac.update(seed);
-        let result = mac.finalize().into_bytes();
-        let (left, right) = result.split_at(32);
+        let mut digest = mac.finalize().into_bytes();
+        let mut raw = Zeroizing::new([0u8; 64]);
+        raw.copy_from_slice(&digest);
+        digest.as_mut_slice().zeroize();
         let mut private_key = [0u8; 32];
         let mut chain_code = [0u8; 32];
-        private_key.copy_from_slice(left);
-        chain_code.copy_from_slice(right);
+        private_key.copy_from_slice(&raw[..32]);
+        chain_code.copy_from_slice(&raw[32..]);
         Ok(Self {
             private_key,
             chain_code,
@@ -68,12 +82,14 @@ impl Slip10Node {
         mac.update(&[0x00]);
         mac.update(&self.private_key);
         mac.update(&hardened.to_be_bytes());
-        let result = mac.finalize().into_bytes();
-        let (left, right) = result.split_at(32);
+        let mut digest = mac.finalize().into_bytes();
+        let mut raw = Zeroizing::new([0u8; 64]);
+        raw.copy_from_slice(&digest);
+        digest.as_mut_slice().zeroize();
         let mut private_key = [0u8; 32];
         let mut chain_code = [0u8; 32];
-        private_key.copy_from_slice(left);
-        chain_code.copy_from_slice(right);
+        private_key.copy_from_slice(&raw[..32]);
+        chain_code.copy_from_slice(&raw[32..]);
         Ok(Self {
             private_key,
             chain_code,
@@ -111,6 +127,7 @@ pub fn derive_ed25519_seed(bip39_seed: &[u8], path: &[u32]) -> Result<[u8; 32], 
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -161,5 +178,28 @@ mod tests {
             hex::encode(leaf.private_key),
             "8f94d394a8e8fd6b1bc2f3f49f5c47e385281d5c17e65324b0f62483e37e8793"
         );
+    }
+
+    #[test]
+    fn slip10_master_rejects_short_seeds() {
+        assert!(matches!(
+            Slip10Node::master(&[]),
+            Err(CryptoError::InvalidKey(_))
+        ));
+        assert!(matches!(
+            Slip10Node::master(&[0x42u8; 15]),
+            Err(CryptoError::InvalidKey(_))
+        ));
+        assert!(Slip10Node::master(&[0x42u8; 16]).is_ok());
+    }
+
+    #[test]
+    fn slip10_debug_redacts_chain_code_and_private_key() {
+        let seed = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let node = Slip10Node::master(&seed).unwrap();
+        let dbg = format!("{node:?}");
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(!dbg.contains(&hex::encode(node.chain_code)));
+        assert!(!dbg.contains(&hex::encode(node.private_key)));
     }
 }

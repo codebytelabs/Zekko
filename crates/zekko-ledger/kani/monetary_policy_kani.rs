@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Kani formal verification for ledger monetary policy invariants (R11 of GRAND_PLAN2.md).
 //!
 //! This file contains Kani proofs for critical monetary policy invariants:

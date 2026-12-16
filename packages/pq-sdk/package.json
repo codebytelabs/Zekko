@@ -1,0 +1,40 @@
+{
+  "name": "@zekko/pq-sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency WebAssembly + TypeScript SDK for NIST FIPS 204 ML-DSA and dual-curve post-quantum hybrid signatures",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "wasm",
+    "wasm-node"
+  ],
+  "scripts": {
+    "build:wasm": "wasm-pack build ../../crates/zekko-wasm --target bundler --out-dir ../../packages/pq-sdk/wasm && wasm-pack build ../../crates/zekko-wasm --target nodejs --out-dir ../../packages/pq-sdk/wasm-node",
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "post-quantum",
+    "ml-dsa",
+    "fips-204",
+    "hybrid-signatures",
+    "wasm",
+    "ed25519",
+    "secp256k1",
+    "custody"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

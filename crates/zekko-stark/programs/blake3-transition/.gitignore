@@ -1,6 +1,0 @@
-# SP1 / cargo build artefacts. The compiled ELF is checked in to
-# `elf/blake3-transition.elf` (small binary, deterministic given a fixed
-# guest source + SP1 toolchain version). Everything else is local-only.
-target/
-Cargo.lock
-*.bk

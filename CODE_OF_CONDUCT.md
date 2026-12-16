@@ -26,7 +26,7 @@ Examples of unacceptable behavior include:
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the maintainers at **conduct@zekko.org**. All complaints will be reviewed and investigated promptly and fairly. Maintainers are obligated to respect the privacy and security of the reporter.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported by opening a [private security advisory](https://github.com/codebytelabs/Zekko/security/advisories/new) or contacting the maintainers via [GitHub Issues](https://github.com/codebytelabs/Zekko/issues) with the label `code-of-conduct`. All complaints will be reviewed and investigated promptly and fairly. Maintainers are obligated to respect the privacy and security of the reporter.
 
 Maintainers may remove, edit, or reject contributions that are not aligned with this Code of Conduct, and will communicate reasons for moderation decisions when appropriate.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#![allow(clippy::unwrap_used)]
 //! Integration tests for S1 — Parallel Transaction Execution.
 //!
 //! Invariant: for every block, `apply_block_parallel` must produce the same
@@ -5,9 +7,7 @@
 
 use zekko_crypto::signing::Keypair;
 use zekko_ledger::{InMemoryLedger, Ledger};
-use zekko_types::{
-    Address, Amount, Block, BlockHeader, Hash, Proof, Tx, TxIn, TxKind, TxOut,
-};
+use zekko_types::{Address, Amount, Block, BlockHeader, Hash, Proof, Tx, TxIn, TxKind, TxOut};
 
 fn addr_from_seed(seed: [u8; 32]) -> Address {
     let kp = Keypair::from_seed(seed);
@@ -304,4 +304,118 @@ fn parallel_accepts_intra_block_spend() {
     let root_parallel = ledger2.apply_block_parallel(&block).unwrap();
 
     assert_eq!(root_serial, root_parallel);
+}
+
+/// Regression test for CRITICAL FIX 1:
+/// An intra-block spend signed by Alice's key attempting to spend Bob's output
+/// created earlier in the same block must be rejected with `InvalidSignature`
+/// in BOTH serial and parallel paths.
+#[test]
+fn parallel_rejects_intra_block_theft_by_wrong_owner() {
+    use zekko_ledger::LedgerError;
+    use zekko_types::GENESIS_REWARD_ZEK;
+
+    let kp_alice = Keypair::from_seed([1u8; 32]);
+    let addr_alice = addr_from_seed([1u8; 32]);
+    let addr_bob = addr_from_seed([2u8; 32]);
+    let fee = 1_000_000_000_000_000_000u128;
+
+    let cb0 = coinbase_tx(0, GENESIS_REWARD_ZEK, addr_alice);
+    let cb0_id = cb0.id();
+
+    // Tx 1: Alice sends 40 ZKO to Bob.
+    let tx1 = transfer_tx(
+        vec![(cb0_id, 0, GENESIS_REWARD_ZEK, &kp_alice)],
+        vec![(40_000_000_000_000_000_000, addr_bob)],
+        fee,
+        100,
+    );
+    let tx1_id = tx1.id();
+
+    // Tx 2: Alice (using her own valid signature) tries to steal Bob's output from Tx 1!
+    let tx2_theft = transfer_tx(
+        vec![(tx1_id, 0, 40_000_000_000_000_000_000, &kp_alice)],
+        vec![(39_000_000_000_000_000_000, addr_alice)],
+        fee,
+        100,
+    );
+
+    let total_fees = fee * 2;
+    let cb1 = coinbase_tx(1, zekko_ledger::block_reward(1) + total_fees, addr_alice);
+    let malicious_block = wrap_block(1, vec![cb1, tx1, tx2_theft]);
+
+    let ledger_serial = InMemoryLedger::new();
+    ledger_serial
+        .apply_block(&wrap_block(0, vec![cb0.clone()]))
+        .unwrap();
+    let serial_err = ledger_serial.apply_block(&malicious_block).unwrap_err();
+    assert!(
+        matches!(
+            serial_err,
+            LedgerError::InvalidSignature { input_index: 0, .. }
+        ),
+        "serial path must reject intra-block theft with InvalidSignature, got {serial_err:?}"
+    );
+
+    let ledger_parallel = InMemoryLedger::new();
+    ledger_parallel
+        .apply_block(&wrap_block(0, vec![cb0]))
+        .unwrap();
+    let parallel_err = ledger_parallel
+        .apply_block_parallel(&malicious_block)
+        .unwrap_err();
+    assert!(
+        matches!(
+            parallel_err,
+            LedgerError::InvalidSignature { input_index: 0, .. }
+        ),
+        "parallel path must reject intra-block theft with InvalidSignature, got {parallel_err:?}"
+    );
+}
+
+#[test]
+fn serial_and_parallel_reject_unsupported_shielded_tx_kinds() {
+    use zekko_ledger::LedgerError;
+    use zekko_types::GENESIS_REWARD_ZEK;
+
+    let addr_alice = addr_from_seed([1u8; 32]);
+    let cb0 = coinbase_tx(0, GENESIS_REWARD_ZEK, addr_alice);
+
+    for kind in [
+        TxKind::Shield { payload: vec![] },
+        TxKind::Spend { payload: vec![] },
+        TxKind::Unshield { payload: vec![] },
+        TxKind::Shielded { payload: vec![] },
+    ] {
+        let bad_tx = Tx {
+            version: 1,
+            kind,
+            inputs: vec![],
+            outputs: vec![],
+            fee: Amount::from_zek(0),
+            valid_until: 100,
+        };
+        let cb1 = coinbase_tx(1, zekko_ledger::block_reward(1), addr_alice);
+        let block = wrap_block(1, vec![cb1, bad_tx]);
+
+        let ledger_serial = InMemoryLedger::new();
+        ledger_serial
+            .apply_block(&wrap_block(0, vec![cb0.clone()]))
+            .unwrap();
+        let err_serial = ledger_serial.apply_block(&block).unwrap_err();
+        assert!(
+            matches!(err_serial, LedgerError::UnsupportedTxKind(_)),
+            "expected UnsupportedTxKind in serial path, got {err_serial:?}"
+        );
+
+        let ledger_parallel = InMemoryLedger::new();
+        ledger_parallel
+            .apply_block(&wrap_block(0, vec![cb0.clone()]))
+            .unwrap();
+        let err_parallel = ledger_parallel.apply_block_parallel(&block).unwrap_err();
+        assert!(
+            matches!(err_parallel, LedgerError::UnsupportedTxKind(_)),
+            "expected UnsupportedTxKind in parallel path, got {err_parallel:?}"
+        );
+    }
 }

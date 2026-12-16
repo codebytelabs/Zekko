@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! `redb`-backed persistent ledger (feature-gated behind `persistent`).
 //!
 //! Stores the live UTXO set and chain head in a single `redb` database file.
@@ -54,6 +55,9 @@ const VALIDATOR_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition:
 /// Value = bincode-serialized `Vec<UnbondingEntry>`.
 const UNBONDING_TABLE: TableDefinition<'static, &[u8], &[u8]> = TableDefinition::new("unbonding");
 
+/// Spent nullifiers table: key is 32-byte nullifier, value is boolean flag.
+const NULLIFIER_TABLE: TableDefinition<'static, &[u8], bool> = TableDefinition::new("nullifiers");
+
 // ---------------------------------------------------------------------------
 // PersistentLedger
 // ---------------------------------------------------------------------------
@@ -90,6 +94,7 @@ impl PersistentLedger {
             let _ = tx.open_table(SMT_TABLE);
             let _ = tx.open_table(VALIDATOR_TABLE);
             let _ = tx.open_table(UNBONDING_TABLE);
+            let _ = tx.open_table(NULLIFIER_TABLE);
             tx.commit()
                 .map_err(|e| LedgerError::Internal(format!("redb commit: {e}")))?;
         }
@@ -109,13 +114,17 @@ impl PersistentLedger {
 
     // -- redb helpers ------------------------------------------------------
 
-    fn read_head(&self) -> Option<Head> {
-        let db = self.db.read();
+    fn read_head_with_db(db: &Database) -> Option<Head> {
         let tx = db.begin_read().ok()?;
         let table = tx.open_table(HEAD_TABLE).ok()?;
         let guard = table.get(&b"head"[..]).ok()??;
         let value = guard.value();
         bincode::deserialize(value).ok()
+    }
+
+    fn read_head(&self) -> Option<Head> {
+        let db = self.db.read();
+        Self::read_head_with_db(&db)
     }
 
     fn write_head(&self, head: &Head) -> Result<(), LedgerError> {
@@ -137,8 +146,7 @@ impl PersistentLedger {
             .map_err(|e| LedgerError::Internal(format!("commit head: {e}")))
     }
 
-    fn read_smt(&self) -> crate::smt::SparseMerkleTree {
-        let db = self.db.read();
+    fn read_smt_with_db(db: &Database) -> crate::smt::SparseMerkleTree {
         if let Ok(tx) = db.begin_read() {
             if let Ok(table) = tx.open_table(SMT_TABLE) {
                 if let Some(guard) = table.get(&b"smt"[..]).ok().flatten() {
@@ -155,6 +163,12 @@ impl PersistentLedger {
         crate::smt::SparseMerkleTree::new()
     }
 
+    fn read_smt(&self) -> crate::smt::SparseMerkleTree {
+        let db = self.db.read();
+        Self::read_smt_with_db(&db)
+    }
+
+    #[allow(dead_code)]
     fn write_smt(&self, smt: &crate::smt::SparseMerkleTree) -> Result<(), LedgerError> {
         let db = self.db.write();
         let tx = db
@@ -175,8 +189,7 @@ impl PersistentLedger {
             .map_err(|e| LedgerError::Internal(format!("commit smt: {e}")))
     }
 
-    fn read_validator_registry(&self) -> crate::ValidatorRegistry {
-        let db = self.db.read();
+    fn read_validator_registry_with_db(db: &Database) -> crate::ValidatorRegistry {
         if let Ok(tx) = db.begin_read() {
             if let Ok(table) = tx.open_table(VALIDATOR_TABLE) {
                 if let Some(guard) = table.get(&b"validators"[..]).ok().flatten() {
@@ -188,6 +201,11 @@ impl PersistentLedger {
             }
         }
         crate::ValidatorRegistry::default()
+    }
+
+    fn read_validator_registry(&self) -> crate::ValidatorRegistry {
+        let db = self.db.read();
+        Self::read_validator_registry_with_db(&db)
     }
 
     fn write_validator_registry_in_tx(
@@ -205,8 +223,7 @@ impl PersistentLedger {
         Ok(())
     }
 
-    fn read_unbonding_queue(&self) -> Vec<crate::UnbondingEntry> {
-        let db = self.db.read();
+    fn read_unbonding_queue_with_db(db: &Database) -> Vec<crate::UnbondingEntry> {
         if let Ok(tx) = db.begin_read() {
             if let Ok(table) = tx.open_table(UNBONDING_TABLE) {
                 if let Some(guard) = table.get(&b"unbonding"[..]).ok().flatten() {
@@ -219,6 +236,12 @@ impl PersistentLedger {
             }
         }
         Vec::new()
+    }
+
+    #[cfg(test)]
+    fn read_unbonding_queue(&self) -> Vec<crate::UnbondingEntry> {
+        let db = self.db.read();
+        Self::read_unbonding_queue_with_db(&db)
     }
 
     fn write_unbonding_queue_in_tx(
@@ -242,13 +265,36 @@ impl PersistentLedger {
 
     const HEAD_KEY: &[u8] = b"head";
 
-    fn read_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
-        let db = self.db.read();
+    fn read_utxo_with_db(db: &Database, utxo: &Utxo) -> Option<UtxoEntry> {
         let tx = db.begin_read().ok()?;
         let table = tx.open_table(UTXO_TABLE).ok()?;
         let key = Self::utxo_key(utxo);
         let bytes = table.get(key.as_slice()).ok()??;
         bincode::deserialize(bytes.value()).ok()
+    }
+
+    fn read_utxo(&self, utxo: &Utxo) -> Option<UtxoEntry> {
+        let db = self.db.read();
+        Self::read_utxo_with_db(&db, utxo)
+    }
+
+    fn is_nullifier_spent_with_db(db: &Database, nullifier: &[u8; 32]) -> bool {
+        if let Ok(tx) = db.begin_read() {
+            if let Ok(table) = tx.open_table(NULLIFIER_TABLE) {
+                if let Some(guard) = table.get(nullifier.as_slice()).ok().flatten() {
+                    return guard.value();
+                }
+            }
+        }
+        false
+    }
+
+    fn read_block_by_height_with_db(db: &Database, height: u64) -> Option<Arc<Block>> {
+        let tx = db.begin_read().ok()?;
+        let table = tx.open_table(BLOCKS_TABLE).ok()?;
+        let key = height.to_le_bytes();
+        let bytes = table.get(key.as_slice()).ok()??;
+        bincode::deserialize(bytes.value()).ok().map(Arc::new)
     }
 
     fn all_utxos(&self) -> Result<Vec<(Utxo, UtxoEntry)>, LedgerError> {
@@ -291,11 +337,34 @@ impl PersistentLedger {
 
     // -- validation (shared with InMemoryLedger via free function) --------
 
+    #[allow(dead_code)]
     fn validate_and_delta(&self, block: &Block, head: &Head) -> Result<BlockDelta, LedgerError> {
-        crate::validate_and_delta(block, head, |u| self.read_utxo(u), |pk| self.get_stake(pk))
+        crate::validate_and_delta(
+            block,
+            head,
+            |u| self.read_utxo(u),
+            |pk| self.get_stake(pk),
+            |nf| self.is_nullifier_spent(nf),
+        )
+    }
+
+    fn validate_and_delta_parallel_with_db(
+        db: &Database,
+        block: &Block,
+        head: &Head,
+        reg: &crate::ValidatorRegistry,
+    ) -> Result<BlockDelta, LedgerError> {
+        crate::parallel::validate_and_delta_parallel(
+            block,
+            head,
+            |u| Self::read_utxo_with_db(db, u),
+            |pk| reg.get_stake(pk),
+            |nf| Self::is_nullifier_spent_with_db(db, nf),
+        )
     }
 
     /// Helper method to get stake for a validator pubkey (not part of Ledger trait)
+    #[allow(dead_code)]
     fn get_stake(&self, pubkey: &[u8]) -> Amount {
         self.read_validator_registry().get_stake(pubkey)
     }
@@ -303,7 +372,14 @@ impl PersistentLedger {
 
 impl Ledger for PersistentLedger {
     fn apply_block(&self, block: &Block) -> Result<Hash, LedgerError> {
-        let head = self.read_head().unwrap_or_default();
+        // Acquire a single write lock for the entire read-validate-mutate-commit
+        // cycle so concurrent `slash_unbonding` or `apply_block` calls cannot
+        // race between state reads and the redb commit (prevents TOCTOU
+        // resurrection of slashed unbonding entries).
+        let db = self.db.write();
+
+        let head = Self::read_head_with_db(&db).unwrap_or_default();
+        let reg = Self::read_validator_registry_with_db(&db);
         let BlockDelta {
             mut post_head,
             consumed,
@@ -311,11 +387,19 @@ impl Ledger for PersistentLedger {
             stake_updates,
             unbonding_additions,
             stake_decrements,
-        } = self.validate_and_delta(block, &head)?;
+            spent_nullifiers,
+        } = Self::validate_and_delta_parallel_with_db(&db, block, &head, &reg)?;
+
+        let height = block.header.height;
+        let next_reg = crate::in_memory::compute_next_registry(
+            &reg,
+            &stake_updates,
+            &stake_decrements,
+            height,
+        )?;
 
         // ---- Process matured unbondings ----
-        let height = block.header.height;
-        let mut unbonding_queue = self.read_unbonding_queue();
+        let mut unbonding_queue = Self::read_unbonding_queue_with_db(&db);
         let mut matured = Vec::new();
         unbonding_queue.retain(|entry| {
             if entry.mature_at_height <= height {
@@ -327,13 +411,13 @@ impl Ledger for PersistentLedger {
         });
 
         // Credit matured unbondings as fresh UTXOs.
-        // TODO(T1-3-slash): Check for slashing conditions during unbonding period.
         let mut extra_utxos = Vec::new();
-        for entry in matured {
-            let utxo = Utxo {
-                tx: Hash::ZERO, // Use zero hash for unbonding-originated UTXOs
-                idx: 0,
-            };
+        for (entry_index, entry) in matured.into_iter().enumerate() {
+            let utxo = crate::in_memory::matured_unbonding_utxo(
+                height,
+                &entry.validator_pubkey,
+                entry_index,
+            );
             let utxo_entry = UtxoEntry {
                 owner: entry.destination,
                 value: entry.amount,
@@ -343,7 +427,7 @@ impl Ledger for PersistentLedger {
         }
 
         // Load SMT and apply mutations to compute new root
-        let mut smt = self.read_smt();
+        let mut smt = Self::read_smt_with_db(&db);
         for u in &consumed {
             smt.remove(u);
         }
@@ -360,18 +444,16 @@ impl Ledger for PersistentLedger {
         // ---- Explorer indexes (read consumed owners before write tx) ----
         let mut consumed_owners = std::collections::HashMap::<Utxo, UtxoEntry>::new();
         for u in &consumed {
-            if let Some(entry) = self.read_utxo(u) {
+            if let Some(entry) = Self::read_utxo_with_db(&db, u) {
                 consumed_owners.insert(*u, entry);
             }
         }
-        let height = block.header.height;
         let height_key = height.to_le_bytes();
         let block_bytes = bincode::serialize(block)
             .map_err(|e| LedgerError::Internal(format!("serialize block: {e}")))?;
         let hash_key = block.hash().0;
 
-        // Apply mutations + indexes inside a single write transaction.
-        let db = self.db.write();
+        // Apply mutations + indexes inside a single write transaction under the same write lock.
         let tx = db
             .begin_write()
             .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
@@ -422,27 +504,21 @@ impl Ledger for PersistentLedger {
                 .map_err(|e| LedgerError::Internal(format!("redb insert smt: {e}")))?;
 
             // -- Validator registry --
-            let mut reg = self.read_validator_registry();
-            for (pubkey, stake) in &stake_updates {
-                reg.update_stake(pubkey.clone(), *stake, post_head.height);
-            }
-            for (pubkey, decrement) in &stake_decrements {
-                let current = reg.get_stake(pubkey);
-                let new_stake = current.checked_sub(*decrement).ok_or(
-                    LedgerError::InvalidUnstakeTransaction {
-                        reason: format!(
-                            "stake decrement {} exceeds current stake {}",
-                            decrement.0, current.0
-                        ),
-                    },
-                )?;
-                reg.update_stake(pubkey.clone(), new_stake, post_head.height);
-            }
-            Self::write_validator_registry_in_tx(&tx, &reg)?;
+            Self::write_validator_registry_in_tx(&tx, &next_reg)?;
 
             // -- Unbonding queue --
             unbonding_queue.extend(unbonding_additions);
             Self::write_unbonding_queue_in_tx(&tx, &unbonding_queue)?;
+
+            // -- Nullifiers --
+            let mut nullifier_table = tx
+                .open_table(NULLIFIER_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("redb open nullifiers: {e}")))?;
+            for nf in &spent_nullifiers {
+                nullifier_table
+                    .insert(nf.as_slice(), true)
+                    .map_err(|e| LedgerError::Internal(format!("redb insert nullifier: {e}")))?;
+            }
 
             // -- Block indexes --
             let mut blocks_table = tx
@@ -511,6 +587,7 @@ impl Ledger for PersistentLedger {
         }
         tx.commit()
             .map_err(|e| LedgerError::Internal(format!("redb commit: {e}")))?;
+        drop(db);
 
         debug!(
             target = "zekko-ledger",
@@ -523,7 +600,9 @@ impl Ledger for PersistentLedger {
     }
 
     fn preview_block(&self, block: &Block) -> Result<Hash, LedgerError> {
-        let head = self.read_head().unwrap_or_default();
+        let db = self.db.read();
+        let head = Self::read_head_with_db(&db).unwrap_or_default();
+        let reg = Self::read_validator_registry_with_db(&db);
         let BlockDelta {
             mut post_head,
             consumed,
@@ -531,12 +610,33 @@ impl Ledger for PersistentLedger {
             stake_updates: _,
             unbonding_additions: _,
             stake_decrements: _,
-        } = self.validate_and_delta(block, &head)?;
+            spent_nullifiers: _,
+        } = Self::validate_and_delta_parallel_with_db(&db, block, &head, &reg)?;
 
         // Preview does NOT mutate the UTXO set or indexes — it just returns
         // the would-be state root for the proposer to seal into the block.
         // We clone the current SMT and apply mutations to compute the new root.
-        let mut smt = self.read_smt();
+        let mut smt = Self::read_smt_with_db(&db);
+        let height = block.header.height;
+        let unbonding_queue = Self::read_unbonding_queue_with_db(&db);
+        drop(db);
+        let mut entry_index = 0usize;
+        for entry in unbonding_queue {
+            if entry.mature_at_height <= height {
+                let utxo = crate::in_memory::matured_unbonding_utxo(
+                    height,
+                    &entry.validator_pubkey,
+                    entry_index,
+                );
+                let utxo_entry = UtxoEntry {
+                    owner: entry.destination,
+                    value: entry.amount,
+                    height,
+                };
+                smt.insert(&utxo, &utxo_entry);
+                entry_index += 1;
+            }
+        }
         for u in &consumed {
             smt.remove(u);
         }
@@ -573,12 +673,14 @@ impl Ledger for PersistentLedger {
         let prev_state_root = head.state_root;
         let height = block.header.height;
         let block_hash = block.hash();
-        
+
         // Serialize transactions
-        let tx_bytes: Vec<Vec<u8>> = block.txs.iter()
+        let tx_bytes: Vec<Vec<u8>> = block
+            .txs
+            .iter()
             .map(|tx| bincode::serialize(tx).map_err(|e| LedgerError::Internal(e.to_string())))
             .collect::<Result<Vec<_>, _>>()?;
-        
+
         // Encode witness
         let mut buf = Vec::new();
         buf.extend_from_slice(&height.to_le_bytes());
@@ -590,7 +692,7 @@ impl Ledger for PersistentLedger {
             buf.extend_from_slice(&(tx.len() as u32).to_le_bytes());
             buf.extend_from_slice(tx);
         }
-        
+
         Ok(buf)
     }
 
@@ -622,11 +724,7 @@ impl Ledger for PersistentLedger {
 
     fn block_by_height(&self, height: u64) -> Option<Arc<Block>> {
         let db = self.db.read();
-        let tx = db.begin_read().ok()?;
-        let table = tx.open_table(BLOCKS_TABLE).ok()?;
-        let key = height.to_le_bytes();
-        let bytes = table.get(key.as_slice()).ok()??;
-        bincode::deserialize(bytes.value()).ok().map(Arc::new)
+        Self::read_block_by_height_with_db(&db, height)
     }
 
     fn block_by_hash(&self, hash: &Hash) -> Option<Arc<Block>> {
@@ -637,7 +735,7 @@ impl Ledger for PersistentLedger {
         let height = u64::from_le_bytes(height_bytes.value().try_into().ok()?);
         drop(hash_table);
         drop(tx);
-        self.block_by_height(height)
+        Self::read_block_by_height_with_db(&db, height)
     }
 
     fn recent_blocks(&self, n: usize) -> Vec<Arc<Block>> {
@@ -659,7 +757,7 @@ impl Ledger for PersistentLedger {
         let (height, tx_idx): (u64, usize) = bincode::deserialize(bytes.value()).ok()?;
         drop(table);
         drop(tx);
-        self.block_by_height(height).map(|b| (b, tx_idx))
+        Self::read_block_by_height_with_db(&db, height).map(|b| (b, tx_idx))
     }
 
     fn address_txs(
@@ -685,11 +783,14 @@ impl Ledger for PersistentLedger {
             Ok(v) => v,
             Err(_) => return Vec::new(),
         };
+        drop(bytes);
+        drop(table);
+        drop(tx);
         vec.into_iter()
             .rev()
             .skip(offset)
             .take(limit)
-            .filter_map(|(h, i)| self.block_by_height(h).map(|b| (b, i)))
+            .filter_map(|(h, i)| Self::read_block_by_height_with_db(&db, h).map(|b| (b, i)))
             .collect()
     }
 
@@ -716,53 +817,68 @@ impl Ledger for PersistentLedger {
         self.read_validator_registry().validators()
     }
 
+    fn is_nullifier_spent(&self, nullifier: &[u8; 32]) -> bool {
+        let db = self.db.read();
+        Self::is_nullifier_spent_with_db(&db, nullifier)
+    }
+
+    fn mark_nullifiers_spent(&self, nullifiers: &[[u8; 32]]) -> Result<(), LedgerError> {
+        let db = self.db.write();
+        let tx = db
+            .begin_write()
+            .map_err(|e| LedgerError::Internal(format!("redb write tx: {e}")))?;
+        {
+            let mut table = tx
+                .open_table(NULLIFIER_TABLE)
+                .map_err(|e| LedgerError::Internal(format!("open nullifiers table: {e}")))?;
+            for nf in nullifiers {
+                table
+                    .insert(nf.as_slice(), true)
+                    .map_err(|e| LedgerError::Internal(format!("insert nullifier: {e}")))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| LedgerError::Internal(format!("commit nullifiers: {e}")))?;
+        Ok(())
+    }
+
     fn slash_unbonding(&self, validator_pubkey: &[u8]) -> Result<usize, LedgerError> {
         let db = self.db.write();
         let txn = db
             .begin_write()
             .map_err(|e| LedgerError::Internal(e.to_string()))?;
-        let count = {
+        let removed_count = {
             let mut table = txn
                 .open_table(UNBONDING_TABLE)
                 .map_err(|e| LedgerError::Internal(e.to_string()))?;
-            let mut count = 0;
-            // Collect keys to delete (can't delete while iterating)
-            let mut keys_to_delete = Vec::new();
-            for result in table
-                .iter()
+            let existing_bytes = table
+                .get(&b"unbonding"[..])
                 .map_err(|e| LedgerError::Internal(e.to_string()))?
-            {
-                let (key, _) = result.map_err(|e| LedgerError::Internal(e.to_string()))?;
-                if key.value().starts_with(validator_pubkey) {
-                    keys_to_delete.push(key.value().to_vec());
-                    count += 1;
+                .map(|guard| guard.value().to_vec());
+            if let Some(bytes) = existing_bytes {
+                let mut queue: Vec<crate::UnbondingEntry> =
+                    bincode::deserialize(&bytes).map_err(|e| {
+                        LedgerError::Internal(format!("deserialize unbonding queue: {e}"))
+                    })?;
+                let initial_len = queue.len();
+                queue.retain(|entry| entry.validator_pubkey != validator_pubkey);
+                let removed = initial_len - queue.len();
+                if removed > 0 {
+                    let bytes = bincode::serialize(&queue).map_err(|e| {
+                        LedgerError::Internal(format!("serialize unbonding queue: {e}"))
+                    })?;
+                    table
+                        .insert(&b"unbonding"[..], bytes.as_slice())
+                        .map_err(|e| LedgerError::Internal(e.to_string()))?;
                 }
+                removed
+            } else {
+                0
             }
-            for key in keys_to_delete {
-                table
-                    .remove(key.as_slice())
-                    .map_err(|e| LedgerError::Internal(e.to_string()))?;
-            }
-            count
         };
         txn.commit()
             .map_err(|e| LedgerError::Internal(e.to_string()))?;
-        Ok(count)
-    }
-
-    fn register_anonymous_stake(&self, _commitment: Hash, power: u64) -> Result<u64, LedgerError> {
-        // Stub for persistent ledger.
-        Ok(power)
-    }
-
-    fn anonymous_stake_commitment(&self) -> Hash {
-        // Stub for persistent ledger.
-        Hash::ZERO
-    }
-
-    fn anonymous_voting_power(&self) -> u64 {
-        // Stub for persistent ledger.
-        0
+        Ok(removed_count)
     }
 }
 
@@ -773,7 +889,7 @@ impl Ledger for PersistentLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zekko_types::{Address, Amount, BlockHeader, Tx, TxKind, TxOut};
+    use zekko_types::{Address, Amount, BlockHeader, Tx, TxKind, TxOut, GENESIS_REWARD_ZEK};
     fn temp_db() -> (Arc<PersistentLedger>, std::path::PathBuf) {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -828,14 +944,11 @@ mod tests {
         assert_eq!(ledger.state_root(), Hash::ZERO);
 
         let beneficiary = Address([42u8; 32]);
-        let block = dummy_block(
-            0,
-            vec![coinbase_tx(0, beneficiary, crate::GENESIS_REWARD_ZEK)],
-        );
+        let block = dummy_block(0, vec![coinbase_tx(0, beneficiary, GENESIS_REWARD_ZEK)]);
         let root = ledger.apply_block(&block).unwrap();
         assert_ne!(root, Hash::ZERO);
         assert_eq!(ledger.height(), 0);
-        assert_eq!(ledger.total_issued(), crate::GENESIS_REWARD_ZEK);
+        assert_eq!(ledger.total_issued(), GENESIS_REWARD_ZEK);
         assert_eq!(ledger.tip_hash(), block.hash());
 
         // Drop the ledger to release the file lock before reopening.
@@ -844,7 +957,7 @@ mod tests {
         // Re-open and verify persistence.
         let reopened = PersistentLedger::open(&path).unwrap();
         assert_eq!(reopened.height(), 0);
-        assert_eq!(reopened.total_issued(), crate::GENESIS_REWARD_ZEK);
+        assert_eq!(reopened.total_issued(), GENESIS_REWARD_ZEK);
         assert_eq!(reopened.tip_hash(), block.hash());
     }
 
@@ -852,10 +965,7 @@ mod tests {
     fn preview_matches_apply_root() {
         let (ledger, _path) = temp_db();
         let beneficiary = Address([42u8; 32]);
-        let block = dummy_block(
-            0,
-            vec![coinbase_tx(0, beneficiary, crate::GENESIS_REWARD_ZEK)],
-        );
+        let block = dummy_block(0, vec![coinbase_tx(0, beneficiary, GENESIS_REWARD_ZEK)]);
         let preview = ledger.preview_block(&block).unwrap();
         let applied = ledger.apply_block(&block).unwrap();
         assert_eq!(preview, applied, "preview root must match applied root");
@@ -943,12 +1053,12 @@ mod tests {
 
         // Update the validator registry with new stake amount
         let stake_amount2 = Amount::from_zek(2000);
+        let mut reg = ledger.read_validator_registry();
+        reg.update_stake(validator_pubkey.clone(), stake_amount2, 1);
+
         let db = ledger.db.write();
         let tx = db.begin_write().unwrap();
         {
-            let mut reg = ledger.read_validator_registry();
-            reg.update_stake(validator_pubkey.clone(), stake_amount2, 1);
-
             let mut table = tx.open_table(VALIDATOR_TABLE).unwrap();
             let bytes = bincode::serialize(&reg).unwrap();
             table.insert(&b"validators"[..], bytes.as_slice()).unwrap();
@@ -966,6 +1076,130 @@ mod tests {
         assert_eq!(
             validators[0].1, stake_amount2,
             "stake amount should be updated"
+        );
+    }
+
+    #[test]
+    fn persistent_slash_unbonding_removes_matching_entries_and_persists() {
+        let (ledger, path) = temp_db();
+        let val1 = vec![0xAA; 32];
+        let val2 = vec![0xBB; 32];
+        let entries = vec![
+            crate::UnbondingEntry {
+                validator_pubkey: val1.clone(),
+                amount: Amount::from_zek(100),
+                mature_at_height: 2001,
+                destination: Address([1u8; 32]),
+            },
+            crate::UnbondingEntry {
+                validator_pubkey: val2.clone(),
+                amount: Amount::from_zek(200),
+                mature_at_height: 2002,
+                destination: Address([2u8; 32]),
+            },
+            crate::UnbondingEntry {
+                validator_pubkey: val1.clone(),
+                amount: Amount::from_zek(300),
+                mature_at_height: 2003,
+                destination: Address([3u8; 32]),
+            },
+        ];
+
+        {
+            let db = ledger.db.write();
+            let tx = db.begin_write().unwrap();
+            PersistentLedger::write_unbonding_queue_in_tx(&tx, &entries).unwrap();
+            tx.commit().unwrap();
+        }
+
+        let slashed = ledger.slash_unbonding(&val1).unwrap();
+        assert_eq!(slashed, 2);
+
+        let remaining = ledger.read_unbonding_queue();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].validator_pubkey, val2);
+        assert_eq!(remaining[0].amount, Amount::from_zek(200));
+
+        drop(ledger);
+        let reopened = PersistentLedger::open(&path).unwrap();
+        let persisted_remaining = reopened.read_unbonding_queue();
+        assert_eq!(persisted_remaining.len(), 1);
+        assert_eq!(persisted_remaining[0].validator_pubkey, val2);
+    }
+
+    #[test]
+    fn persistent_slash_unbonding_followed_by_apply_block_never_resurrects() {
+        let (ledger, _path) = temp_db();
+        let beneficiary = Address([42u8; 32]);
+        let val1 = vec![0xAA; 32];
+        let val2 = vec![0xBB; 32];
+
+        // Apply genesis block 0.
+        let b0 = dummy_block(0, vec![coinbase_tx(0, beneficiary, GENESIS_REWARD_ZEK)]);
+        ledger.apply_block(&b0).unwrap();
+
+        // Seed two unbonding entries maturing at height 2.
+        let entries = vec![
+            crate::UnbondingEntry {
+                validator_pubkey: val1.clone(),
+                amount: Amount::from_zek(500),
+                mature_at_height: 2,
+                destination: Address([1u8; 32]),
+            },
+            crate::UnbondingEntry {
+                validator_pubkey: val2.clone(),
+                amount: Amount::from_zek(250),
+                mature_at_height: 500,
+                destination: Address([2u8; 32]),
+            },
+        ];
+        {
+            let db = ledger.db.write();
+            let tx = db.begin_write().unwrap();
+            PersistentLedger::write_unbonding_queue_in_tx(&tx, &entries).unwrap();
+            tx.commit().unwrap();
+        }
+
+        // Slash val1, then apply block 1 and block 2 (the former maturity height).
+        assert_eq!(ledger.slash_unbonding(&val1).unwrap(), 1);
+
+        let b1 = dummy_block(1, vec![coinbase_tx(1, beneficiary, crate::block_reward(1))]);
+        ledger.apply_block(&b1).unwrap();
+        let b2 = dummy_block(2, vec![coinbase_tx(2, beneficiary, crate::block_reward(2))]);
+        ledger.apply_block(&b2).unwrap();
+
+        // val1 must never be resurrected or credited as a matured UTXO.
+        let queue = ledger.read_unbonding_queue();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].validator_pubkey, val2);
+        let would_be_utxo = crate::in_memory::matured_unbonding_utxo(2, &val1, 0);
+        assert!(ledger.get_utxo(&would_be_utxo).is_none());
+
+        // Concurrent race check: run apply_block and slash_unbonding concurrently
+        // on val2 across threads; regardless of lock acquisition order, val2 must
+        // NOT be present in the queue after both complete.
+        let barrier = std::sync::Barrier::new(2);
+        let b3 = dummy_block(3, vec![coinbase_tx(3, beneficiary, crate::block_reward(3))]);
+        std::thread::scope(|s| {
+            let l1 = Arc::clone(&ledger);
+            let b_ref = &barrier;
+            let val2_ref = &val2;
+            let h1 = s.spawn(move || {
+                b_ref.wait();
+                l1.slash_unbonding(val2_ref)
+            });
+            let l2 = Arc::clone(&ledger);
+            let h2 = s.spawn(move || {
+                b_ref.wait();
+                l2.apply_block(&b3)
+            });
+            assert_eq!(h1.join().unwrap().unwrap(), 1);
+            assert!(h2.join().unwrap().is_ok());
+        });
+
+        assert!(
+            ledger.read_unbonding_queue().is_empty(),
+            "slashed unbonding entry must never be resurrected by concurrent apply_block"
         );
     }
 }

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name        = "zekko-wasm"
+description = "WebAssembly bindings for Zekko pure-Rust FIPS 204 ML-DSA and dual-curve hybrid signatures."
+version     = { workspace = true }
+edition     = { workspace = true }
+license     = { workspace = true }
+authors     = { workspace = true }
+repository  = { workspace = true }
+readme      = { workspace = true }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path       = "src/lib.rs"
+
+[dependencies]
+zekko-types  = { workspace = true }
+zekko-crypto = { path = "../zekko-crypto", default-features = false, features = ["ml-dsa", "secp256k1", "wasm"] }
+wasm-bindgen = { workspace = true }
+serde        = { workspace = true }
+serde_json   = { workspace = true }
+hex          = { workspace = true }
+blake3       = { workspace = true }
+k256         = { workspace = true }
+zeroize      = { workspace = true }
+getrandom    = { version = "0.2", features = ["js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[lints]
+workspace = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext"]

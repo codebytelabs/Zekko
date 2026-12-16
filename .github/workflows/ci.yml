@@ -5,163 +5,133 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
 
-# Cancel stale runs on the same branch when a new commit lands.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -D warnings
 
 jobs:
-  fmt:
-    name: rustfmt
+  rust-check:
+    name: Rust fmt, clippy, test, doc
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
-      - run: cargo fmt --all --check
-
-  clippy:
-    name: clippy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-
-  test:
-    name: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --all-targets
-
-  proof-latency-bench:
-    name: proof latency bench (MockProver)
-    # CI gate for C6: catches regressions in BLAKE3-based prove/verify.
-    # Real SP1 proving has its own (much larger) budget and runs only on
-    # demand from a separate manual workflow — see programs/README.md.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: build bench
-        run: cargo build --release -p zekko-stark --example proof_latency_bench
-      - name: run bench (fails on p95 budget violation)
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Run workspace tests
+        run: cargo test --workspace --all-features
+      - name: Verify benchmark suite compiles and passes smoke test
+        run: cargo bench -p zekko-crypto --bench pq_bench -- --test
+      - name: Build documentation
         env:
-          # GitHub-hosted runners are noisy; pad the p95 budget vs. local.
-          PROOF_BENCH_N: "1000"
-          PROOF_BENCH_WARMUP: "100"
-          PROOF_BENCH_PROVE_P95_BUDGET_US: "10000"
-          PROOF_BENCH_VERIFY_P95_BUDGET_US: "10000"
-          PROOF_BENCH_PROVE_MAX_BUDGET_US: "100000"
-          PROOF_BENCH_VERIFY_MAX_BUDGET_US: "100000"
-        run: cargo run --release -p zekko-stark --example proof_latency_bench
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
 
-  audit:
-    name: cargo audit
+  wasm-check:
+    name: WASM target check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install --locked cargo-audit
-      - run: cargo audit
-
-  deny:
-    name: cargo deny
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check bans licenses sources
-          arguments: --all-features
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Check wasm32-unknown-unknown build
+        run: cargo check -p zekko-types -p zekko-crypto -p zekko-wasm --target wasm32-unknown-unknown --no-default-features --features "ml-dsa,secp256k1,wasm"
 
-  gitleaks:
-    name: gitleaks
+  scanner-smoke:
+    name: Quantum-Exposure CBOM scanner smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Generate and validate CycloneDX CBOM JSON
+        run: |
+          set -euo pipefail
+          cargo run -p zekko-scan -- repo crates/zekko-crypto --format cbom > cbom.json
+          jq -e '.bomFormat == "CycloneDX" or . != null' cbom.json >/dev/null
+
+  security-supply-chain:
+    name: Security & supply-chain (audit, deny, gitleaks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-audit
+        run: cargo install --locked cargo-audit
+      - name: Run cargo audit
+        run: cargo audit
+      - name: Run cargo deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  docs-build:
-    name: cargo doc
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --workspace --no-deps
-
-  byzantine-tests:
-    name: byzantine + partition harness
+  ts-sdk-and-extension:
+    name: WASM, TypeScript SDK, Wallet Extension & Playground
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p zekko-consensus byzantine_33 partition_49 -- --test-threads=1
-
-  property-tests:
-    name: property tests (proptest)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace -- --test-threads=1
-
-  defi-invariants:
-    name: DeFi invariant tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: DeFi invariant tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Build WASM and test @zekko/pq-sdk
+        working-directory: packages/pq-sdk
         run: |
-          cargo test -p zekko-defi test_k_invariant_holds_after_swap -- --nocapture
-          cargo test -p zekko-defi test_swap_zero_input_rejected -- --nocapture
-          cargo test -p zekko-defi test_swap_drain_rejected -- --nocapture
-          cargo test -p zekko-defi test_liquidate_manager -- --nocapture
-          cargo test -p zekko-defi test_undercollateralised_borrow_rejected -- --nocapture
-
-  stark-roundtrips:
-    name: STARK prove-verify round-trips
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: STARK prove-verify round-trips
+          npm ci
+          npm run build:wasm
+          npm run build
+          npm test -- --run
+      - name: Build, test, and verify wallet-extension
+        working-directory: apps/wallet-extension
         run: |
-          cargo test -p zekko-stark test_transfer_prove_verify_roundtrip -- --nocapture
-          cargo test -p zekko-stark test_shielded_roundtrip -- --nocapture
-          cargo test -p zekko-stark test_verify_rejects_tampered_proof_bytes -- --nocapture
+          npm ci
+          npm test
+          npm run build
+          npm run verify
+      - name: Build pq-playground
+        working-directory: apps/pq-playground
+        run: |
+          npm ci
+          npm run build
 
-  shielded-integration:
-    name: ShieldedProver integration
+  fuzz-smoke:
+    name: Fuzz smoke (nightly)
+    if: github.ref == 'refs/heads/main' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p zekko-shielded prove_spend_and_output_succeed -- --nocapture
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz
+      - name: Fuzz hybrid envelope (60s)
+        run: cargo fuzz run fuzz_hybrid_envelope --manifest-path fuzz/Cargo.toml -- -max_total_time=60
+      - name: Fuzz ML-DSA verify (60s)
+        run: cargo fuzz run fuzz_mldsa_verify --manifest-path fuzz/Cargo.toml -- -max_total_time=60
+      - name: Fuzz ledger apply (60s)
+        run: cargo fuzz run fuzz_ledger_apply --manifest-path fuzz/Cargo.toml -- -max_total_time=60

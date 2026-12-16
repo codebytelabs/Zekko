@@ -1,0 +1,13 @@
+title = "Zekko PQ gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known-safe public scheme identifiers and deterministic unit-test fixtures"
+regexes = [
+  '''0000000000000000000000000000000000000000000000000000000000000042''',
+  '''hybrid-secp256k1-mldsa65''',
+  '''hybrid-ed25519-mldsa65''',
+  '''hybrid-pass-12''',
+]

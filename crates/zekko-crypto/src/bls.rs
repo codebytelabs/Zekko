@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! BLS12-381 validator signatures (feature-gated behind `bls`).
 //!
 //! Uses `blst` — the same implementation Ethereum consensus clients use.
@@ -14,6 +15,14 @@ pub const DST: &[u8] = b"ZEKKO_BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_";
 /// BLS private key.
 pub struct BlsSecretKey {
     inner: SecretKey,
+}
+
+impl std::fmt::Debug for BlsSecretKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlsSecretKey")
+            .field("inner", &"<redacted>")
+            .finish()
+    }
 }
 
 impl BlsSecretKey {
@@ -40,7 +49,7 @@ impl BlsSecretKey {
 }
 
 /// BLS public key.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BlsPublicKey {
     inner: PublicKey,
 }
@@ -70,7 +79,7 @@ impl BlsPublicKey {
 }
 
 /// BLS signature.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BlsSignature {
     inner: Signature,
 }
@@ -101,7 +110,7 @@ impl BlsSignature {
         use blst::min_pk::AggregateSignature;
         let sig_refs: Vec<&Signature> = signatures.iter().map(|s| &s.inner).collect();
 
-        let mut agg = AggregateSignature::from_signature(&sig_refs[0]);
+        let mut agg = AggregateSignature::from_signature(sig_refs[0]);
         for sig in sig_refs.iter().skip(1) {
             agg.add_signature(sig, false)
                 .map_err(|e| CryptoError::Signing(format!("aggregate failed: {e:?}")))?;
@@ -148,6 +157,7 @@ impl BlsSignature {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
