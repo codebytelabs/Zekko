@@ -26,6 +26,8 @@ import {
   type TestnetHybridScheme,
 } from '@zekko/provider';
 import { DualSealBadge } from '@/components/layout/DualSealBadge';
+import { AddTestnetCard } from '@/components/docs/AddTestnetCard';
+import { AddressQrMatrix } from '@/components/explorer/AddressQrMatrix';
 import {
   TESTNET_ASSET_OPTIONS,
   formatGroupedDecimal,
@@ -562,7 +564,29 @@ export function WalletClient(): React.ReactElement {
             <div className="lg:col-span-7">
               <WalletSendForm onTransferSubmitted={handleTransferSubmitted} />
             </div>
-            <div className="lg:col-span-5">
+            <div className="space-y-6 lg:col-span-5">
+              <section
+                aria-label="Receive address QR"
+                className="flex flex-col items-center gap-3 rounded-md border border-hairline bg-surface p-5 text-center shadow-panel sm:flex-row sm:text-left"
+              >
+                <AddressQrMatrix
+                  address={account.address}
+                  size={128}
+                  label="Receive QR"
+                />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <h2 className="font-display text-sm font-semibold text-ink-primary">
+                    Receive tZKO / tUSDC
+                  </h2>
+                  <p className="text-xs leading-relaxed text-ink-secondary">
+                    Scan this ISO/IEC 18004 QR code with any phone camera or scanner to copy your
+                    Bech32m <code className="font-mono text-ink-primary">zk1…</code> address.
+                  </p>
+                  <p className="break-all font-mono text-[11px] text-ink-muted">
+                    {account.address}
+                  </p>
+                </div>
+              </section>
               <WalletRpcPanel />
             </div>
           </div>
@@ -573,6 +597,10 @@ export function WalletClient(): React.ReactElement {
           />
         </div>
       )}
+
+      <div className="mt-10">
+        <AddTestnetCard />
+      </div>
     </div>
   );
 }

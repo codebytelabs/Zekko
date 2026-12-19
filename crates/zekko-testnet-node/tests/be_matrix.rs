@@ -1925,3 +1925,53 @@ async fn be_21_pagination_bounds_and_block_404() {
 
     node.stop().await;
 }
+
+#[tokio::test]
+async fn be_22_evm_rpc_shim_for_metamask_wallet_add_chain() {
+    let tmp = TempDir::new().unwrap();
+    let node = MatrixNode::start(&tmp.path().join("db.redb"), ALLOWED_ORIGIN, 0, 20, 1, None).await;
+    let client = reqwest::Client::new();
+
+    // Single eth_chainId request (MetaMask wallet_addEthereumChain probe)
+    let chain_id: Value = client
+        .post(format!("{}/rpc", node.base_url))
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": [] }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(chain_id["result"], "0x7a6b01");
+
+    // Batch JSON-RPC request (MetaMask / Rabby / Phantom EVM startup probe)
+    let batch: Value = client
+        .post(format!("{}/rpc", node.base_url))
+        .json(&json!([
+            { "jsonrpc": "2.0", "id": 10, "method": "net_version", "params": [] },
+            { "jsonrpc": "2.0", "id": 11, "method": "eth_blockNumber", "params": [] },
+            { "jsonrpc": "2.0", "id": 12, "method": "eth_getBlockByNumber", "params": ["latest", false] },
+            { "jsonrpc": "2.0", "id": 13, "method": "eth_sendRawTransaction", "params": ["0x00"] }
+        ]))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let arr = batch.as_array().expect("batch response array");
+    assert_eq!(arr.len(), 4);
+    assert_eq!(arr[0]["result"], "8022785");
+    assert_eq!(arr[1]["result"], "0x0");
+    assert_eq!(arr[2]["result"]["number"], "0x0");
+    assert!(arr[3]["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("FIPS 204"));
+
+    node.stop().await;
+}

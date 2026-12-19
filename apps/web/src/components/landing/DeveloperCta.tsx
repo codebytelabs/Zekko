@@ -27,7 +27,7 @@ const envelope = await provider.request({
   },
 });
 
-const rpc = new ZekkoRpcClient('https://testnet-rpc.zekko.network');
+const rpc = new ZekkoRpcClient('https://zekko-testnet-node-production.up.railway.app');
 const receipt = await rpc.submitTransfer(envelope);`,
   },
   rust: {

@@ -733,43 +733,90 @@ impl JsonRpcResponse {
     }
 }
 
+/// EVM-compatible numeric chain ID for `wallet_addEthereumChain` (`0x7a6b01` = `"zk\x01"` = `8_022_785`).
+pub const EVM_CHAIN_ID_DEC: u64 = 8_022_785;
+
+/// Hexadecimal EVM chain ID returned by `eth_chainId`.
+pub const EVM_CHAIN_ID_HEX: &str = "0x7a6b01";
+
+/// Maximum JSON-RPC requests permitted in a single batch array.
+const MAX_JSON_RPC_BATCH: usize = 16;
+
 async fn handle_json_rpc(
     State(app): State<AppState>,
     ClientIp(client_ip): ClientIp,
     body: axum::body::Bytes,
-) -> (StatusCode, Json<JsonRpcResponse>) {
-    let req: JsonRpcRequest = match serde_json::from_slice(&body) {
-        Ok(r) => r,
+) -> (StatusCode, Json<Value>) {
+    let parsed: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
         Err(e) => {
             return (
                 StatusCode::OK,
-                Json(JsonRpcResponse::err(
-                    Value::Null,
-                    RpcFailure::new(-32700, format!("parse error: {e}")),
-                )),
+                Json(
+                    serde_json::to_value(JsonRpcResponse::err(
+                        Value::Null,
+                        RpcFailure::new(-32700, format!("parse error: {e}")),
+                    ))
+                    .unwrap_or(Value::Null),
+                ),
+            );
+        }
+    };
+
+    if let Value::Array(items) = parsed {
+        if items.is_empty() || items.len() > MAX_JSON_RPC_BATCH {
+            return (
+                StatusCode::OK,
+                Json(
+                    serde_json::to_value(JsonRpcResponse::err(
+                        Value::Null,
+                        RpcFailure::new(
+                            -32600,
+                            format!("invalid batch size: expected 1..={MAX_JSON_RPC_BATCH}"),
+                        ),
+                    ))
+                    .unwrap_or(Value::Null),
+                ),
+            );
+        }
+        let mut results = Vec::with_capacity(items.len());
+        for item in items {
+            let resp = process_single_rpc_value(app.clone(), item, client_ip.clone()).await;
+            results.push(serde_json::to_value(resp).unwrap_or(Value::Null));
+        }
+        return (StatusCode::OK, Json(Value::Array(results)));
+    }
+
+    let resp = process_single_rpc_value(app, parsed, client_ip).await;
+    (
+        StatusCode::OK,
+        Json(serde_json::to_value(resp).unwrap_or(Value::Null)),
+    )
+}
+
+async fn process_single_rpc_value(app: AppState, raw: Value, client_ip: String) -> JsonRpcResponse {
+    let req: JsonRpcRequest = match serde_json::from_value(raw) {
+        Ok(r) => r,
+        Err(e) => {
+            return JsonRpcResponse::err(
+                Value::Null,
+                RpcFailure::new(-32600, format!("invalid request: {e}")),
             );
         }
     };
 
     if req.jsonrpc != "2.0" {
-        return (
-            StatusCode::OK,
-            Json(JsonRpcResponse::err(
-                req.id,
-                RpcFailure::new(-32600, "invalid jsonrpc version: expected \"2.0\""),
-            )),
+        return JsonRpcResponse::err(
+            req.id,
+            RpcFailure::new(-32600, "invalid jsonrpc version: expected \"2.0\""),
         );
     }
 
     let id = req.id.clone();
-    let resp = dispatch_rpc(app, req, client_ip).await;
-    (
-        StatusCode::OK,
-        Json(match resp {
-            Ok(result) => JsonRpcResponse::ok(id, result),
-            Err(failure) => JsonRpcResponse::err(id, failure),
-        }),
-    )
+    match dispatch_rpc(app, req, client_ip).await {
+        Ok(result) => JsonRpcResponse::ok(id, result),
+        Err(failure) => JsonRpcResponse::err(id, failure),
+    }
 }
 
 async fn dispatch_rpc(
@@ -849,6 +896,47 @@ async fn dispatch_rpc(
                     .map_err(node_err_to_rpc)?;
             to_json_val(res)
         }
+        // Read-only EVM RPC compatibility shim so MetaMask / Rabby / Phantom EVM
+        // `wallet_addEthereumChain` handshakes succeed cleanly while disclosing
+        // that PQ ML-DSA transaction signing uses native `zekko_*` RPC methods.
+        "eth_chainId" => Ok(Value::String(EVM_CHAIN_ID_HEX.to_owned())),
+        "net_version" => Ok(Value::String(EVM_CHAIN_ID_DEC.to_string())),
+        "web3_clientVersion" => Ok(Value::String(format!(
+            "zekko-testnet-node/{}",
+            env!("CARGO_PKG_VERSION")
+        ))),
+        "eth_syncing" => Ok(Value::Bool(false)),
+        "eth_blockNumber" => {
+            let height = app.node.height().map_err(node_err_to_rpc)?;
+            Ok(Value::String(format!("0x{height:x}")))
+        }
+        "eth_gasPrice" | "eth_maxPriorityFeePerGas" => {
+            Ok(Value::String(format!("0x{:x}", crate::tx::MIN_TX_FEE_ZEK)))
+        }
+        "eth_getBalance" | "eth_getTransactionCount" => Ok(Value::String("0x0".to_owned())),
+        "eth_getCode" => Ok(Value::String("0x".to_owned())),
+        "eth_getBlockByNumber" => {
+            let height = app.node.height().map_err(node_err_to_rpc)?;
+            let detail = app.node.block_by_height(height).map_err(node_err_to_rpc)?;
+            Ok(json!({
+                "number": format!("0x{:x}", detail.summary.height),
+                "hash": format!("0x{}", detail.summary.hash),
+                "parentHash": format!("0x{}", detail.summary.prev_hash),
+                "timestamp": format!("0x{:x}", detail.summary.timestamp_unix),
+                "gasLimit": "0x1c9c380",
+                "gasUsed": "0x0",
+                "baseFeePerGas": format!("0x{:x}", crate::tx::MIN_TX_FEE_ZEK),
+                "transactions": [],
+            }))
+        }
+        "eth_sendRawTransaction" => Err(RpcFailure::new(
+            -32000,
+            "Zekko testnet requires NIST FIPS 204 ML-DSA hybrid signatures; submit via zekko_sendRawHybridTx using Zekko Web Vault or Chrome Extension",
+        )),
+        "eth_call" => Err(RpcFailure::new(
+            -32000,
+            "Zekko testnet is a native post-quantum UTXO/account ledger (no EVM bytecode VM); use zekko_* JSON-RPC or /v1/* REST endpoints",
+        )),
         other => Err(RpcFailure::new(
             -32601,
             format!("method not found: {other}"),

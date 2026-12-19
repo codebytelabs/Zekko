@@ -2,108 +2,84 @@
 'use client';
 
 import React, { useMemo } from 'react';
+import QRCode from 'qrcode';
 
-const GRID_SIZE = 15;
-const FINDER_SIZE = 4;
+const QUIET_ZONE_MODULES = 4;
 
-function isFinderCell(row: number, col: number): boolean {
- const inTopLeft = row < FINDER_SIZE && col < FINDER_SIZE;
- const inTopRight = row < FINDER_SIZE && col >= GRID_SIZE - FINDER_SIZE;
- const inBottomLeft = row >= GRID_SIZE - FINDER_SIZE && col < FINDER_SIZE;
- return inTopLeft || inTopRight || inBottomLeft;
+interface QrRenderData {
+  moduleCount: number;
+  pathData: string;
 }
 
-function finderPixel(row: number, col: number): boolean {
- const localR = row >= GRID_SIZE - FINDER_SIZE ? row - (GRID_SIZE - FINDER_SIZE) : row;
- const localC = col >= GRID_SIZE - FINDER_SIZE ? col - (GRID_SIZE - FINDER_SIZE) : col;
- return (
- localR === 0 ||
- localR === FINDER_SIZE - 1 ||
- localC === 0 ||
- localC === FINDER_SIZE - 1
-  );
-}
+function buildQrSvgPath(value: string): QrRenderData | null {
+  const clean = value.trim();
+  if (!clean) return null;
 
-/**
- * Pure client-side deterministic SVG visual fingerprint matrix for a Zekko address.
- * Zero external image API calls.
- */
-export function AddressQrMatrix({
- address,
-}: {
- address: string;
-}): React.ReactElement {
- const cells = useMemo(() => {
- const clean = address.trim().toLowerCase();
- const seedBytes: number[] = [];
- for (let i = 0; i < clean.length; i++) {
- seedBytes.push(clean.charCodeAt(i));
-    }
- if (seedBytes.length === 0) {
- seedBytes.push(42);
-    }
+  try {
+    const qr = QRCode.create(clean, { errorCorrectionLevel: 'M' });
+    const count = qr.modules.size;
+    const data = qr.modules.data;
+    const parts: string[] = [];
 
- const active: { x: number; y: number }[] = [];
- const half = Math.ceil(GRID_SIZE / 2);
-
- for (let row = 0; row < GRID_SIZE; row++) {
- for (let col = 0; col < GRID_SIZE; col++) {
- if (isFinderCell(row, col)) {
- if (finderPixel(row, col)) {
- active.push({ x: col, y: row });
-          }
- continue;
-        }
- const mirrorCol = col < half ? col : GRID_SIZE - 1 - col;
- const idx = row * half + mirrorCol;
- const byteA = seedBytes[idx % seedBytes.length] ?? 0;
- const byteB = seedBytes[(idx * 7 + 3) % seedBytes.length] ?? 0;
- const hash = ((byteA * 31 + byteB * 17 + row * 13 + mirrorCol * 29) ^ (idx * 5)) & 0xff;
- if (hash % 2 === 0) {
- active.push({ x: col, y: row });
+    for (let row = 0; row < count; row++) {
+      for (let col = 0; col < count; col++) {
+        const isDark = Boolean(data[row * count + col]);
+        if (isDark) {
+          const x = col + QUIET_ZONE_MODULES;
+          const y = row + QUIET_ZONE_MODULES;
+          parts.push(`M${x},${y}h1v1h-1z`);
         }
       }
     }
- return active;
-  }, [address]);
 
- const cellSize = 8;
- const pad = 12;
- const size = GRID_SIZE * cellSize + pad * 2;
+    return {
+      moduleCount: count,
+      pathData: parts.join(''),
+    };
+  } catch {
+    return null;
+  }
+}
 
- return (
-    <figure className="inline-flex flex-col items-center gap-1.5 rounded-sm border border-hairline bg-surface p-2.5">
+/**
+ * Real ISO/IEC 18004 scannable QR code rendered as crisp inline SVG (no external API calls).
+ */
+export function AddressQrMatrix({
+  address,
+  size = 152,
+  label = 'Scan Address QR',
+}: {
+  address: string;
+  size?: number;
+  label?: string;
+}): React.ReactElement {
+  const cleanAddress = address.trim();
+  const qrData = useMemo(() => buildQrSvgPath(cleanAddress), [cleanAddress]);
+
+  const totalModules = qrData
+    ? qrData.moduleCount + QUIET_ZONE_MODULES * 2
+    : 29;
+
+  return (
+    <figure
+      data-testid="address-qr-code"
+      data-qr-value={cleanAddress}
+      className="inline-flex flex-col items-center gap-1.5 rounded-sm border border-hairline bg-surface p-2.5"
+    >
       <svg
- width={size}
- height={size}
- viewBox={`0 0 ${size} ${size}`}
- role="img"
- aria-label={`Visual hash matrix fingerprint for address ${address}`}
- className="rounded-xs bg-[#F8FAFC]"
+        width={size}
+        height={size}
+        viewBox={`0 0 ${totalModules} ${totalModules}`}
+        shapeRendering="crispEdges"
+        role="img"
+        aria-label={`Scannable QR code for Zekko address ${cleanAddress}`}
+        className="rounded-xs bg-[#FFFFFF]"
       >
-        <rect x="0" y="0" width={size} height={size} fill="#F8FAFC" />
-        {cells.map((cell) => (
-          <rect
- key={`${cell.x}-${cell.y}`}
- x={pad + cell.x * cellSize}
- y={pad + cell.y * cellSize}
- width={cellSize - 1}
- height={cellSize - 1}
- rx="1"
- fill="#0B1220"
-          />
-        ))}
-        <rect
- x={pad + Math.floor(GRID_SIZE / 2) * cellSize - 1}
- y={pad + Math.floor(GRID_SIZE / 2) * cellSize - 1}
- width={cellSize + 1}
- height={cellSize + 1}
- rx="1.5"
- fill="#0D9488"
-        />
+        <rect x="0" y="0" width={totalModules} height={totalModules} fill="#FFFFFF" />
+        {qrData && <path d={qrData.pathData} fill="#0B1220" />}
       </svg>
       <figcaption className="font-mono text-[10px] text-ink-secondary">
- Address Matrix
+        {label}
       </figcaption>
     </figure>
   );
