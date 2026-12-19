@@ -16,7 +16,7 @@ export const SignPanel: React.FC<SignPanelProps> = ({
   onSendToVerify,
   toast,
 }) => {
-  const [domain, setDomain] = useState('zekko-pq-custody-v1');
+  const [domain, setDomain] = useState('zekko-testnet-1:tx:v1');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +26,7 @@ export const SignPanel: React.FC<SignPanelProps> = ({
     e.preventDefault();
     setError(null);
     if (!message.trim()) {
-      setError('Enter a message or transaction hash to sign.');
+      setError('Enter a message or transaction payload to sign.');
       return;
     }
     setBusy(true);
@@ -64,22 +64,22 @@ export const SignPanel: React.FC<SignPanelProps> = ({
             value={domain}
             onChange={(e) => setDomain(e.target.value)}
             disabled={busy}
-            style={{ ...styles.input, fontFamily: 'var(--zekko-font-mono)', fontSize: '12px' }}
+            style={{ ...styles.input, fontFamily: 'var(--font-mono)', fontSize: '12px' }}
           />
         </div>
 
         <div style={styles.inputGroup}>
           <label htmlFor="sign-message" style={styles.label}>
-            Message or transaction hash
+            Message or JSON intent
           </label>
           <textarea
             id="sign-message"
             rows={3}
-            placeholder="0x… or arbitrary payload"
+            placeholder="0x... or JSON intent payload"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             disabled={busy}
-            style={{ ...styles.textarea, fontFamily: 'var(--zekko-font-mono)', fontSize: '12px' }}
+            style={{ ...styles.textarea, fontFamily: 'var(--font-mono)', fontSize: '12px' }}
           />
         </div>
 
@@ -88,17 +88,29 @@ export const SignPanel: React.FC<SignPanelProps> = ({
           disabled={busy}
           style={{ ...styles.primaryBtn, ...(busy ? styles.btnDisabled : {}) }}
         >
-          {busy ? 'Signing (WASM)…' : 'Sign Locally (WASM)'}
+          {busy ? 'Signing (WASM)...' : 'Sign Locally (WASM)'}
         </button>
       </form>
 
       {result && (
         <div style={styles.walletManagerBox}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
-            <span style={{ color: 'var(--zekko-positive)', fontWeight: 600 }}>
+            <span
+              style={{
+                color: 'var(--semantic-ok)',
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
               Signed in {result.latencyMs.toFixed(2)} ms
             </span>
-            <span style={{ color: 'var(--zekko-text-muted)', fontFamily: 'var(--zekko-font-mono)' }}>
+            <span
+              style={{
+                color: 'var(--ink-secondary)',
+                fontFamily: 'var(--font-mono)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
               {result.classicalSigBytes} B + {result.pqSigBytes} B
             </span>
           </div>
@@ -109,7 +121,7 @@ export const SignPanel: React.FC<SignPanelProps> = ({
             value={result.envelopeJson}
             style={{
               ...styles.textarea,
-              fontFamily: 'var(--zekko-font-mono)',
+              fontFamily: 'var(--font-mono)',
               fontSize: '10px',
             }}
           />

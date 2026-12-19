@@ -1,65 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Zekko Wallet</title>
+  <title>Zekko PQ Wallet</title>
+  <link rel="stylesheet" href="./tokens.css">
   <style>
-    @font-face {
-      font-family: 'IBM Plex Sans';
-      font-style: normal;
-      font-weight: 400;
-      font-display: swap;
-      src: url('./fonts/ibm-plex-sans-latin-400-normal.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Sans';
-      font-style: normal;
-      font-weight: 500;
-      font-display: swap;
-      src: url('./fonts/ibm-plex-sans-latin-500-normal.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Sans';
-      font-style: normal;
-      font-weight: 600;
-      font-display: swap;
-      src: url('./fonts/ibm-plex-sans-latin-600-normal.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 400;
-      font-display: swap;
-      src: url('./fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 500;
-      font-display: swap;
-      src: url('./fonts/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
-    }
-
-    :root {
-      --zekko-bg: #0b0c0e;
-      --zekko-surface: #14161a;
-      --zekko-surface-raised: #1b1e23;
-      --zekko-hairline: #23262b;
-      --zekko-text: #e7e4de;
-      --zekko-text-muted: #a8adb6;
-      --zekko-accent: #c9622f;
-      --zekko-accent-muted: #7a3d1e;
-      --zekko-positive: #3e8e6e;
-      --zekko-negative: #b4453a;
-      --zekko-warning: #c08a2e;
-      --zekko-font-sans: 'IBM Plex Sans', system-ui, sans-serif;
-      --zekko-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
-      --zekko-radius-sm: 3px;
-      --zekko-radius-md: 5px;
-      --zekko-radius-lg: 8px;
-    }
-
     @keyframes zekko-fade-in {
       from { opacity: 0; transform: translateY(-4px); }
       to { opacity: 1; transform: translateY(0); }
@@ -79,24 +25,27 @@
     }
 
     button:focus-visible,
+    a:focus-visible,
     input:focus-visible,
     textarea:focus-visible,
     select:focus-visible,
     [tabindex]:focus-visible {
-      outline: 2px solid var(--zekko-accent);
+      outline: 2px solid var(--brand-primary);
       outline-offset: 2px;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      width: 360px;
-      height: 520px;
-      background-color: var(--zekko-bg);
-      color: var(--zekko-text);
-      font-family: var(--zekko-font-sans);
+      width: 380px;
+      min-height: 540px;
+      max-height: 600px;
+      background-color: var(--bg-void);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
       overflow-x: hidden;
       overflow-y: auto;
+      -webkit-font-smoothing: antialiased;
     }
 
     .sr-only {
@@ -112,9 +61,9 @@
     }
 
     ::-webkit-scrollbar { width: 6px; }
-    ::-webkit-scrollbar-track { background: var(--zekko-bg); }
+    ::-webkit-scrollbar-track { background: var(--bg-void); }
     ::-webkit-scrollbar-thumb {
-      background: var(--zekko-hairline);
+      background: var(--border-hairline);
       border-radius: 3px;
     }
   </style>

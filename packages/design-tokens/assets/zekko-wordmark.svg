@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 324 64" width="324" height="64" role="img" aria-label="ZEKKO">
+  <!-- Z -->
+  <path fill="currentColor" d="M8,8 H56 V17 L22,47 H56 V56 H8 V47 L42,17 H8 Z" />
+  <!-- E -->
+  <path fill="currentColor" d="M74,8 H118 V17 H83 V28 H112 V36 H83 V47 H118 V56 H74 Z" />
+  <!-- K -->
+  <path fill="currentColor" d="M136,8 H145 V29 L170,8 H184 L156,32 L184,56 H170 L145,35 V56 H136 Z" />
+  <!-- K -->
+  <path fill="currentColor" d="M200,8 H209 V29 L234,8 H248 L220,32 L248,56 H234 L209,35 V56 H200 Z" />
+  <!-- O (chamfered architectural vault ring) -->
+  <path fill="currentColor" fill-rule="evenodd" d="M276,8 H304 L316,20 V44 L304,56 H276 L264,44 V20 Z M280,17 L273,24 V40 L280,47 H300 L307,40 V24 L300,17 Z" />
+</svg>

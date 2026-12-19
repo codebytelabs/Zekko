@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import React, { useEffect, useState } from 'react';
-import { saveWalletToStorage } from '../lib/wallet';
+import { errMessage } from '../lib/format';
 import {
   createLocalHybridWallet,
   type LocalHybridScheme,
   type LocalHybridWallet,
 } from '../lib/sign';
-import { errMessage } from '../lib/format';
+import { keyIdHexToZkAddress } from '../lib/testnet';
+import { saveWalletToStorage } from '../lib/wallet';
 import { styles } from './styles';
 
 interface Props {
@@ -18,11 +19,12 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
   const [name, setName] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [scheme, setScheme] = useState<LocalHybridScheme>('hybrid-secp256k1-mldsa65');
+  const [scheme, setScheme] = useState<LocalHybridScheme>('hybrid-ed25519-mldsa65');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{
     name: string;
     wallet: LocalHybridWallet;
+    zkAddress: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -55,7 +57,8 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
     setBusy(true);
     try {
       const wallet = await createLocalHybridWallet(scheme);
-      setPending({ name, wallet });
+      const zkAddress = keyIdHexToZkAddress(wallet.keyIdHex);
+      setPending({ name, wallet, zkAddress });
     } catch (err: unknown) {
       setError(errMessage(err, 'Local WASM key generation failed.'));
     } finally {
@@ -92,7 +95,13 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
   };
 
   return (
-    <div className="zekko-modal-fade-in" style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="create-title">
+    <div
+      className="zekko-modal-fade-in"
+      style={styles.modalOverlay}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="create-title"
+    >
       <div style={styles.modalContent}>
         {!pending ? (
           <>
@@ -118,7 +127,7 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
                     aria-pressed={scheme === 'hybrid-ed25519-mldsa65'}
                   >
                     Ed25519 + ML-DSA-65
-                    <div style={{ fontSize: '10px', opacity: 0.8 }}>Solana / Cosmos / Zekko</div>
+                    <div style={{ fontSize: '10px', opacity: 0.8 }}>Zekko / Solana / Cosmos</div>
                   </button>
                   <button
                     type="button"
@@ -130,7 +139,7 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
                     aria-pressed={scheme === 'hybrid-secp256k1-mldsa65'}
                   >
                     secp256k1 + ML-DSA-65
-                    <div style={{ fontSize: '10px', opacity: 0.8 }}>Bitcoin / Ethereum (0x)</div>
+                    <div style={{ fontSize: '10px', opacity: 0.8 }}>Zekko / EVM (0x)</div>
                   </button>
                 </div>
               </div>
@@ -177,7 +186,7 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
                   Cancel
                 </button>
                 <button type="submit" disabled={busy} style={styles.modalSubmitBtn}>
-                  {busy ? 'Generating…' : 'Generate (WASM)'}
+                  {busy ? 'Generating...' : 'Generate (WASM)'}
                 </button>
               </div>
             </form>
@@ -191,6 +200,12 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
               Generated locally via FIPS 204 WASM. Secret keys will be encrypted at rest in
               chrome.storage.local.
             </p>
+            <div style={styles.addressBox}>
+              <div style={styles.addressLabel}>Zekko Testnet Address (Bech32m)</div>
+              <div style={{ ...styles.addressText, fontSize: '11px', wordBreak: 'break-all' as const }}>
+                {pending.zkAddress}
+              </div>
+            </div>
             {pending.wallet.ethAddress && (
               <div style={styles.addressBox}>
                 <div style={styles.addressLabel}>Derived EVM Address</div>
@@ -217,7 +232,7 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
                 disabled={busy}
                 style={styles.modalSubmitBtn}
               >
-                {busy ? 'Encrypting…' : 'Encrypt & Save Vault'}
+                {busy ? 'Encrypting...' : 'Encrypt & Save Vault'}
               </button>
             </div>
           </>

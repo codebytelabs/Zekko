@@ -46,12 +46,12 @@ export const VerifyPanel: React.FC<VerifyPanelProps> = ({ initialEnvelopeJson = 
         <textarea
           id="verify-envelope"
           rows={6}
-          placeholder='{"version":1,"scheme":"hybrid-secp256k1-mldsa65",...}'
+          placeholder='{"version":1,"scheme":"hybrid-ed25519-mldsa65",...}'
           value={envelopeJson}
           onChange={(e) => setEnvelopeJson(e.target.value)}
           style={{
             ...styles.textarea,
-            fontFamily: 'var(--zekko-font-mono)',
+            fontFamily: 'var(--font-mono)',
             fontSize: '10px',
           }}
         />
@@ -60,14 +60,7 @@ export const VerifyPanel: React.FC<VerifyPanelProps> = ({ initialEnvelopeJson = 
       {result && (
         <div
           role="status"
-          style={{
-            ...styles.errorBox,
-            borderColor: result.valid ? 'var(--zekko-positive)' : 'var(--zekko-negative)',
-            color: result.valid ? 'var(--zekko-positive)' : 'var(--zekko-negative)',
-            backgroundColor: result.valid
-              ? 'rgba(62, 142, 110, 0.12)'
-              : 'rgba(180, 69, 58, 0.12)',
-          }}
+          style={result.valid ? styles.okBox : styles.errorBox}
         >
           <div style={{ fontWeight: 600 }}>
             {result.valid ? 'VALID HYBRID SIGNATURE' : 'INVALID / TAMPERED ENVELOPE'}
@@ -79,7 +72,13 @@ export const VerifyPanel: React.FC<VerifyPanelProps> = ({ initialEnvelopeJson = 
             </div>
           )}
           {result.classicalSigBytes !== undefined && result.pqSigBytes !== undefined && (
-            <div style={{ fontSize: '11px' }}>
+            <div
+              style={{
+                fontSize: '11px',
+                fontFamily: 'var(--font-mono)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
               Sig sizes: {result.classicalSigBytes} B classical + {result.pqSigBytes} B ML-DSA-65
             </div>
           )}

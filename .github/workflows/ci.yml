@@ -25,6 +25,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Check SPDX license headers
+        run: ./scripts/check_spdx_headers.sh
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Run clippy
@@ -85,8 +87,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  testnet-node:
+    name: Testnet node (zekko-testnet-node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run zekko-testnet-node clippy
+        run: cargo clippy -p zekko-testnet-node --all-targets -- -D warnings
+      - name: Run zekko-testnet-node tests
+        run: cargo test -p zekko-testnet-node --all-features
+      - name: Verify zekko-testnet-node binary builds
+        run: cargo build -p zekko-testnet-node --locked
+
   ts-sdk-and-extension:
-    name: WASM, TypeScript SDK, Wallet Extension & Playground
+    name: WASM, Packages, Web App, Extension & Playground
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -106,6 +122,27 @@ jobs:
           npm run build:wasm
           npm run build
           npm test -- --run
+      - name: Build and test @zekko/design-tokens
+        working-directory: packages/design-tokens
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Build and test @zekko/provider
+        working-directory: packages/zekko-provider
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Typecheck and build apps/web
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_ZEKKO_RPC_URL: http://127.0.0.1:26657
+          NEXT_PUBLIC_SITE_URL: https://zekko.network
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
       - name: Build, test, and verify wallet-extension
         working-directory: apps/wallet-extension
         run: |

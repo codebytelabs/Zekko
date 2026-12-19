@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    --font-display: var(--font-next-display, "Space Grotesk"), ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-next-sans, "IBM Plex Sans"), ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-mono: var(--font-next-mono, "IBM Plex Mono"), ui-monospace, SFMono-Regular, Menlo, monospace;
+    background-color: var(--bg-void);
+    color: var(--ink-primary);
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: var(--bg-void);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    min-height: 100vh;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+}
+
+.zekko-architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(33, 42, 54, 0.35) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(33, 42, 54, 0.35) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+[data-theme="light"] .zekko-architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(203, 213, 225, 0.55) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(203, 213, 225, 0.55) 1px, transparent 1px);
+  background-size: 48px 48px;
+}

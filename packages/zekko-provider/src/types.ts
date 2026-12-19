@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+/**
+ * Canonical types, network constants, and wire DTOs for `zekko-testnet-1`
+ * and the `window.zekko` wallet connector standard.
+ */
+
+import type { CryptoScheme, HybridEnvelope } from '@zekko/pq-sdk';
+
+export type { CryptoScheme, HybridEnvelope };
+
+/** Canonical chain identifier for the Zekko Public PQ Testnet. */
+export const ZEKKO_CHAIN_ID = 'zekko-testnet-1';
+
+/** Human-readable network name. */
+export const ZEKKO_CHAIN_NAME = 'Zekko PQ Public Testnet';
+
+/** Domain separation string for transfer intents. */
+export const ZEKKO_TX_DOMAIN = 'zekko-testnet-1:tx:v1';
+
+/** Domain separation string for AMM swap intents. */
+export const ZEKKO_SWAP_DOMAIN = 'zekko-testnet-1:swap:v1';
+
+/** Domain separation string for faucet attestation envelopes. */
+export const ZEKKO_FAUCET_DOMAIN = 'zekko-testnet-1:faucet:v1';
+
+/** Default post-quantum hybrid signature scheme used on testnet. */
+export const ZEKKO_DEFAULT_SCHEME: TestnetHybridScheme = 'hybrid-ed25519-mldsa65';
+
+/** Minimum required transaction fee in base units (`0.001 tZKO` = `10^15 zek`). */
+export const ZEKKO_MIN_TX_FEE_ZEK = 1_000_000_000_000_000n;
+
+/** Maximum ZKO supply cap in whole ZKO (`21,000,000,000,000`). */
+export const ZEKKO_MAX_SUPPLY_ZKO = 21_000_000_000_000n;
+
+/** Native testnet currency metadata. */
+export const ZEKKO_NATIVE_CURRENCY = {
+  name: 'Testnet Zekko',
+  symbol: 'tZKO',
+  decimals: 18,
+} as const;
+
+/** Post-quantum hybrid signature schemes supported by the Web Vault and Testnet. */
+export type TestnetHybridScheme =
+  | 'hybrid-ed25519-mldsa65'
+  | 'hybrid-secp256k1-mldsa65'
+  | 'hybrid-ed25519-mldsa87'
+  | 'hybrid-secp256k1-mldsa87';
+
+/** Supported testnet asset symbols. */
+export type TestnetAsset = 'tZKO' | 'tUSDC' | 'tWBTC';
+
+/** Decimal precision per supported testnet asset. */
+export const ASSET_DECIMALS: Readonly<Record<TestnetAsset, number>> = {
+  tZKO: 18,
+  tUSDC: 6,
+  tWBTC: 8,
+};
+
+/** Canonical JSON transfer intent signed inside a client `HybridEnvelope`. */
+export interface TransferIntent {
+  chain_id: string;
+  from: string;
+  to: string;
+  asset: TestnetAsset;
+  amount: string;
+  fee_zek: string;
+  nonce: number;
+  expires_at_unix: number;
+}
+
+/** Canonical JSON AMM swap intent signed inside a client `HybridEnvelope`. */
+export interface SwapIntent {
+  chain_id: string;
+  from: string;
+  pool_id: string;
+  token_in: TestnetAsset;
+  amount_in: string;
+  min_amount_out: string;
+  fee_zek: string;
+  nonce: number;
+  expires_at_unix: number;
+}
+
+/** Swap execution metadata attached to AMM swap transactions. */
+export interface SwapSummary {
+  pool_id: string;
+  token_in: string;
+  amount_in: string;
+  token_out: string;
+  amount_out: string;
+  fee_amount: string;
+}
+
+/** Explorer-visible transaction record returned by `zekko-testnet-node`. */
+export interface TxRecord {
+  tx_id: string;
+  tx_type: 'transfer' | 'faucet' | 'swap' | string;
+  status: 'pending' | 'confirmed' | string;
+  block_height: number | null;
+  timestamp_unix: number;
+  from: string;
+  to: string;
+  asset: string;
+  amount: string;
+  fee_zek: string;
+  nonce: number;
+  scheme: string;
+  pq_verified: boolean;
+  classical_pk_bytes: number;
+  pq_pk_bytes: number;
+  classical_sig_bytes: number;
+  pq_sig_bytes: number;
+  envelope: HybridEnvelope;
+  swap_details: SwapSummary | null;
+}
+
+/** Health response returned by `GET /health`. */
+export interface HealthResponse {
+  status: string;
+  chain_id: string;
+  height: number;
+  uptime_secs: number;
+  version: string;
+}
+
+/** Network-wide chain summary returned by `GET /v1/info` and `zekko_chainInfo`. */
+export interface ChainInfo {
+  chain_id: string;
+  chain_name: string;
+  height: number;
+  state_root: string;
+  total_issued_zek: string;
+  max_supply_zek: string;
+  total_txs: number;
+  pq_verified_txs: number;
+  avg_block_time_ms: number;
+  mempool_depth: number;
+  faucet_treasury_zek: string;
+}
+
+/** Block header summary returned by `GET /v1/blocks`. */
+export interface BlockSummary {
+  height: number;
+  hash: string;
+  prev_hash: string;
+  state_root: string;
+  timestamp_unix: number;
+  tx_count: number;
+  pq_tx_count: number;
+  block_reward_zek: string;
+}
+
+/** Full block detail including ordered `TxRecord[]`. */
+export interface BlockDetail extends BlockSummary {
+  txs: TxRecord[];
+}
+
+/** Paginated list of block summaries. */
+export interface BlocksPage {
+  blocks: BlockSummary[];
+  next_cursor: number | null;
+  height: number;
+}
+
+/** Recent transactions payload. */
+export interface TxsPage {
+  txs: TxRecord[];
+  total_txs: number;
+}
+
+/** Per-asset account balance map (decimal strings in base units). */
+export interface AddressBalances {
+  tZKO: string;
+  tUSDC: string;
+  tWBTC: string;
+}
+
+/** Account portfolio and transaction history returned by `GET /v1/address/:addr`. */
+export interface AddressSummary {
+  address: string;
+  nonce: number;
+  balances: AddressBalances;
+  tx_count: number;
+  txs: TxRecord[];
+}
+
+/** Response returned on accepted transaction or swap submission. */
+export interface SubmitTxResponse {
+  tx_id: string;
+  status: string;
+  quoted_amount_out?: string;
+}
+
+/** Faucet drip response returned by `POST /v1/faucet`. */
+export interface FaucetResponse {
+  tx_id: string;
+  height_hint?: number;
+  amounts: {
+    tZKO: string;
+    tUSDC: string;
+  };
+  next_allowed_unix?: number;
+}
+
+/** Constant-product AMM liquidity pool state returned by `GET /v1/pools`. */
+export interface AmmPoolState {
+  pool_id: string;
+  token_a: string;
+  token_b: string;
+  reserve_a: string;
+  reserve_b: string;
+  fee_bps: number;
+  volume_a: string;
+  swap_count: number;
+  spot_price_b_per_a?: string;
+  spot_price_a_per_b?: string;
+}
+
+/** Deterministic swap quote returned by `GET /v1/swap/quote`. */
+export interface SwapQuoteResponse {
+  pool_id: string;
+  token_in: string;
+  token_out: string;
+  amount_in: string;
+  amount_out: string;
+  price_impact_bps: number;
+  fee_amount: string;
+  min_amount_out_1pct: string;
+  fee_bps?: number;
+  reserve_in?: string;
+  reserve_out?: string;
+}
+
+/** Node telemetry metrics returned by `GET /metrics`. */
+export interface NodeMetrics {
+  height: number;
+  uptime_secs: number;
+  uptime_seconds?: number;
+  mempool_depth: number;
+  total_txs: number;
+  pq_verified_txs: number;
+  avg_block_time_ms?: number;
+  total_issued_zek?: string;
+  max_supply_zek?: string;
+  faucet_treasury_zek?: string;
+  faucet_treasury_tzko?: string;
+  pools?: AmmPoolState[];
+  raw?: string;
+}
+
+/** Live WebSocket push event from `GET /ws`. */
+export type WsEvent =
+  | { type: 'block'; data: BlockSummary }
+  | { type: 'tx'; data: TxRecord };
+
+/** WebSocket connection status updates. */
+export type WsConnectionStatus =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected';
+
+/** Configurable RPC network preset. */
+export interface RpcPreset {
+  id: string;
+  name: string;
+  rpcUrl: string;
+  wsUrl: string;
+  isDefault?: boolean;
+}
+
+/** Latency and chain verification result from `pingRpc()`. */
+export interface RpcPingResult {
+  rpcUrl: string;
+  ok: boolean;
+  latencyMs: number;
+  chainId?: string;
+  height?: number;
+  error?: string;
+}
+
+/** Public Zekko account descriptor exposed by `window.zekko` and `ZekkoWebVault`. */
+export interface ZekkoAccount {
+  address: string;
+  scheme: string;
+  keyIdHex: string;
+  ethAddress?: string;
+}
+
+/** Standard RPC methods supported by `window.zekko`. */
+export type ZekkoRpcMethod =
+  | 'zekko_requestAccounts'
+  | 'zekko_accounts'
+  | 'zekko_chainId'
+  | 'zekko_signEnvelope'
+  | 'zekko_switchRpc';
+
+/** Events emitted by `window.zekko`. */
+export type ZekkoProviderEvent = 'accountsChanged' | 'chainChanged' | 'disconnect';
+
+/** Standardized EIP-1193/6963-style `window.zekko` injected provider interface. */
+export interface ZekkoInjectedProvider {
+  readonly isZekko: true;
+  readonly version: '1.0.0';
+  request<T = unknown>(args: {
+    method: ZekkoRpcMethod;
+    params?: unknown[] | Record<string, unknown>;
+  }): Promise<T>;
+  on(event: ZekkoProviderEvent, handler: (...args: unknown[]) => void): void;
+  removeListener(event: string, handler: (...args: unknown[]) => void): void;
+}
+
+/** Active wallet connection mode in `<ZekkoProvider>`. */
+export type WalletMode = 'extension' | 'web-vault' | null;
+
+declare global {
+  interface Window {
+    zekko?: ZekkoInjectedProvider;
+  }
+}

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 100" width="448" height="100" role="img" aria-label="Zekko">
+  <g>
+    <polygon fill="#06080B" points="24,4 76,4 96,24 96,76 76,96 24,96 4,76 4,24" />
+    <path fill="#14B8A6" fill-rule="evenodd" d="M24,4 H76 L96,24 V76 L76,96 H24 L4,76 V24 Z M27,11 L11,27 V73 L27,89 H73 L89,73 V27 L73,11 Z" />
+    <polygon fill="#F2F5F9" points="25,25 61,25 50,36 25,36" />
+    <polygon fill="#F2F5F9" points="50,64 75,64 75,75 39,75" />
+    <polygon fill="#14B8A6" points="67,25 75,25 75,33 33,75 25,75 25,67" />
+  </g>
+  <g transform="translate(116, 18)" fill="#F2F5F9">
+    <path d="M8,8 H56 V17 L22,47 H56 V56 H8 V47 L42,17 H8 Z" />
+    <path d="M74,8 H118 V17 H83 V28 H112 V36 H83 V47 H118 V56 H74 Z" />
+    <path d="M136,8 H145 V29 L170,8 H184 L156,32 L184,56 H170 L145,35 V56 H136 Z" />
+    <path d="M200,8 H209 V29 L234,8 H248 L220,32 L248,56 H234 L209,35 V56 H200 Z" />
+    <path fill-rule="evenodd" d="M276,8 H304 L316,20 V44 L304,56 H276 L264,44 V20 Z M280,17 L273,24 V40 L280,47 H300 L307,40 V24 L300,17 Z" />
+  </g>
+</svg>

@@ -360,15 +360,32 @@ describe('extension security hygiene contracts', () => {
     expect(src).toMatch(/afterUnlock[\s\S]*?setPassphrase\(['"]['"]\)/);
   });
 
-  test('manifest.json enforces strict CSP (default-src self, object-src none, connect-src none)', () => {
+  test('manifest.json enforces strict least-privilege CSP and origin allowlist', () => {
     const manifest = JSON.parse(
       fs.readFileSync(path.join(__dirname, '..', '..', 'manifest.json'), 'utf8')
-    ) as { content_security_policy?: { extension_pages?: string } };
+    ) as {
+      content_security_policy?: { extension_pages?: string };
+      host_permissions?: string[];
+      content_scripts?: Array<{ matches?: string[]; js?: string[] }>;
+    };
     const csp = manifest.content_security_policy?.extension_pages ?? '';
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).toContain("style-src 'self' 'unsafe-inline'");
     expect(csp).toContain("object-src 'none'");
-    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("connect-src 'self'");
+    expect(csp).toContain('https://*.zekko.network');
+    expect(csp).toContain('http://127.0.0.1:*');
+    expect(csp).toContain('http://localhost:*');
+    const connectSrc = csp.match(/connect-src\s+([^;]+)/)?.[1] ?? '';
+    const connectTokens = connectSrc.trim().split(/\s+/);
+    for (const tok of connectTokens) {
+      expect(['*', 'https:', 'http:', 'http://*:*', 'https://*:*', 'http://*', 'https://*']).not.toContain(tok);
+    }
+
+    const blob = JSON.stringify(manifest);
+    expect(blob).not.toContain('<all_urls>');
+    expect(blob).not.toContain('*://*/*');
+    expect(manifest.content_scripts?.[0]?.js).toEqual(['content.js']);
   });
 });

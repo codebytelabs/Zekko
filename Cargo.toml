@@ -6,6 +6,7 @@ members = [
     "crates/zekko-ledger",
     "crates/zekko-scan",
     "crates/zekko-wasm",
+    "crates/zekko-testnet-node",
 ]
 exclude = [
     "fuzz",
@@ -67,6 +68,12 @@ zeroize          = { version = "1", features = ["zeroize_derive"] }
 
 # Storage
 redb             = "2"
+
+# Testnet node HTTP / async runtime
+axum               = { version = "0.7", features = ["ws"] }
+tokio              = { version = "1", features = ["full"] }
+tower-http         = { version = "0.6", features = ["cors", "limit", "trace"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Optional BLS (feature-gated in zekko-crypto)
 blst             = "0.3"

@@ -1,0 +1,42 @@
+[package]
+name        = "zekko-testnet-node"
+description = "Lean Post-Quantum Public Testnet node (redb ledger, FIPS 204 HybridEnvelope verify, REST/JSON-RPC/WS)."
+version     = { workspace = true }
+edition     = { workspace = true }
+license     = { workspace = true }
+authors     = { workspace = true }
+repository  = { workspace = true }
+readme      = { workspace = true }
+
+[lib]
+name = "zekko_testnet_node"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zekko-testnet-node"
+path = "src/main.rs"
+
+[dependencies]
+zekko-types        = { workspace = true }
+zekko-crypto       = { workspace = true }
+axum               = { workspace = true }
+tokio              = { workspace = true }
+tower-http         = { workspace = true }
+tracing            = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde              = { workspace = true }
+serde_json         = { workspace = true }
+bincode            = { workspace = true }
+thiserror          = { workspace = true }
+clap               = { workspace = true }
+parking_lot        = { workspace = true }
+blake3             = { workspace = true }
+hex                = { workspace = true }
+redb               = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+reqwest  = { version = "0.12", default-features = false, features = ["json"] }
+
+[lints]
+workspace = true

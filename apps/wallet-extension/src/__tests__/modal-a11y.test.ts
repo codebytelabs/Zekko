@@ -26,4 +26,11 @@ describe('modal Escape a11y', () => {
     expect(src).toMatch(/document\.addEventListener\(['"]keydown['"]/);
     expect(src).toMatch(/onClose\(\)/);
   });
+
+  test('ApprovalModal listens for Escape and calls onResolve reject', () => {
+    const src = read('ApprovalModal.tsx');
+    expect(src).toMatch(/e\.key === ['"]Escape['"]/);
+    expect(src).toMatch(/document\.addEventListener\(['"]keydown['"]/);
+    expect(src).toMatch(/approved:\s*false/);
+  });
 });

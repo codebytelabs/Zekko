@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Railway deployment configuration for `zekko-testnet-node` (`zekko-testnet-1`).
+# Attach a persistent Railway Volume mounted at `/data` (`ZEKKO_DATA_DIR=/data`)
+# and expose port `26657` (`ZEKKO_LISTEN=0.0.0.0:26657`).
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.testnet"
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

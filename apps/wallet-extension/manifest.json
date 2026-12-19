@@ -1,9 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Zekko PQ Wallet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Zekko Post-Quantum Hybrid Custody & Signing Extension (Local FIPS 204 WASM)",
   "permissions": ["storage", "alarms"],
+  "host_permissions": [
+    "https://zekko.network/*",
+    "https://*.zekko.network/*",
+    "https://*.vercel.app/*",
+    "https://*.up.railway.app/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
@@ -12,10 +20,40 @@
       "128": "icon128.png"
     }
   },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://zekko.network/*",
+        "https://*.zekko.network/*",
+        "https://*.vercel.app/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["inpage.js"],
+      "matches": [
+        "https://zekko.network/*",
+        "https://*.zekko.network/*",
+        "https://*.vercel.app/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ]
+    }
+  ],
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; connect-src 'none'"
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; connect-src 'self' https://zekko.network https://*.zekko.network https://*.up.railway.app http://127.0.0.1:* http://localhost:*"
   }
 }

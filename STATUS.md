@@ -1,6 +1,6 @@
 # Zekko PQ (`zekko-pq`) — Implementation Status
 
-> **Last Updated:** 2026-12-17 · **Release Target:** `v0.1.0-pq-sdk` · **License:** `MIT OR Apache-2.0`  
+> **Last Updated:** 2026-12-19 · **Release Target:** `v1.0.0-testnet-beta` · **License:** `MIT OR Apache-2.0`  
 > **External Cryptographic Audit:** **Pending** — use for evaluation, R&D, and pilot integrations until an independent third-party audit is completed.
 
 ---
@@ -10,15 +10,20 @@
 | Component | Path | Status | Verification Evidence |
 |---|---|---|---|
 | `zekko-types` | [`crates/zekko-types`](crates/zekko-types) | **Implemented** | `cargo test --workspace --all-features`, `wasm32` check, `#![deny(unsafe_code)]` |
-| `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | **Implemented** | Pure-Rust `fips204 = "0.5.1"` (ML-DSA-44/65/87) + `ed25519-dalek` + `k256` dual-curve hybrids; Criterion bench (`benches/pq_bench.rs`) |
+| `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | **Implemented** | Pure-Rust `fips204 = "0.5.1"` (ML-DSA-44/65/87), `AuditedSigner`, dual-curve hybrids, Criterion bench (`benches/pq_bench.rs`), cross-language KAT vectors (`tests/fips204_kat_and_vectors.rs`) |
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | **Implemented** | `wasm32-unknown-unknown` build (`246.36 KiB` gzipped `.wasm`), `wasm-bindgen = "0.2.130"` |
-| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | **Implemented** | Offline repo & key-file scanner, CycloneDX CBOM JSON + Markdown Quantum Readiness Score |
+| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | **Implemented** | Offline repo & key-file scanner, CycloneDX 1.6 CBOM, **SARIF 2.1.0**, Markdown/JSON, CI gates (`--fail-on`, `--fail-under`) |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | **Implemented** | Hardened UTXO + 256-bit SMT + Kani supply-cap verification harnesses |
+| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | **Implemented** | `zekko-testnet-1` persistent `redb` node, 2s block sealer, REST + JSON-RPC 2.0 + `/ws`, `AuditedSigner` faucet, AMM pools (`tZKO-tUSDC`, `tZKO-tWBTC`), `Dockerfile.testnet` + `railway.toml` |
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | **Implemented** | TypeScript/ESM wrapper (`tsc` + `vitest run`) over `zekko-wasm` (`wasm` + `wasm-node`) |
-| `wallet-extension` | [`apps/wallet-extension`](apps/wallet-extension) | **Implemented** | Chrome MV3 local-signing extension using `@zekko/pq-sdk` (zero server key transmission) |
-| `pq-playground` | [`apps/pq-playground`](apps/pq-playground) | **Implemented** | Zero-backend browser demo for keygen, dual-curve sign/verify, and live WASM timing (CSP-hardened) |
+| `@zekko/design-tokens` | [`packages/design-tokens`](packages/design-tokens) | **Implemented** | Sovereign Lattice Vault brandkit (`docs/brand/BRAND.md`, `DESIGN.md`), W3C DTCG tokens, Tailwind preset, WCAG 2.1 AA contrast tests |
+| `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | **Implemented** | Unified `window.zekko` connector, typed RPC/WS client, AES-256-GCM Web Vault (`tsc` + `vitest run`) |
+| `apps/web` | [`apps/web`](apps/web) | **Implemented** | Next.js 15 ecosystem (`/`, `/explorer`, `/faucet`, `/wallet`, `/swap`, `/playground`, `/docs`, `/contribute`, `/status`) with configurable `NEXT_PUBLIC_ZEKKO_RPC_URL` / `NEXT_PUBLIC_SITE_URL` |
+| `wallet-extension` | [`apps/wallet-extension`](apps/wallet-extension) | **Implemented** | Chrome MV3 local-signing extension (`window.zekko` provider, AES-GCM AAD vault, testnet signing) |
+| `pq-playground` | [`apps/pq-playground`](apps/pq-playground) | **Implemented** | Standalone zero-backend browser demo for keygen, dual-curve sign/verify, and live WASM timing (CSP-hardened) |
+| `e2e` | [`apps/web/e2e`](apps/web/e2e) | **Implemented** | Playwright config & journey spec (`desktop` 1280×800 + `mobile` 375×812 zero overflow, full wallet → faucet → transfer → swap → WASM verify → attack lab flow) |
 | `fuzz` | [`fuzz`](fuzz) | **Implemented** | `cargo-fuzz` libFuzzer targets (`fuzz_hybrid_envelope`, ML-DSA verify, ledger) |
-| `Docker` | [`Dockerfile`](Dockerfile), [`docker-compose.yml`](docker-compose.yml) | **Implemented** | Hardened multi-stage non-root images (`scanner` uid 10001, `playground` nginx uid 101, read-only FS, `cap_drop: ALL`) |
+| `Docker` | [`Dockerfile`](Dockerfile), [`Dockerfile.testnet`](Dockerfile.testnet), [`docker-compose.yml`](docker-compose.yml), [`railway.toml`](railway.toml) | **Implemented** | Hardened non-root images for scanner, playground, and `zekko-testnet-node` |
 
 ---
 
@@ -26,12 +31,19 @@
 
 | CI Job | What It Verifies |
 |---|---|
-| `rust-check` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` (incl. `bench_smoke`), `cargo bench -p zekko-crypto --bench pq_bench -- --test`, `cargo doc --workspace --no-deps` (`RUSTDOCFLAGS=-D warnings`) |
+| `rust-check` | `./scripts/check_spdx_headers.sh`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` (incl. `bench_smoke`, `fips204_kat_and_vectors`, `sarif_and_gates`), `cargo bench -p zekko-crypto --bench pq_bench -- --test`, `cargo doc --workspace --no-deps` (`RUSTDOCFLAGS=-D warnings`) |
+| `testnet-node` | `cargo clippy -p zekko-testnet-node --all-targets -- -D warnings`, `cargo test -p zekko-testnet-node --all-features`, `cargo build -p zekko-testnet-node --locked` |
 | `wasm-check` | `cargo check -p zekko-types -p zekko-crypto -p zekko-wasm --target wasm32-unknown-unknown --no-default-features --features "ml-dsa,secp256k1,wasm"` |
 | `scanner-smoke` | `cargo run -p zekko-scan -- repo crates/zekko-crypto --format cbom` validated as CycloneDX JSON |
 | `security-supply-chain` | `cargo audit`, `cargo deny check` (`deny.toml`), `gitleaks` |
-| `ts-sdk-and-extension` | `wasm-pack` WASM build + `npm ci && npm run build && npm test` in `packages/pq-sdk`, `apps/wallet-extension` (`verify`), and `apps/pq-playground` |
+| `ts-sdk-and-extension` | `wasm-pack` WASM build + build/test/typecheck across `packages/pq-sdk`, `packages/design-tokens`, `packages/zekko-provider`, `apps/web`, `apps/wallet-extension` (`verify`), and `apps/pq-playground` |
 | `fuzz-smoke` | Nightly `cargo fuzz run fuzz_hybrid_envelope --manifest-path fuzz/Cargo.toml -- -max_total_time=60` |
+
+## Deployment Endpoints (Configurable)
+
+- **Testnet RPC / WebSocket (`zekko-testnet-node`):** Configured via `NEXT_PUBLIC_ZEKKO_RPC_URL` (`/ws` auto-derived; Railway deployment via `Dockerfile.testnet` + `railway.toml`).
+- **Web Ecosystem (`apps/web`):** Configured via `NEXT_PUBLIC_SITE_URL` (Vercel / Next.js 15 deployment).
+- **Live Verification Suite:** Run `apps/web/e2e/testnet-journey.spec.ts` against local or deployed endpoints once live URLs are assigned.
 
 ---
 

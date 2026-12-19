@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1.7
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Multi-stage hardened production Dockerfile for `zekko-testnet-node` (`zekko-testnet-1`).
+
+# -----------------------------------------------------------------------------
+# Stage 1: Build release `zekko-testnet-node` binary from locked workspace
+# -----------------------------------------------------------------------------
+FROM rust:1-bookworm AS builder
+
+WORKDIR /build
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ ./crates/
+
+RUN cargo build --release --locked -p zekko-testnet-node \
+    && strip /build/target/release/zekko-testnet-node
+
+# -----------------------------------------------------------------------------
+# Stage 2: Minimal non-root runtime image (uid 10001)
+# -----------------------------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin zekko \
+    && mkdir -p /data \
+    && chown 10001:10001 /data
+
+COPY --from=builder --chmod=0555 /build/target/release/zekko-testnet-node /usr/local/bin/zekko-testnet-node
+
+ENV ZEKKO_DATA_DIR=/data \
+    ZEKKO_LISTEN=0.0.0.0:26657 \
+    ZEKKO_FAUCET_COOLDOWN_SECS=600 \
+    RUST_LOG=info
+
+VOLUME ["/data"]
+EXPOSE 26657
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:26657/health >/dev/null || exit 1
+
+USER 10001:10001
+WORKDIR /data
+
+ENTRYPOINT ["/usr/local/bin/zekko-testnet-node"]

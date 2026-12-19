@@ -4,7 +4,8 @@ set -euo pipefail
 missing=$(
   {
     find crates -name "*.rs"
-    find apps -path '*/node_modules' -prune -o \( -name "*.ts" -o -name "*.tsx" \) -print
+    find apps \( -path '*/node_modules' -o -path '*/.next' -o -path '*/dist' \) -prune -o \( -name "*.ts" -o -name "*.tsx" \) ! -name "next-env.d.ts" -print
+    find packages/design-tokens packages/zekko-provider \( -path '*/node_modules' -o -path '*/dist' \) -prune -o \( -name "*.ts" -o -name "*.tsx" \) -print
   } | xargs grep -L "SPDX-License-Identifier" 2>/dev/null || true
 )
 

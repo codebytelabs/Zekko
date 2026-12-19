@@ -1,0 +1,37 @@
+{
+  "name": "@zekko/design-tokens",
+  "version": "1.0.0",
+  "description": "Sovereign Lattice Vault brand kit, SVG/PNG logo system, W3C DTCG tokens, Tailwind preset, and WCAG 2.1 AA contrast helpers for Zekko",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./tokens.css": "./tokens.css",
+    "./tokens.json": "./tokens.json",
+    "./tailwind-preset": "./tailwind.preset.cjs",
+    "./tailwind.preset.cjs": "./tailwind.preset.cjs",
+    "./assets/*": "./assets/*"
+  },
+  "files": [
+    "dist",
+    "assets",
+    "tokens.css",
+    "tokens.json",
+    "tailwind.preset.cjs"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "render": "node scripts/render-assets.mjs"
+  },
+  "license": "MIT OR Apache-2.0",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

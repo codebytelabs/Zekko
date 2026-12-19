@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import React from 'react';
+import { ZekkoMark } from './ZekkoMark';
 import { styles } from './styles';
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
   onCreate: () => void;
   onRestore: () => void;
   hasWallets: boolean;
+  pendingApprovalOrigin?: string | null;
 }
 
 export const LockedView: React.FC<Props> = ({
@@ -20,21 +22,32 @@ export const LockedView: React.FC<Props> = ({
   onCreate,
   onRestore,
   hasWallets,
+  pendingApprovalOrigin,
 }) => {
   if (hasWallets) {
     return (
       <div style={styles.lockPanel}>
-        <h2 style={styles.panelTitle}>Unlock PQ Vault</h2>
+        <div style={styles.welcomeMark}>
+          <ZekkoMark size={32} />
+        </div>
+        <h2 style={styles.panelTitle}>Unlock Sovereign Vault</h2>
         <p style={styles.panelDesc}>
-          Enter your passphrase to decrypt local hybrid keys stored on this device.
+          Enter your passphrase to decrypt local FIPS 204 hybrid keys stored on this device.
         </p>
+        {pendingApprovalOrigin && (
+          <div role="status" style={{ ...styles.signalBox, width: '100%', marginBottom: '10px', textAlign: 'left' }}>
+            Pending dApp request from{' '}
+            <span style={{ fontFamily: 'var(--font-mono)' }}>{pendingApprovalOrigin}</span>.
+            Unlock to review and approve or reject.
+          </div>
+        )}
         {unlockError && (
-          <div role="alert" style={styles.errorBox}>
+          <div role="alert" style={{ ...styles.errorBox, width: '100%', marginBottom: '10px' }}>
             {unlockError}
           </div>
         )}
         <form onSubmit={onUnlock} style={styles.form}>
-          <label htmlFor="unlock-pass" style={styles.label}>
+          <label htmlFor="unlock-pass" style={{ ...styles.label, textAlign: 'left' }}>
             Passphrase
           </label>
           <input
@@ -47,7 +60,7 @@ export const LockedView: React.FC<Props> = ({
             style={styles.input}
           />
           <button type="submit" style={styles.primaryBtn}>
-            Unlock
+            Unlock Vault
           </button>
         </form>
         <div style={styles.divider}>or</div>
@@ -60,13 +73,21 @@ export const LockedView: React.FC<Props> = ({
 
   return (
     <div style={styles.lockPanel}>
-      <div style={styles.welcomeMark} aria-hidden="true" />
-      <h2 style={styles.panelTitle}>Zekko PQ Custody</h2>
+      <div style={styles.welcomeMark}>
+        <ZekkoMark size={36} />
+      </div>
+      <h2 style={styles.panelTitle}>Zekko Sovereign Vault</h2>
       <p style={styles.panelDesc}>
-        Standalone post-quantum hybrid wallet powered by pure-Rust FIPS 204 ML-DSA-65
-        WASM. Supports Ed25519 (Solana/Cosmos/Zekko) and secp256k1 (Bitcoin/Ethereum)
-        with 100% local signing and verification.
+        Post-quantum hybrid wallet powered by pure-Rust NIST FIPS 204 ML-DSA-65
+        WASM. Supports Ed25519 + secp256k1 with 100% local signing and live
+        Testnet sync.
       </p>
+      {pendingApprovalOrigin && (
+        <div role="status" style={{ ...styles.signalBox, width: '100%', marginBottom: '10px', textAlign: 'left' }}>
+          Create or restore a wallet to review the pending request from{' '}
+          <span style={{ fontFamily: 'var(--font-mono)' }}>{pendingApprovalOrigin}</span>.
+        </div>
+      )}
       <button type="button" onClick={onCreate} style={styles.primaryBtn}>
         Create PQ hybrid wallet
       </button>

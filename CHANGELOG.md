@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.0.0-testnet-beta] — 2026-12-19 — **Zekko v1.0.0 Full Ecosystem Beta (`zekko-testnet-1`)**
+
+> Introduces the full post-quantum public testnet ecosystem alongside upgraded core crypto/scanner verification primitives. External third-party cryptographic audit remains **pending** — use for evaluation, testnet experimentation, and pilot integrations.
+
+### Added
+- **Public PQ Testnet Node (`crates/zekko-testnet-node`, `Dockerfile.testnet`, `railway.toml`)** — persistent `redb` state engine (`zekko-testnet-1`), 2-second block sealer, REST + JSON-RPC 2.0 + WebSocket `/ws` event stream, rate-limited faucet (`100 tZKO + 500 tUSDC`, configurable `ZEKKO_FAUCET_COOLDOWN_SECS`), and constant-product AMM pools (`tZKO-tUSDC`, `tZKO-tWBTC`).
+- **Audited Signer & Cross-Language KAT Vectors (`crates/zekko-crypto`)** — added `AuditedSigner` (`src/signer.rs`) backing testnet faucet attestations and NIST FIPS 204 Known Answer Test & cross-language interoperability vectors (`tests/fips204_kat_and_vectors.rs`).
+- **SARIF 2.1.0 & Policy Gates (`crates/zekko-scan`)** — added `--format sarif` (SARIF 2.1.0 for GitHub Code Scanning), rule deduplication, and deterministic CI policy flags (`--fail-on`, `--fail-under`) verified in `tests/sarif_and_gates.rs`.
+- **Brandkit & Design Tokens (`@zekko/design-tokens`, `docs/brand/`)** — Sovereign Lattice Vault SVG/PNG logo system, `BRAND.md`, `DESIGN.md`, W3C DTCG tokens, Tailwind preset, and WCAG 2.1 AA contrast tests.
+- **Unified Provider SDK (`@zekko/provider`)** — `window.zekko` wallet connector standard, typed RPC/WS client (configurable via `NEXT_PUBLIC_ZEKKO_RPC_URL`), React provider, and AES-256-GCM browser Web Vault.
+- **Full Web Ecosystem (`apps/web`, Next.js 15)** — landing page with live telemetry ticker (`/`), Block Explorer with local browser WASM proof re-verification (`/explorer`, `/explorer/block/[id]`, `/explorer/tx/[txid]`, `/explorer/address/[addr]`), Testnet Faucet (`/faucet`), Hybrid Web Wallet (`/wallet`), AMM Swap DEX (`/swap`), Interactive Post-Quantum Playground & Attack Lab (`/playground`), searchable Technical Docs Portal (`/docs`, `/docs/testnet-rpc`, etc.), GitHub Contribution Hub (`/contribute`), and live Network Status & Tokenomics page (`/status`).
+- **Chrome MV3 Extension Testnet Upgrade (`apps/wallet-extension`)** — updated with `window.zekko` provider injection and `@zekko/provider` / `@zekko/design-tokens` testnet support.
+- **Playwright E2E Suite & CI Expansion (`apps/web/playwright.config.ts`, `apps/web/e2e/testnet-journey.spec.ts`, `.github/workflows/ci.yml`)** — automated desktop (`1280×800`) and mobile (`375×812` zero horizontal overflow) journey covering wallet creation, faucet claim, transfer, AMM swap, local WASM proof re-verification, `Swap PQ Key` attack rejection, and docs/contribute/status health; CI updated with `spdx-check`, `testnet-node`, `@zekko/design-tokens`, `@zekko/provider`, and `apps/web` checks.
+
+### Deployment Configuration
+- Live endpoints are intentionally configured via `NEXT_PUBLIC_ZEKKO_RPC_URL` and `NEXT_PUBLIC_SITE_URL` (`zekko-testnet-node` Railway deployment + `apps/web` Vercel deployment).
+
+---
+
 ## [0.1.0-pq-sdk] — 2026-12-17 — **Zekko PQ SDK Pivot & Security Hardening**
 
 > The legacy L1 blockchain prototype (`v0.1.0`–`v0.5.0-oss-preview`) was archived to local git branch `archive/l1-prototype-2026`. `main` now ships **Zekko PQ (`zekko-pq`)** — a pure-Rust + WebAssembly + TypeScript post-quantum hybrid custody SDK and offline CBOM quantum-exposure scanner.

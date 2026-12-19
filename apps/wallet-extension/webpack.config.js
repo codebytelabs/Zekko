@@ -5,6 +5,8 @@ module.exports = {
   entry: {
     popup: './src/popup.tsx',
     background: './src/background.ts',
+    content: './src/content.ts',
+    inpage: './src/inpage.ts',
   },
   output: {
     path: path.resolve(__dirname, 'dist'),
@@ -37,7 +39,7 @@ module.exports = {
   optimization: {
     minimize: false,
   },
-  // MV3 service worker / popup: avoid node polyfills
+  // MV3 service worker / popup / content / inpage: avoid node polyfills
   target: 'web',
   devtool: false,
 };

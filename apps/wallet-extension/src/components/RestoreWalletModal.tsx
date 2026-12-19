@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import React, { useEffect, useState } from 'react';
-import { saveWalletToStorage } from '../lib/wallet';
+import { errMessage } from '../lib/format';
 import {
   type LocalHybridScheme,
   restoreLocalHybridWalletFromSeed,
 } from '../lib/sign';
-import { errMessage } from '../lib/format';
+import { saveWalletToStorage } from '../lib/wallet';
 import { styles } from './styles';
 
 interface Props {
@@ -15,7 +15,7 @@ interface Props {
 
 export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => {
   const [name, setName] = useState('');
-  const [scheme, setScheme] = useState<LocalHybridScheme>('hybrid-secp256k1-mldsa65');
+  const [scheme, setScheme] = useState<LocalHybridScheme>('hybrid-ed25519-mldsa65');
   const [seedHex, setSeedHex] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -80,7 +80,13 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
   };
 
   return (
-    <div className="zekko-modal-fade-in" style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="restore-title">
+    <div
+      className="zekko-modal-fade-in"
+      style={styles.modalOverlay}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="restore-title"
+    >
       <div style={styles.modalContent}>
         <h3 id="restore-title" style={styles.modalTitle}>
           Restore from 32-byte Seed
@@ -129,9 +135,9 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
               id="restore-seed"
               value={seedHex}
               onChange={(e) => setSeedHex(e.target.value)}
-              style={{ ...styles.textarea, fontFamily: 'var(--zekko-font-mono)' }}
+              style={{ ...styles.textarea, fontFamily: 'var(--font-mono)' }}
               rows={2}
-              placeholder="0x… or 64 hex characters"
+              placeholder="0x... or 64 hex characters"
             />
           </div>
           <div style={styles.inputGroup}>
@@ -176,7 +182,7 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
               Cancel
             </button>
             <button type="submit" disabled={busy} style={styles.modalSubmitBtn}>
-              {busy ? 'Deriving…' : 'Restore (WASM)'}
+              {busy ? 'Deriving...' : 'Restore (WASM)'}
             </button>
           </div>
         </form>

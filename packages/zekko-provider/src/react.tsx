@@ -1,0 +1,729 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+/**
+ * React `<ZekkoProvider>` and `useZekko()` hook unifying the Chrome MV3 `window.zekko`
+ * extension connector and the zero-install local `ZekkoWebVault`.
+ */
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { isValidZkAddress } from './address.js';
+import {
+  DEFAULT_RPC_PRESETS,
+  getDefaultRpcUrl,
+  normalizeRpcUrl,
+  ZekkoRpcClient,
+} from './rpcClient.js';
+import {
+  type AddressBalances,
+  type AddressSummary,
+  type FaucetResponse,
+  type HybridEnvelope,
+  type RpcPreset,
+  type SubmitTxResponse,
+  type SwapIntent,
+  type TestnetAsset,
+  type TestnetHybridScheme,
+  type TransferIntent,
+  type WalletMode,
+  type ZekkoAccount,
+  type ZekkoInjectedProvider,
+  ZEKKO_CHAIN_ID,
+  ZEKKO_DEFAULT_SCHEME,
+  ZEKKO_MIN_TX_FEE_ZEK,
+  ZEKKO_SWAP_DOMAIN,
+  ZEKKO_TX_DOMAIN,
+} from './types.js';
+import { ZekkoWebVault } from './webVault.js';
+
+const ZERO_BALANCES: AddressBalances = {
+  tZKO: '0',
+  tUSDC: '0',
+  tWBTC: '0',
+};
+
+const RPC_STORAGE_KEY = 'zekko_active_rpc_url_v1';
+
+/** Detect an injected `window.zekko` provider (Chrome MV3 Extension). */
+export function detectZekkoExtension(): ZekkoInjectedProvider | null {
+  if (typeof globalThis.window === 'undefined') {
+    return null;
+  }
+  const candidate = globalThis.window.zekko;
+  if (candidate && candidate.isZekko === true && typeof candidate.request === 'function') {
+    return candidate;
+  }
+  return null;
+}
+
+export interface SendTransferParams {
+  to: string;
+  asset?: TestnetAsset;
+  amount: string | bigint;
+  feeZek?: string | bigint;
+  expiresAtUnix?: number;
+}
+
+export interface SendSwapParams {
+  poolId: string;
+  tokenIn: TestnetAsset;
+  amountIn: string | bigint;
+  minAmountOut: string | bigint;
+  feeZek?: string | bigint;
+  expiresAtUnix?: number;
+}
+
+export interface ZekkoProviderProps {
+  defaultRpcUrl?: string;
+  presets?: readonly RpcPreset[];
+  children: React.ReactNode;
+}
+
+export interface ZekkoContextValue {
+  account: ZekkoAccount | null;
+  mode: WalletMode;
+  hasExtension: boolean;
+  hasWebVault: boolean;
+  isLocked: boolean;
+  rpcUrl: string;
+  rpcReady: boolean;
+  setRpcUrl: (url: string) => Promise<void>;
+  presets: readonly RpcPreset[];
+  rpcLatencyMs: number | null;
+  balances: AddressBalances;
+  nonce: number;
+  isLoading: boolean;
+  error: string | null;
+  clearError: () => void;
+  connectExtension: () => Promise<ZekkoAccount>;
+  createWebWallet: (
+    passphrase: string,
+    scheme?: TestnetHybridScheme
+  ) => Promise<ZekkoAccount>;
+  importWebWallet: (
+    seedHex: string,
+    passphrase: string,
+    scheme?: TestnetHybridScheme
+  ) => Promise<ZekkoAccount>;
+  unlockWebWallet: (passphrase: string) => Promise<ZekkoAccount>;
+  lockWallet: () => void;
+  disconnect: () => void;
+  signAndSendTransfer: (params: SendTransferParams) => Promise<SubmitTxResponse>;
+  signAndSendSwap: (params: SendSwapParams) => Promise<SubmitTxResponse>;
+  claimFaucet: () => Promise<FaucetResponse>;
+  refreshBalances: () => Promise<AddressSummary | null>;
+  rpcClient: ZekkoRpcClient;
+  webVault: ZekkoWebVault;
+}
+
+const ZekkoContext = createContext<ZekkoContextValue | null>(null);
+
+function resolveSsrRpcUrl(defaultRpcUrl?: string): string {
+  if (defaultRpcUrl) {
+    return normalizeRpcUrl(defaultRpcUrl);
+  }
+  return getDefaultRpcUrl();
+}
+
+function readPersistedRpcUrl(): string | null {
+  if (typeof globalThis.window === 'undefined') {
+    return null;
+  }
+  try {
+    const saved = globalThis.window.localStorage?.getItem(RPC_STORAGE_KEY);
+    if (saved) {
+      return normalizeRpcUrl(saved);
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return null;
+}
+
+function toBaseUnitString(value: string | bigint, label: string): string {
+  if (typeof value === 'bigint') {
+    if (value < 0n) throw new Error(`${label} cannot be negative`);
+    return value.toString();
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid integer string for ${label}: "${value}"`);
+  }
+  return trimmed;
+}
+
+/**
+ * Top-level React provider managing Zekko wallet connection, Web Vault state,
+ * RPC switching, and testnet transaction signing & submission.
+ */
+export function ZekkoProvider({
+  defaultRpcUrl,
+  presets = DEFAULT_RPC_PRESETS,
+  children,
+}: ZekkoProviderProps): React.ReactElement {
+  const ssrRpc = useMemo(() => resolveSsrRpcUrl(defaultRpcUrl), [defaultRpcUrl]);
+
+  const rpcClientRef = useRef<ZekkoRpcClient | null>(null);
+  if (rpcClientRef.current === null) {
+    rpcClientRef.current = new ZekkoRpcClient(ssrRpc);
+  }
+  const rpcClient = rpcClientRef.current;
+
+  const webVaultRef = useRef<ZekkoWebVault | null>(null);
+  if (webVaultRef.current === null) {
+    webVaultRef.current = new ZekkoWebVault();
+  }
+  const webVault = webVaultRef.current;
+
+  const [rpcUrl, setRpcUrlState] = useState<string>(ssrRpc);
+  const [rpcReady, setRpcReady] = useState<boolean>(Boolean(defaultRpcUrl));
+  const [rpcLatencyMs, setRpcLatencyMs] = useState<number | null>(null);
+  const [account, setAccount] = useState<ZekkoAccount | null>(null);
+  const [mode, setMode] = useState<WalletMode>(null);
+  const [hasExtension, setHasExtension] = useState<boolean>(false);
+  const [hasWebVault, setHasWebVault] = useState<boolean>(false);
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [balances, setBalances] = useState<AddressBalances>(ZERO_BALANCES);
+  const [nonce, setNonce] = useState<number>(0);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingNonceHintRef = useRef<number>(0);
+
+  const clearError = useCallback((): void => {
+    setError(null);
+  }, []);
+
+  const refreshBalancesForAddress = useCallback(
+    async (address: string): Promise<AddressSummary | null> => {
+      try {
+        const summary = await rpcClient.getAddress(address);
+        setBalances(summary.balances);
+        const nextNonce = Math.max(summary.nonce, pendingNonceHintRef.current);
+        setNonce(nextNonce);
+        return summary;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to fetch account balances');
+        return null;
+      }
+    },
+    [rpcClient]
+  );
+
+  const refreshBalances = useCallback(async (): Promise<AddressSummary | null> => {
+    if (!account) return null;
+    return refreshBalancesForAddress(account.address);
+  }, [account, refreshBalancesForAddress]);
+
+  // Hydrate persisted RPC URL from localStorage post-mount (prevents SSR/client hydration mismatch)
+  useEffect(() => {
+    if (!defaultRpcUrl) {
+      const saved = readPersistedRpcUrl();
+      if (saved && saved !== rpcClient.getRpcUrl()) {
+        rpcClient.setRpcUrl(saved);
+        setRpcUrlState(saved);
+      }
+    }
+    setRpcReady(true);
+  }, [defaultRpcUrl, rpcClient]);
+
+  // Detect injected extension & measure initial RPC latency once RPC URL is hydrated
+  useEffect(() => {
+    if (!rpcReady) return;
+    const ext = detectZekkoExtension();
+    setHasExtension(ext !== null);
+    setHasWebVault(webVault.hasVault());
+    setIsLocked(webVault.hasVault() && !webVault.isUnlocked());
+
+    let cancelled = false;
+    void rpcClient.pingRpc(rpcUrl).then((res) => {
+      if (!cancelled) {
+        setRpcLatencyMs(res.ok ? res.latencyMs : null);
+      }
+    });
+
+    if (ext) {
+      void ext
+        .request<ZekkoAccount[]>({ method: 'zekko_accounts' })
+        .then((accounts) => {
+          if (cancelled) return;
+          const first = accounts[0];
+          if (first) {
+            setAccount(first);
+            setMode('extension');
+            setIsLocked(false);
+            pendingNonceHintRef.current = 0;
+            void refreshBalancesForAddress(first.address);
+          }
+        })
+        .catch(() => {
+          // Silent auto-check: user has not connected extension yet
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [rpcClient, rpcReady, rpcUrl, webVault, refreshBalancesForAddress]);
+
+  // Subscribe to window.zekko EIP-1193 events when extension mode is active
+  useEffect(() => {
+    const ext = detectZekkoExtension();
+    if (!ext || mode !== 'extension') return;
+
+    const handleAccountsChanged = (accountsArg: unknown): void => {
+      const list = Array.isArray(accountsArg) ? (accountsArg as ZekkoAccount[]) : [];
+      const first = list[0];
+      if (!first) {
+        setAccount(null);
+        setMode(null);
+        setBalances(ZERO_BALANCES);
+        setNonce(0);
+        pendingNonceHintRef.current = 0;
+      } else {
+        setAccount(first);
+        pendingNonceHintRef.current = 0;
+        void refreshBalancesForAddress(first.address);
+      }
+    };
+
+    const handleDisconnect = (): void => {
+      setAccount(null);
+      setMode(null);
+      setBalances(ZERO_BALANCES);
+      setNonce(0);
+      pendingNonceHintRef.current = 0;
+    };
+
+    const handleChainChanged = (): void => {
+      if (account) {
+        void refreshBalancesForAddress(account.address);
+      }
+    };
+
+    ext.on('accountsChanged', handleAccountsChanged);
+    ext.on('disconnect', handleDisconnect);
+    ext.on('chainChanged', handleChainChanged);
+
+    return () => {
+      ext.removeListener('accountsChanged', handleAccountsChanged);
+      ext.removeListener('disconnect', handleDisconnect);
+      ext.removeListener('chainChanged', handleChainChanged);
+    };
+  }, [mode, account, refreshBalancesForAddress]);
+
+  const setRpcUrl = useCallback(
+    async (nextUrl: string): Promise<void> => {
+      setError(null);
+      const normalized = normalizeRpcUrl(nextUrl);
+      rpcClient.setRpcUrl(normalized);
+      setRpcUrlState(normalized);
+
+      if (typeof globalThis.window !== 'undefined') {
+        try {
+          globalThis.window.localStorage?.setItem(RPC_STORAGE_KEY, normalized);
+        } catch {
+          // Ignore storage error
+        }
+      }
+
+      const ext = detectZekkoExtension();
+      if (ext && mode === 'extension') {
+        try {
+          await ext.request({
+            method: 'zekko_switchRpc',
+            params: { rpcUrl: normalized },
+          });
+        } catch {
+          // Extension may keep its own RPC setting; web client still switches cleanly
+        }
+      }
+
+      const ping = await rpcClient.pingRpc(normalized);
+      setRpcLatencyMs(ping.ok ? ping.latencyMs : null);
+      if (account) {
+        await refreshBalancesForAddress(account.address);
+      }
+    },
+    [rpcClient, mode, account, refreshBalancesForAddress]
+  );
+
+  const connectExtension = useCallback(async (): Promise<ZekkoAccount> => {
+    setError(null);
+    setIsLoading(true);
+    try {
+      const ext = detectZekkoExtension();
+      setHasExtension(ext !== null);
+      if (!ext) {
+        throw new Error('Zekko Chrome Extension (window.zekko) is not installed');
+      }
+      const accounts = await ext.request<ZekkoAccount[]>({
+        method: 'zekko_requestAccounts',
+      });
+      const first = accounts[0];
+      if (!first) {
+        throw new Error('Extension returned no accounts');
+      }
+      webVault.lock();
+      setAccount(first);
+      setMode('extension');
+      setIsLocked(false);
+      pendingNonceHintRef.current = 0;
+      await refreshBalancesForAddress(first.address);
+      return first;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to connect extension';
+      setError(msg);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [webVault, refreshBalancesForAddress]);
+
+  const createWebWallet = useCallback(
+    async (
+      passphrase: string,
+      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+    ): Promise<ZekkoAccount> => {
+      setError(null);
+      setIsLoading(true);
+      try {
+        const created = await webVault.createWallet(passphrase, scheme);
+        setHasWebVault(true);
+        setIsLocked(false);
+        setAccount(created);
+        setMode('web-vault');
+        pendingNonceHintRef.current = 0;
+        await refreshBalancesForAddress(created.address);
+        return created;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to create web wallet';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [webVault, refreshBalancesForAddress]
+  );
+
+  const importWebWallet = useCallback(
+    async (
+      seedHex: string,
+      passphrase: string,
+      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+    ): Promise<ZekkoAccount> => {
+      setError(null);
+      setIsLoading(true);
+      try {
+        const imported = await webVault.importSeedHex(seedHex, passphrase, scheme);
+        setHasWebVault(true);
+        setIsLocked(false);
+        setAccount(imported);
+        setMode('web-vault');
+        pendingNonceHintRef.current = 0;
+        await refreshBalancesForAddress(imported.address);
+        return imported;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to import seed';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [webVault, refreshBalancesForAddress]
+  );
+
+  const unlockWebWallet = useCallback(
+    async (passphrase: string): Promise<ZekkoAccount> => {
+      setError(null);
+      setIsLoading(true);
+      try {
+        const unlocked = await webVault.unlock(passphrase);
+        setHasWebVault(true);
+        setIsLocked(false);
+        setAccount(unlocked);
+        setMode('web-vault');
+        pendingNonceHintRef.current = 0;
+        await refreshBalancesForAddress(unlocked.address);
+        return unlocked;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to unlock web vault';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [webVault, refreshBalancesForAddress]
+  );
+
+  const lockWallet = useCallback((): void => {
+    webVault.lock();
+    if (mode === 'web-vault') {
+      setAccount(null);
+      setIsLocked(webVault.hasVault());
+    }
+  }, [webVault, mode]);
+
+  const disconnect = useCallback((): void => {
+    webVault.lock();
+    setAccount(null);
+    setMode(null);
+    setBalances(ZERO_BALANCES);
+    setNonce(0);
+    setIsLocked(webVault.hasVault());
+    pendingNonceHintRef.current = 0;
+    setError(null);
+  }, [webVault]);
+
+  const resolveNextNonce = useCallback(
+    async (address: string): Promise<number> => {
+      try {
+        const summary = await rpcClient.getAddress(address);
+        return Math.max(summary.nonce, pendingNonceHintRef.current);
+      } catch {
+        return Math.max(nonce, pendingNonceHintRef.current);
+      }
+    },
+    [rpcClient, nonce]
+  );
+
+  const signAndSendTransfer = useCallback(
+    async (params: SendTransferParams): Promise<SubmitTxResponse> => {
+      if (!account || !mode) {
+        throw new Error('No wallet connected');
+      }
+      if (!isValidZkAddress(params.to)) {
+        throw new Error(`Invalid recipient zk1... address: "${params.to}"`);
+      }
+
+      setError(null);
+      setIsLoading(true);
+      try {
+        const activeNonce = await resolveNextNonce(account.address);
+        let envelope: HybridEnvelope;
+
+        if (mode === 'web-vault') {
+          const signed = await webVault.signTransferIntent({
+            to: params.to,
+            asset: params.asset ?? 'tZKO',
+            amount: params.amount,
+            feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
+            nonce: activeNonce,
+            ...(params.expiresAtUnix !== undefined
+              ? { expiresAtUnix: params.expiresAtUnix }
+              : {}),
+          });
+          envelope = signed.envelope;
+        } else {
+          const ext = detectZekkoExtension();
+          if (!ext) {
+            throw new Error('Zekko Chrome Extension disconnected');
+          }
+          const feeStr = toBaseUnitString(params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK, 'feeZek');
+          if (BigInt(feeStr) < ZEKKO_MIN_TX_FEE_ZEK) {
+            throw new Error(`Fee ${feeStr} zek is below minimum ${ZEKKO_MIN_TX_FEE_ZEK.toString()} zek`);
+          }
+          const intent: TransferIntent = {
+            chain_id: ZEKKO_CHAIN_ID,
+            from: account.address,
+            to: params.to.trim(),
+            asset: params.asset ?? 'tZKO',
+            amount: toBaseUnitString(params.amount, 'amount'),
+            fee_zek: feeStr,
+            nonce: activeNonce,
+            expires_at_unix: params.expiresAtUnix ?? Math.floor(Date.now() / 1000) + 300,
+          };
+          envelope = await ext.request<HybridEnvelope>({
+            method: 'zekko_signEnvelope',
+            params: {
+              domain: ZEKKO_TX_DOMAIN,
+              payloadUtf8: JSON.stringify(intent),
+            },
+          });
+        }
+
+        const result = await rpcClient.submitTransfer(envelope);
+        pendingNonceHintRef.current = activeNonce + 1;
+        setNonce(activeNonce + 1);
+        void refreshBalancesForAddress(account.address);
+        return result;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Transfer submission failed';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [account, mode, webVault, rpcClient, resolveNextNonce, refreshBalancesForAddress]
+  );
+
+  const signAndSendSwap = useCallback(
+    async (params: SendSwapParams): Promise<SubmitTxResponse> => {
+      if (!account || !mode) {
+        throw new Error('No wallet connected');
+      }
+
+      setError(null);
+      setIsLoading(true);
+      try {
+        const activeNonce = await resolveNextNonce(account.address);
+        let envelope: HybridEnvelope;
+
+        if (mode === 'web-vault') {
+          const signed = await webVault.signSwapIntent({
+            poolId: params.poolId,
+            tokenIn: params.tokenIn,
+            amountIn: params.amountIn,
+            minAmountOut: params.minAmountOut,
+            feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
+            nonce: activeNonce,
+            ...(params.expiresAtUnix !== undefined
+              ? { expiresAtUnix: params.expiresAtUnix }
+              : {}),
+          });
+          envelope = signed.envelope;
+        } else {
+          const ext = detectZekkoExtension();
+          if (!ext) {
+            throw new Error('Zekko Chrome Extension disconnected');
+          }
+          const feeStr = toBaseUnitString(params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK, 'feeZek');
+          if (BigInt(feeStr) < ZEKKO_MIN_TX_FEE_ZEK) {
+            throw new Error(`Fee ${feeStr} zek is below minimum ${ZEKKO_MIN_TX_FEE_ZEK.toString()} zek`);
+          }
+          const intent: SwapIntent = {
+            chain_id: ZEKKO_CHAIN_ID,
+            from: account.address,
+            pool_id: params.poolId.trim(),
+            token_in: params.tokenIn,
+            amount_in: toBaseUnitString(params.amountIn, 'amountIn'),
+            min_amount_out: toBaseUnitString(params.minAmountOut, 'minAmountOut'),
+            fee_zek: feeStr,
+            nonce: activeNonce,
+            expires_at_unix: params.expiresAtUnix ?? Math.floor(Date.now() / 1000) + 300,
+          };
+          envelope = await ext.request<HybridEnvelope>({
+            method: 'zekko_signEnvelope',
+            params: {
+              domain: ZEKKO_SWAP_DOMAIN,
+              payloadUtf8: JSON.stringify(intent),
+            },
+          });
+        }
+
+        const result = await rpcClient.submitSwap(envelope);
+        pendingNonceHintRef.current = activeNonce + 1;
+        setNonce(activeNonce + 1);
+        void refreshBalancesForAddress(account.address);
+        return result;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Swap submission failed';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [account, mode, webVault, rpcClient, resolveNextNonce, refreshBalancesForAddress]
+  );
+
+  const claimFaucet = useCallback(async (): Promise<FaucetResponse> => {
+    if (!account) {
+      throw new Error('Connect or create a wallet before claiming from the faucet');
+    }
+    setError(null);
+    setIsLoading(true);
+    try {
+      const res = await rpcClient.requestFaucet(account.address);
+      void refreshBalancesForAddress(account.address);
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Faucet request failed';
+      setError(msg);
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [account, rpcClient, refreshBalancesForAddress]);
+
+  const value = useMemo<ZekkoContextValue>(
+    () => ({
+      account,
+      mode,
+      hasExtension,
+      hasWebVault,
+      isLocked,
+      rpcUrl,
+      rpcReady,
+      setRpcUrl,
+      presets,
+      rpcLatencyMs,
+      balances,
+      nonce,
+      isLoading,
+      error,
+      clearError,
+      connectExtension,
+      createWebWallet,
+      importWebWallet,
+      unlockWebWallet,
+      lockWallet,
+      disconnect,
+      signAndSendTransfer,
+      signAndSendSwap,
+      claimFaucet,
+      refreshBalances,
+      rpcClient,
+      webVault,
+    }),
+    [
+      account,
+      mode,
+      hasExtension,
+      hasWebVault,
+      isLocked,
+      rpcUrl,
+      rpcReady,
+      setRpcUrl,
+      presets,
+      rpcLatencyMs,
+      balances,
+      nonce,
+      isLoading,
+      error,
+      clearError,
+      connectExtension,
+      createWebWallet,
+      importWebWallet,
+      unlockWebWallet,
+      lockWallet,
+      disconnect,
+      signAndSendTransfer,
+      signAndSendSwap,
+      claimFaucet,
+      refreshBalances,
+      rpcClient,
+      webVault,
+    ]
+  );
+
+  return <ZekkoContext.Provider value={value}>{children}</ZekkoContext.Provider>;
+}
+
+/** Consume the Zekko wallet & testnet RPC context inside `<ZekkoProvider>`. */
+export function useZekko(): ZekkoContextValue {
+  const ctx = useContext(ZekkoContext);
+  if (!ctx) {
+    throw new Error('useZekko() must be called inside a <ZekkoProvider>');
+  }
+  return ctx;
+}

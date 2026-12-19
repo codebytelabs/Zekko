@@ -1,0 +1,36 @@
+{
+  "name": "@zekko/web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zekko PQ Public Testnet web platform, block explorer, wallet, swap DEX, and playground",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@zekko/design-tokens": "file:../../packages/design-tokens",
+    "@zekko/pq-sdk": "file:../../packages/pq-sdk",
+    "@zekko/provider": "file:../../packages/zekko-provider",
+    "lucide-react": "^0.468.0",
+    "next": "^15.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.5.23",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2"
+  },
+  "overrides": {
+    "postcss": "^8.5.23"
+  }
+}
