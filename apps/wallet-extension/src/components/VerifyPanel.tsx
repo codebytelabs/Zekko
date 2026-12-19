@@ -73,8 +73,9 @@ export const VerifyPanel: React.FC<VerifyPanelProps> = ({ initialEnvelopeJson = 
             {result.valid ? 'VALID HYBRID SIGNATURE' : 'INVALID / TAMPERED ENVELOPE'}
           </div>
           {result.scheme && (
-            <div style={{ fontSize: '11px', marginTop: '4px' }}>
-              Scheme: {result.scheme} · Domain: {result.domain}
+            <div style={{ fontSize: '11px', marginTop: '4px', display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+              <span>Scheme: {result.scheme}</span>
+              <span>Domain: {result.domain}</span>
             </div>
           )}
           {result.classicalSigBytes !== undefined && result.pqSigBytes !== undefined && (

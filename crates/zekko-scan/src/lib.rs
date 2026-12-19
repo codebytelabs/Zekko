@@ -17,4 +17,4 @@ pub use model::{
     AssetType, CryptoFinding, OutputFormat, ScanMode, ScanReport, ScanSummary, Severity,
 };
 pub use repo_scanner::scan_repo;
-pub use report::{render_cbom, render_json, render_markdown, render_report};
+pub use report::{render_cbom, render_json, render_markdown, render_report, render_sarif};

@@ -19,6 +19,14 @@ const SAMPLES: { label: string; value: string }[] = [
     value: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
   },
   {
+    label: 'Solana (Ed25519)',
+    value: 'So11111111111111111111111111111111111111112',
+  },
+  {
+    label: 'Cosmos (cosmos1...)',
+    value: 'cosmos1fl48vsnmsdzcv85q5d2q4z5ajdha8yu34mf0eh',
+  },
+  {
     label: 'Zekko PQ (zk1...)',
     value: 'zk1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu',
   },
@@ -29,14 +37,41 @@ export function ExposureTab() {
 
   const result = classifyAddressOrKey(input);
 
+  const exportAssessmentJson = () => {
+    if ('error' in result) return;
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      ...result,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'zekko-quantum-exposure.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="panel">
       <div className="panel-header">
         <div>
           <h2 className="panel-title">Quantum Exposure Quick Check (100% Client-Side)</h2>
           <p className="panel-desc">
-            Inspect Bitcoin, Ethereum, raw secp256k1, or Zekko addresses locally with zero network calls.
+            Inspect Bitcoin, Ethereum, Solana, Cosmos, raw secp256k1, or Zekko addresses locally with zero network calls.
           </p>
+        </div>
+        <div className="btn-row" style={{ marginTop: 0 }}>
+          <button
+            type="button"
+            className="btn"
+            disabled={'error' in result}
+            onClick={exportAssessmentJson}
+          >
+            Export Assessment JSON
+          </button>
         </div>
       </div>
 
@@ -46,19 +81,21 @@ export function ExposureTab() {
         type="text"
         value={input}
         onChange={(e) => setInput(e.target.value)}
-        placeholder="Paste 1..., 3..., bc1q..., bc1p..., 04..., 0x..., or zk1..."
+        placeholder="Paste 1..., 3..., bc1q..., bc1p..., 04..., 0x..., Solana Base58, cosmos1..., or zk1..."
       />
 
       <div className="btn-row">
         {SAMPLES.map((s) => (
-          <button key={s.label} className="btn" onClick={() => setInput(s.value)}>
+          <button key={s.label} type="button" className="btn" onClick={() => setInput(s.value)}>
             {s.label}
           </button>
         ))}
       </div>
 
       {'error' in result ? (
-        <div className="banner warn">{result.error}</div>
+        <div className="banner warn" role="status">
+          {result.error}
+        </div>
       ) : (
         <div style={{ marginTop: 16 }}>
           <div className="kv-grid">
@@ -78,11 +115,16 @@ export function ExposureTab() {
             </div>
             <div className="kv-box">
               <div className="kv-label">Pubkey Exposed on Funding</div>
-              <div className="kv-val">{result.pubkeyExposedOnFunding ? 'YES (Immediate)' : 'No (Hash-shielded until spend)'}</div>
+              <div className="kv-val">
+                {result.pubkeyExposedOnFunding ? 'YES (Immediate)' : 'No (Hash-shielded until spend)'}
+              </div>
             </div>
           </div>
 
-          <div className="banner warn" style={{ marginTop: 12 }}>
+          <div
+            className={`banner ${result.tier === 'LOW' ? 'ok' : result.tier === 'CRITICAL' ? 'fail' : 'warn'}`}
+            style={{ marginTop: 12 }}
+          >
             <strong>Assessment:</strong> {result.summary}
           </div>
           <div className="banner ok" style={{ marginTop: 10 }}>
@@ -92,8 +134,9 @@ export function ExposureTab() {
       )}
 
       <div className="banner" style={{ marginTop: 14, background: 'var(--bg)' }}>
-        Need full repository, dependency, and CycloneDX 1.6 CBOM auditing? Run{' '}
-        <code>cargo run -p zekko-scan -- repo . --format cbom --out cbom.json</code> from the
+        Need full repository, dependency, CycloneDX 1.6 CBOM, or SARIF CI gates? Run{' '}
+        <code>cargo run -p zekko-scan -- repo . --format cbom --out cbom.json</code> or{' '}
+        <code>cargo run -p zekko-scan -- repo . --format sarif --fail-under 80</code> from the
         workspace root.
       </div>
     </div>

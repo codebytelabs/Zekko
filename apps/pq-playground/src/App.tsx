@@ -7,6 +7,12 @@ import { ExposureTab } from './components/ExposureTab';
 
 type TabId = 'signer' | 'bench' | 'exposure';
 
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'signer', label: '1. Dual-Curve Hybrid Signer' },
+  { id: 'bench', label: '2. Live Browser WASM Benchmark' },
+  { id: 'exposure', label: '3. Quantum Exposure Quick Check' },
+];
+
 export function App() {
   const [tab, setTab] = useState<TabId>('signer');
   const [ready, setReady] = useState(false);
@@ -40,55 +46,69 @@ export function App() {
           </p>
         </div>
         <div className="status-row">
-          <span className="pill">wasm: 246.4 KiB gz</span>
+          <span className="pill">Client-Side WASM</span>
           {initError ? (
             <span className="pill err">WASM Error: {initError}</span>
           ) : ready ? (
-            <span className="pill ok">WASM Ready · {schemeCount} schemes</span>
+            <>
+              <span className="pill ok">WASM Ready</span>
+              <span className="pill">{schemeCount} schemes</span>
+            </>
           ) : (
             <span className="pill">Initializing WASM…</span>
           )}
         </div>
       </header>
 
-      <nav className="tabs" aria-label="Playground sections">
-        <button
-          className={`tab-btn ${tab === 'signer' ? 'active' : ''}`}
-          onClick={() => setTab('signer')}
-        >
-          1. Dual-Curve Hybrid Signer
-        </button>
-        <button
-          className={`tab-btn ${tab === 'bench' ? 'active' : ''}`}
-          onClick={() => setTab('bench')}
-        >
-          2. Live Browser WASM Benchmark
-        </button>
-        <button
-          className={`tab-btn ${tab === 'exposure' ? 'active' : ''}`}
-          onClick={() => setTab('exposure')}
-        >
-          3. Quantum Exposure Quick Check
-        </button>
-      </nav>
+      <div className="tabs" role="tablist" aria-label="Playground sections">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            className={`tab-btn ${tab === t.id ? 'active' : ''}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
       {initError ? (
-        <div className="banner fail">
+        <div className="banner fail" role="alert">
           Failed to initialize <code>@zekko/pq-sdk</code> WASM module: {initError}
         </div>
       ) : !ready && tab !== 'exposure' ? (
         <div className="panel">Loading WebAssembly cryptographic engine…</div>
       ) : (
         <>
-          {tab === 'signer' && <HybridSignerTab />}
-          {tab === 'bench' && <BenchmarkTab />}
-          {tab === 'exposure' && <ExposureTab />}
+          <div id="panel-signer" role="tabpanel" aria-labelledby="tab-signer" hidden={tab !== 'signer'}>
+            {ready && <HybridSignerTab />}
+          </div>
+          <div id="panel-bench" role="tabpanel" aria-labelledby="tab-bench" hidden={tab !== 'bench'}>
+            {ready && <BenchmarkTab />}
+          </div>
+          <div id="panel-exposure" role="tabpanel" aria-labelledby="tab-exposure" hidden={tab !== 'exposure'}>
+            <ExposureTab />
+          </div>
         </>
       )}
 
       <footer className="footer">
-        <span>Zero backend · Zero external API calls · All keys stay in browser memory</span>
-        <span>@zekko/pq-sdk · fips204 0.5.1 · k256 0.14.0 · ed25519-dalek 2</span>
+        <div className="footer-group">
+          <span className="footer-item">Zero backend</span>
+          <span className="footer-item">Zero external API calls</span>
+          <span className="footer-item">All keys stay in browser memory</span>
+        </div>
+        <div className="footer-group">
+          <span className="footer-item">@zekko/pq-sdk</span>
+          <span className="footer-item">fips204 0.5.1</span>
+          <span className="footer-item">k256 0.14.0</span>
+          <span className="footer-item">ed25519-dalek 2</span>
+        </div>
       </footer>
     </div>
   );

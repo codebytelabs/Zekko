@@ -92,7 +92,7 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
   };
 
   return (
-    <div style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="create-title">
+    <div className="zekko-modal-fade-in" style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="create-title">
       <div style={styles.modalContent}>
         {!pending ? (
           <>

@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: "Zekko Quantum-Exposure Scanner"
+description: "Run zekko-scan to generate SARIF 2.1.0 / CycloneDX 1.6 CBOM reports and enforce CI quantum-readiness policy gates."
+
+# Example workflow usage with GitHub Code Scanning:
+#
+#   - name: Run Zekko Quantum-Exposure Scan
+#     id: zekko
+#     uses: codebytelabs/Zekko/.github/actions/zekko-scan@main
+#     with:
+#       path: "."
+#       format: "sarif"
+#       output: "zekko-scan.sarif"
+#       fail-under: "80"
+#       fail-on: "critical"
+#
+#   - name: Upload SARIF to GitHub Code Scanning
+#     if: always() && steps.zekko.outputs.report-path != ''
+#     uses: github/codeql-action/upload-sarif@v3
+#     with:
+#       sarif_file: ${{ steps.zekko.outputs.report-path }}
+
+inputs:
+  path:
+    description: "Repository directory or keys file path to scan."
+    required: false
+    default: "."
+  mode:
+    description: "Scanner mode ('repo' or 'keys')."
+    required: false
+    default: "repo"
+  format:
+    description: "Output report format ('sarif', 'cbom', 'json', or 'markdown')."
+    required: false
+    default: "sarif"
+  output:
+    description: "Output file path for the generated report."
+    required: false
+    default: "zekko-scan.sarif"
+  fail-under:
+    description: "Optional minimum quantum readiness score (0-100); exits with code 2 if score is below threshold."
+    required: false
+    default: ""
+  fail-on:
+    description: "Optional minimum finding severity gate ('critical', 'high', 'medium', 'low'); exits with code 2 if violated."
+    required: false
+    default: ""
+
+outputs:
+  report-path:
+    description: "Path to the generated zekko-scan report file."
+    value: ${{ steps.run-scan.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run zekko-scan
+      id: run-scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -uo pipefail
+
+        case "${INPUT_MODE}" in
+          repo|keys) ;;
+          *)
+            echo "::error::Invalid mode '${INPUT_MODE}'. Expected 'repo' or 'keys'."
+            exit 1
+            ;;
+        esac
+
+        cmd_args=(
+          "${INPUT_MODE}"
+          "${INPUT_PATH}"
+          "--format" "${INPUT_FORMAT}"
+          "--out" "${INPUT_OUTPUT}"
+        )
+
+        if [[ -n "${INPUT_FAIL_UNDER}" ]]; then
+          cmd_args+=("--fail-under" "${INPUT_FAIL_UNDER}")
+        fi
+
+        if [[ -n "${INPUT_FAIL_ON}" ]]; then
+          cmd_args+=("--fail-on" "${INPUT_FAIL_ON}")
+        fi
+
+        out_dir="$(dirname "${INPUT_OUTPUT}")"
+        if [[ -n "${out_dir}" && "${out_dir}" != "." ]]; then
+          mkdir -p "${out_dir}"
+        fi
+
+        set +e
+        if command -v zekko-scan >/dev/null 2>&1; then
+          zekko-scan "${cmd_args[@]}"
+          rc=$?
+        elif [[ -f "${ACTION_PATH}/../../../Cargo.toml" ]]; then
+          cargo run --manifest-path "${ACTION_PATH}/../../../Cargo.toml" -p zekko-scan -- "${cmd_args[@]}"
+          rc=$?
+        else
+          cargo run -p zekko-scan -- "${cmd_args[@]}"
+          rc=$?
+        fi
+        set -e
+
+        if [[ -f "${INPUT_OUTPUT}" ]]; then
+          echo "report-path=${INPUT_OUTPUT}" >> "${GITHUB_OUTPUT}"
+        fi
+
+        exit "${rc}"

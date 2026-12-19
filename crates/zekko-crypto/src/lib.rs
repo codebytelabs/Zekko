@@ -27,6 +27,9 @@ pub mod hybrid;
 #[cfg(all(feature = "secp256k1", feature = "ml-dsa"))]
 pub mod hybrid_secp256k1;
 
+#[cfg(all(feature = "ml-dsa", feature = "secp256k1"))]
+pub mod signer;
+
 pub mod agility;
 
 use serde::{Deserialize, Serialize};

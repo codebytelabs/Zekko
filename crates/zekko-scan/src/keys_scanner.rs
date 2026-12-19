@@ -254,6 +254,48 @@ fn classify_key_entry(entry: &str, location: String) -> Option<CryptoFinding> {
         });
     }
 
+    if is_cosmos_bech32(entry) {
+        return Some(CryptoFinding {
+            id: "ZK-ADDR-COSMOS-008".to_string(),
+            severity: Severity::High,
+            category: "public-key-address".to_string(),
+            title: "Cosmos ecosystem Bech32 address".to_string(),
+            description: "Cosmos Bech32 address relies on secp256k1 ECDSA; public key is exposed on-chain upon first transaction.".to_string(),
+            location,
+            detected_algorithm: "secp256k1 (Cosmos Bech32)".to_string(),
+            primitive: "signature".to_string(),
+            quantum_safe: false,
+            nist_status: "vulnerable-shor".to_string(),
+            asset_type: AssetType::RelatedCryptoMaterial,
+            recommended_scheme: Some(CryptoScheme::HybridSecp256k1MlDsa65),
+            remediation: format!(
+                "Migrate secp256k1 custody to `{}` before CRQC arrival.",
+                CryptoScheme::HybridSecp256k1MlDsa65.canonical_name()
+            ),
+        });
+    }
+
+    if is_solana_pubkey_base58(entry) {
+        return Some(CryptoFinding {
+            id: "ZK-ADDR-SOLANA-007".to_string(),
+            severity: Severity::High,
+            category: "public-key-address".to_string(),
+            title: "Solana Ed25519 public key / address".to_string(),
+            description: "Solana address is a raw 32-byte Ed25519 public key exposed directly on-chain — vulnerable to Shor's algorithm.".to_string(),
+            location,
+            detected_algorithm: "Ed25519 (Solana pubkey)".to_string(),
+            primitive: "signature".to_string(),
+            quantum_safe: false,
+            nist_status: "vulnerable-shor".to_string(),
+            asset_type: AssetType::RelatedCryptoMaterial,
+            recommended_scheme: Some(CryptoScheme::HybridEd25519MlDsa65),
+            remediation: format!(
+                "Migrate Ed25519 custody to `{}` via `@zekko/pq-sdk`.",
+                CryptoScheme::HybridEd25519MlDsa65.canonical_name()
+            ),
+        });
+    }
+
     None
 }
 
@@ -281,11 +323,58 @@ fn is_p2pk_entry(s: &str) -> bool {
 fn is_btc_legacy_base58(s: &str) -> bool {
     (s.starts_with('1') || s.starts_with('3'))
         && (25..=35).contains(&s.len())
-        && s.chars().all(is_base58_char)
+        && decode_base58(s).is_some_and(|bytes| bytes.len() == 25)
 }
 
-fn is_base58_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() && !matches!(c, '0' | 'O' | 'I' | 'l')
+fn is_solana_pubkey_base58(s: &str) -> bool {
+    (32..=44).contains(&s.len()) && decode_base58(s).is_some_and(|bytes| bytes.len() == 32)
+}
+
+fn decode_base58(s: &str) -> Option<Vec<u8>> {
+    const ALPHABET: &[u8; 58] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    if s.is_empty() || !s.is_ascii() {
+        return None;
+    }
+
+    let bytes = s.as_bytes();
+    let leading_ones = bytes.iter().take_while(|&&b| b == b'1').count();
+    let mut digits: Vec<u8> = Vec::with_capacity(bytes.len());
+
+    for &b in &bytes[leading_ones..] {
+        let pos = ALPHABET.iter().position(|&c| c == b)?;
+        let mut carry = u32::try_from(pos).ok()?;
+        for d in &mut digits {
+            carry = carry.checked_add(u32::from(*d).checked_mul(58)?)?;
+            *d = (carry & 0xff) as u8;
+            carry >>= 8;
+        }
+        while carry > 0 {
+            digits.push((carry & 0xff) as u8);
+            carry >>= 8;
+        }
+    }
+
+    let mut out = vec![0u8; leading_ones];
+    out.extend(digits.into_iter().rev());
+    Some(out)
+}
+
+fn is_cosmos_bech32(s: &str) -> bool {
+    const PREFIXES: &[&str] = &["cosmos1", "osmo1", "celestia1", "inj1", "sei1"];
+    const BECH32_CHARSET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+    let is_single_case =
+        s.chars().all(|c| !c.is_ascii_uppercase()) || s.chars().all(|c| !c.is_ascii_lowercase());
+    if !is_single_case || !(39..=65).contains(&s.len()) {
+        return false;
+    }
+
+    let lower = s.to_ascii_lowercase();
+    PREFIXES.iter().any(|prefix| {
+        lower.strip_prefix(prefix).is_some_and(|data| {
+            !data.is_empty() && data.chars().all(|c| BECH32_CHARSET.contains(c))
+        })
+    })
 }
 
 fn is_eth_address(s: &str) -> bool {

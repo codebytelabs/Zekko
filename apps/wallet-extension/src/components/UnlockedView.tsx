@@ -138,7 +138,8 @@ export const UnlockedView: React.FC<Props> = ({
                   <div>
                     <div style={styles.managerName}>{w.name}</div>
                     <div style={styles.managerAddr}>
-                      {w.scheme} · {shortenAddress(w.address, 10, 6)}
+                      <span>{w.scheme}</span>
+                      <span>{shortenAddress(w.address, 10, 6)}</span>
                     </div>
                   </div>
                   <button

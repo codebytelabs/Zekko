@@ -20,7 +20,6 @@ export const styles = {
     position: 'absolute' as const, top: '12px', left: '12px', right: '12px',
     backgroundColor: accent, color: '#fff', padding: '8px 12px', borderRadius: rmd,
     fontSize: '13px', fontWeight: 500, zIndex: 999, textAlign: 'center' as const,
-    animation: 'zekko-fade-in 0.2s ease-out',
   },
   toastError: { backgroundColor: 'var(--zekko-negative)' },
   header: {
@@ -28,9 +27,11 @@ export const styles = {
     padding: '12px 16px', borderBottom: `1px solid ${hair}`,
   },
   logoRow: { display: 'flex', alignItems: 'center' as const, gap: '8px' },
-  logoDot: {
-    width: '10px', height: '10px', borderRadius: '50%',
-    backgroundColor: 'var(--zekko-positive)', animation: 'zekko-pulse 2s ease-in-out infinite',
+  pqMark: {
+    fontSize: '10px', fontWeight: 700, fontFamily: mono, letterSpacing: '0.06em',
+    padding: '2px 6px', borderRadius: 'var(--zekko-radius-sm)',
+    backgroundColor: 'rgba(62, 142, 110, 0.16)', color: 'var(--zekko-positive)',
+    border: '1px solid rgba(62, 142, 110, 0.45)',
   },
   logoText: { fontSize: '18px', fontWeight: 700, letterSpacing: '-0.02em' },
   statusRow: { display: 'flex', alignItems: 'center' as const, gap: '6px' },
@@ -57,7 +58,7 @@ export const styles = {
   },
   welcomeMark: {
     width: '48px', height: '48px', borderRadius: '50%', border: `2px solid ${accent}`,
-    marginBottom: '16px', animation: 'zekko-pulse 2s ease-in-out infinite',
+    marginBottom: '16px',
   },
   panelTitle: { fontSize: '20px', fontWeight: 700, marginBottom: '8px' },
   panelDesc: { fontSize: '13px', color: muted, marginBottom: '20px', lineHeight: '1.4' },
@@ -65,11 +66,11 @@ export const styles = {
   input: {
     backgroundColor: raised, border: `1px solid ${hair}`, borderRadius: rmd,
     padding: '10px 12px', color: 'var(--zekko-text)', fontSize: '14px',
-    outline: 'none', width: '100%', fontFamily: 'inherit',
+    width: '100%', fontFamily: 'inherit',
   },
   textarea: {
     backgroundColor: raised, border: `1px solid ${hair}`, borderRadius: rmd,
-    padding: '10px 12px', color: 'var(--zekko-text)', fontSize: '13px', outline: 'none',
+    padding: '10px 12px', color: 'var(--zekko-text)', fontSize: '13px',
     resize: 'none' as const, fontFamily: 'inherit', width: '100%',
   },
   primaryBtn: {
@@ -85,7 +86,7 @@ export const styles = {
   walletPickerRow: { display: 'flex', gap: '8px', marginBottom: '12px' },
   walletSelect: {
     flex: 1, backgroundColor: surface, border: `1px solid ${hair}`, borderRadius: rmd,
-    color: 'var(--zekko-text)', fontSize: '14px', padding: '8px 10px', outline: 'none',
+    color: 'var(--zekko-text)', fontSize: '14px', padding: '8px 10px',
   },
   refreshBtn: {
     backgroundColor: surface, border: `1px solid ${hair}`, borderRadius: rmd,
@@ -132,7 +133,10 @@ export const styles = {
     padding: '6px 0', borderBottom: `1px solid ${hair}`,
   },
   managerName: { fontSize: '13px', fontWeight: 500 },
-  managerAddr: { fontSize: '11px', fontFamily: mono, color: muted },
+  managerAddr: {
+    fontSize: '11px', fontFamily: mono, color: muted,
+    display: 'flex', flexWrap: 'wrap' as const, gap: '8px',
+  },
   deleteBtn: {
     background: 'none', border: '1px solid var(--zekko-negative)',
     borderRadius: 'var(--zekko-radius-sm)', color: 'var(--zekko-negative)',
@@ -141,7 +145,7 @@ export const styles = {
   modalOverlay: {
     position: 'absolute' as const, inset: 0, backgroundColor: 'rgba(0,0,0,0.75)',
     display: 'flex', alignItems: 'center' as const, justifyContent: 'center' as const,
-    zIndex: 1000, padding: '16px', animation: 'zekko-fade-in 0.15s ease-out',
+    zIndex: 1000, padding: '16px',
   },
   modalContent: {
     backgroundColor: surface, border: `1px solid ${hair}`, borderRadius: rlg, padding: '16px',

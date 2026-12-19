@@ -52,6 +52,8 @@ pub enum OutputFormat {
     Markdown,
     /// CycloneDX 1.6-compatible CBOM JSON.
     Cbom,
+    /// SARIF 2.1.0 JSON for GitHub Code Scanning and CI security tabs.
+    Sarif,
 }
 
 /// CycloneDX 1.6 cryptographic asset type.

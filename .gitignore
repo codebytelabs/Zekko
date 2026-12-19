@@ -48,9 +48,14 @@ __pycache__/
 # Node.js dependencies
 node_modules/
 
-# Path C / Graphify / WASM / Private Seed CRM
+# Path C / Graphify / WASM / Private Seed CRM / Local QA scratch
 .graphify_*
 graphify-out/
+.unslop-anything/
+GATES.md
+V1_GATES.md
+brag-output/
+seo-loop/
 pkg/
 packages/pq-sdk/wasm/
 packages/pq-sdk/wasm-node/

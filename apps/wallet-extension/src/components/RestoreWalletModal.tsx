@@ -80,7 +80,7 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
   };
 
   return (
-    <div style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="restore-title">
+    <div className="zekko-modal-fade-in" style={styles.modalOverlay} role="dialog" aria-modal="true" aria-labelledby="restore-title">
       <div style={styles.modalContent}>
         <h3 id="restore-title" style={styles.modalTitle}>
           Restore from 32-byte Seed

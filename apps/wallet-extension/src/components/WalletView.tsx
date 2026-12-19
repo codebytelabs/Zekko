@@ -143,6 +143,7 @@ export const WalletView: React.FC = () => {
       {toastMessage && (
         <div
           role="status"
+          className="zekko-fade-in"
           style={{
             ...styles.toast,
             ...(toastMessage.isError ? styles.toastError : {}),
@@ -154,7 +155,7 @@ export const WalletView: React.FC = () => {
 
       <header style={styles.header}>
         <div style={styles.logoRow}>
-          <span style={styles.logoDot} aria-hidden="true" />
+          <span style={styles.pqMark} aria-hidden="true">PQ</span>
           <span style={styles.logoText}>Zekko PQ</span>
         </div>
         <div style={styles.statusRow}>

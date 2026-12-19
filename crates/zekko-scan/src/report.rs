@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Output formatters (`json`, `cbom`, `markdown`) for [`ScanReport`].
+//! Output formatters (`json`, `cbom`, `markdown`, `sarif`) for [`ScanReport`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use chrono::Utc;
@@ -9,7 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::ScanError;
-use crate::model::{AssetType, OutputFormat, ScanMode, ScanReport, ScanSummary};
+use crate::model::{AssetType, OutputFormat, ScanMode, ScanReport, ScanSummary, Severity};
 
 /// Render a [`ScanReport`] in the requested [`OutputFormat`].
 pub fn render_report(report: &ScanReport, format: OutputFormat) -> Result<String, ScanError> {
@@ -17,6 +17,7 @@ pub fn render_report(report: &ScanReport, format: OutputFormat) -> Result<String
         OutputFormat::Json => render_json(report),
         OutputFormat::Cbom => render_cbom(report),
         OutputFormat::Markdown => Ok(render_markdown(report)),
+        OutputFormat::Sarif => render_sarif(report),
     }
 }
 
@@ -155,6 +156,176 @@ pub fn render_cbom(report: &ScanReport) -> Result<String, ScanError> {
         },
         components,
         summary: report.summary,
+    };
+
+    Ok(serde_json::to_string_pretty(&doc)?)
+}
+
+#[derive(Serialize)]
+struct SarifDocument<'a> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    version: &'static str,
+    runs: Vec<SarifRun<'a>>,
+}
+
+#[derive(Serialize)]
+struct SarifRun<'a> {
+    tool: SarifTool<'a>,
+    results: Vec<SarifResult<'a>>,
+}
+
+#[derive(Serialize)]
+struct SarifTool<'a> {
+    driver: SarifDriver<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifDriver<'a> {
+    name: &'static str,
+    version: &'static str,
+    information_uri: &'static str,
+    rules: Vec<SarifRule<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRule<'a> {
+    id: &'a str,
+    name: &'a str,
+    short_description: SarifMessageRef<'a>,
+    help: SarifMessageOwned,
+}
+
+#[derive(Serialize)]
+struct SarifMessageRef<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct SarifMessageOwned {
+    text: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifResult<'a> {
+    rule_id: &'a str,
+    level: &'static str,
+    message: SarifMessageOwned,
+    locations: Vec<SarifLocation<'a>>,
+    properties: SarifResultProperties<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifLocation<'a> {
+    physical_location: SarifPhysicalLocation<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifPhysicalLocation<'a> {
+    artifact_location: SarifArtifactLocation<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<SarifRegion>,
+}
+
+#[derive(Serialize)]
+struct SarifArtifactLocation<'a> {
+    uri: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRegion {
+    start_line: usize,
+}
+
+#[derive(Serialize)]
+struct SarifResultProperties<'a> {
+    severity: &'static str,
+    algorithm: &'a str,
+    remediation: &'a str,
+}
+
+fn sarif_level(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical | Severity::High => "error",
+        Severity::Medium => "warning",
+        Severity::Info => "note",
+    }
+}
+
+fn parse_location(location: &str) -> (&str, Option<usize>) {
+    if let Some((path, line_str)) = location.rsplit_once(':') {
+        if let Ok(line) = line_str.parse::<usize>() {
+            if line >= 1 {
+                return (path, Some(line));
+            }
+            return (path, None);
+        }
+    }
+    (location, None)
+}
+
+/// Render a spec-valid SARIF 2.1.0 JSON report for GitHub Code Scanning and CI gates.
+pub fn render_sarif(report: &ScanReport) -> Result<String, ScanError> {
+    let mut seen_rule_ids: HashSet<&str> = HashSet::new();
+    let mut rules = Vec::new();
+    let mut results = Vec::with_capacity(report.findings.len());
+
+    for f in &report.findings {
+        if seen_rule_ids.insert(f.id.as_str()) {
+            rules.push(SarifRule {
+                id: &f.id,
+                name: &f.title,
+                short_description: SarifMessageRef { text: &f.title },
+                help: SarifMessageOwned {
+                    text: format!("{}\n\nRemediation: {}", f.description, f.remediation),
+                },
+            });
+        }
+
+        let (uri, start_line) = parse_location(&f.location);
+        results.push(SarifResult {
+            rule_id: &f.id,
+            level: sarif_level(f.severity),
+            message: SarifMessageOwned {
+                text: format!(
+                    "{} ({}): {} — {}",
+                    f.title, f.detected_algorithm, f.description, f.remediation
+                ),
+            },
+            locations: vec![SarifLocation {
+                physical_location: SarifPhysicalLocation {
+                    artifact_location: SarifArtifactLocation { uri },
+                    region: start_line.map(|line| SarifRegion { start_line: line }),
+                },
+            }],
+            properties: SarifResultProperties {
+                severity: f.severity.label(),
+                algorithm: &f.detected_algorithm,
+                remediation: &f.remediation,
+            },
+        });
+    }
+
+    let doc = SarifDocument {
+        schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        version: "2.1.0",
+        runs: vec![SarifRun {
+            tool: SarifTool {
+                driver: SarifDriver {
+                    name: "zekko-scan",
+                    version: env!("CARGO_PKG_VERSION"),
+                    information_uri: "https://github.com/codebytelabs/Zekko",
+                    rules,
+                },
+            },
+            results,
+        }],
     };
 
     Ok(serde_json::to_string_pretty(&doc)?)
