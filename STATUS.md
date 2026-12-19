@@ -39,11 +39,11 @@
 | `ts-sdk-and-extension` | `wasm-pack` WASM build + build/test/typecheck across `packages/pq-sdk`, `packages/design-tokens`, `packages/zekko-provider`, `apps/web`, `apps/wallet-extension` (`verify`), and `apps/pq-playground` |
 | `fuzz-smoke` | Nightly `cargo fuzz run fuzz_hybrid_envelope --manifest-path fuzz/Cargo.toml -- -max_total_time=60` |
 
-## Deployment Endpoints (Configurable)
+## Deployment Endpoints
 
-- **Testnet RPC / WebSocket (`zekko-testnet-node`):** Configured via `NEXT_PUBLIC_ZEKKO_RPC_URL` (`/ws` auto-derived; Railway deployment via `Dockerfile.testnet` + `railway.toml`).
-- **Web Ecosystem (`apps/web`):** Configured via `NEXT_PUBLIC_SITE_URL` (Vercel / Next.js 15 deployment).
-- **Live Verification Suite:** Run `apps/web/e2e/testnet-journey.spec.ts` against local or deployed endpoints once live URLs are assigned.
+- **Web Ecosystem (`apps/web`, Vercel Production):** [`https://zekko-web-teal.vercel.app`](https://zekko-web-teal.vercel.app) — HTTP `200` verified across all routes (`/`, `/explorer`, `/faucet`, `/wallet`, `/swap`, `/playground`, `/docs`, `/contribute`, `/status`, `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/media/zekko-launch.mp4`).
+- **Testnet RPC / WebSocket (`zekko-testnet-node`, Railway Provisioned):** `https://zekko-testnet-node-production.up.railway.app` (`wss://zekko-testnet-node-production.up.railway.app/ws`) — project `zekko-testnet` + persistent `/data` volume + CORS allowlist provisioned; **pending GitHub App repo authorization** on `codebytelabs/Zekko` to trigger the first container build.
+- **Live Verification Suite:** `apps/web/e2e/testnet-journey.spec.ts` passed **3 passed, 1 skipped (desktop-only stateful flow), 0 failed (9.3s)** against local release `zekko-testnet-node` + `next start`.
 
 ---
 

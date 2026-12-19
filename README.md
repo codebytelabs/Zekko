@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://zekko-web-teal.vercel.app"><strong>Live Ecosystem</strong></a> ·
   <a href="#quickstarts">Quickstarts</a> ·
   <a href="#ecosystem-and-live-configuration">Ecosystem</a> ·
   <a href="#docker-60-second-demo">Docker Demo</a> ·
