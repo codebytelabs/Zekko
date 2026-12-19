@@ -189,6 +189,7 @@ test.describe('Zekko PQ Public Testnet E2E Journey', () => {
     await page.getByRole('link', { name: 'Open Web Wallet' }).click();
     await expect(page).toHaveURL(/\/wallet$/);
     await expect(portfolio).toBeVisible();
+    await expect(portfolio).toContainText(/100(?:\.0+)?\s*tZKO/, { timeout: 20_000 });
 
     await page.fill('#wallet-send-recipient', confirmedFaucetTx.from);
     await page.fill('#wallet-send-amount', '10');

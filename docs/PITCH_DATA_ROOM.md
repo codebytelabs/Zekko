@@ -2,7 +2,7 @@
 
 > **Company / Project:** Zekko PQ (`zekko-pq`)  
 > **Stage:** Seed · **Target Raise:** $2.5M · **License:** MIT OR Apache-2.0 (Open-Core)  
-> **Live Web Ecosystem:** [zekko-web-teal.vercel.app](https://zekko-web-teal.vercel.app) · **Testnet RPC (Provisioned):** `https://zekko-testnet-node-production.up.railway.app` *(pending Railway GitHub App authorization for first container build)*  
+> **Live Web Ecosystem:** [zekko-web-teal.vercel.app](https://zekko-web-teal.vercel.app) · **Live Testnet RPC:** [zekko-testnet-node-production.up.railway.app](https://zekko-testnet-node-production.up.railway.app) (`zekko-testnet-1`)  
 > **Contact:** `codebyte.devs@gmail.com` · **Repository:** [github.com/codebytelabs/Zekko](https://github.com/codebytelabs/Zekko)
 
 ---
