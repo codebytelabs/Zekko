@@ -182,6 +182,42 @@ export interface AddressSummary {
   balances: AddressBalances;
   tx_count: number;
   txs: TxRecord[];
+  /** Mempool transactions touching this address (status `pending`). */
+  pending_txs?: TxRecord[];
+  pending_count?: number;
+}
+
+/** Scope of a faucet rate limit (HTTP 429). */
+export type RateLimitScope = 'address' | 'ip';
+
+/** Category of a submitted transaction tracked while confirming. */
+export type PendingTxKind = 'faucet' | 'transfer' | 'swap' | 'other';
+
+/** Lifecycle status for a tracked transaction. */
+export type TxTrackStatus = 'pending' | 'confirmed' | 'unknown';
+
+/** Active in-flight transaction entry exposed by `<ZekkoProvider>`. */
+export interface PendingTxEntry {
+  readonly txId: string;
+  readonly kind: PendingTxKind;
+  readonly since: number;
+}
+
+/** Most recently confirmed tracked transaction metadata. */
+export interface ConfirmedTxRecord {
+  readonly txId: string;
+  readonly kind: PendingTxKind;
+  readonly blockHeight: number | null;
+  readonly confirmedAt: number;
+  readonly tx?: TxRecord;
+}
+
+/** Outcome returned by `trackTx()`. */
+export interface TxTrackResult {
+  readonly txId: string;
+  readonly status: TxTrackStatus;
+  readonly blockHeight: number | null;
+  readonly tx?: TxRecord;
 }
 
 /** Response returned on accepted transaction or swap submission. */

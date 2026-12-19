@@ -1,28 +1,46 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Rate-limited testnet faucet dispenser backed by an [`AuditedSigner`].
 //!
-//! Enforces per-IP and per-address cooldowns (`600` seconds by default,
-//! overridable via `ZEKKO_FAUCET_COOLDOWN_SECS`) and dispenses `100 tZKO` +
-//! `500 tUSDC` from the Genesis Faucet Treasury via real post-quantum
-//! [`HybridEd25519MlDsa65`](CryptoScheme::HybridEd25519MlDsa65) attestations.
+//! Enforces a per-address cooldown (`600` seconds by default, overridable via
+//! `ZEKKO_FAUCET_COOLDOWN_SECS`) plus a per-IP hourly sliding-window quota (`20`
+//! claims/hour by default, overridable via `ZEKKO_FAUCET_IP_MAX_PER_HOUR`).
+//! Dispenses `100 tZKO` + `500 tUSDC` from the Genesis Faucet Treasury via real
+//! post-quantum [`HybridEd25519MlDsa65`](CryptoScheme::HybridEd25519MlDsa65)
+//! attestations.
+//!
+//! **Operational note (RC6):** The node's in-memory faucet attestation signer
+//! keypair is regenerated on every process boot, so the signer public key inside
+//! faucet `HybridEnvelope` attestations changes across restarts. The on-chain
+//! `from` address remains the deterministic [`faucet_treasury_address`](crate::faucet_treasury_address).
 
 use crate::state::{now_unix, NodeError, NodeState};
 use crate::tx::{AssetId, FAUCET_DOMAIN, TUSDC_UNITS_PER_TOKEN};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use zekko_crypto::signer::{AuditedSigner, HybridSigner, InMemoryHybridSigner};
 use zekko_types::{Address, CryptoScheme, ZEK_PER_ZKO};
 
-/// Environment variable overriding the faucet per-IP and per-address cooldown in seconds.
+/// Environment variable overriding the faucet per-address cooldown in seconds.
 pub const ENV_FAUCET_COOLDOWN_SECS: &str = "ZEKKO_FAUCET_COOLDOWN_SECS";
 
-/// Default faucet cooldown between claims for the same IP or `zk1...` address (`10` minutes).
+/// Default faucet cooldown between claims for the same `zk1...` address (`10` minutes).
 pub const DEFAULT_FAUCET_COOLDOWN_SECS: u64 = 600;
+
+/// Environment variable overriding the faucet per-IP hourly sliding-window claim quota.
+///
+/// Setting `0` disables the per-IP quota (matching `ZEKKO_FAUCET_COOLDOWN_SECS=0`).
+pub const ENV_FAUCET_IP_MAX_PER_HOUR: &str = "ZEKKO_FAUCET_IP_MAX_PER_HOUR";
+
+/// Default maximum faucet claims per client IP per rolling hour.
+pub const DEFAULT_FAUCET_IP_MAX_PER_HOUR: usize = 20;
+
+/// Sliding-window duration for the per-IP faucet quota (`1` hour).
+pub const FAUCET_IP_WINDOW_SECS: u64 = 3600;
 
 /// Native testnet amount dispensed per faucet drip (`100 tZKO` in `zek`).
 pub const FAUCET_DRIP_TZKO: u128 = 100 * ZEK_PER_ZKO;
@@ -64,6 +82,27 @@ pub struct FaucetDripResponse {
     pub next_allowed_unix: u64,
 }
 
+/// Which faucet rate limit triggered a `429` rejection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateLimitScope {
+    /// Per-address cooldown window (`ZEKKO_FAUCET_COOLDOWN_SECS`).
+    Address,
+    /// Per-IP hourly sliding-window quota (`ZEKKO_FAUCET_IP_MAX_PER_HOUR`).
+    Ip,
+}
+
+impl RateLimitScope {
+    /// Canonical wire string representation (`"address"` or `"ip"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Address => "address",
+            Self::Ip => "ip",
+        }
+    }
+}
+
 /// Errors emitted by [`FaucetService`].
 #[derive(Debug, Error)]
 pub enum FaucetError {
@@ -76,9 +115,11 @@ pub enum FaucetError {
         reason: String,
     },
 
-    /// Client IP or target address is still within its cooldown window.
-    #[error("faucet rate limit exceeded; retry in {retry_after_secs}s")]
+    /// Client IP quota or target address cooldown is active.
+    #[error("faucet {scope} rate limit exceeded; retry in {retry_after_secs}s", scope = scope.as_str())]
     RateLimited {
+        /// Which limiter rejected the claim (`"address"` or `"ip"`).
+        scope: RateLimitScope,
         /// Remaining seconds until the next allowed drip.
         retry_after_secs: u64,
     },
@@ -93,14 +134,18 @@ pub enum FaucetError {
 }
 
 struct RateLimiterState {
-    last_by_ip: HashMap<String, Instant>,
+    hits_by_ip: HashMap<String, VecDeque<Instant>>,
     last_by_addr: HashMap<String, Instant>,
     seq: u64,
 }
 
 /// Abuse-resistant rate-limited faucet dispenser for `zekko-testnet-1`.
+///
+/// The ephemeral attestation signer keypair is regenerated on every node boot;
+/// see module-level docs for operational implications (RC6).
 pub struct FaucetService {
     cooldown_secs: u64,
+    ip_max_per_hour: usize,
     signer: Result<AuditedSigner<InMemoryHybridSigner>, String>,
     rate_state: Mutex<RateLimiterState>,
 }
@@ -109,48 +154,73 @@ impl fmt::Debug for FaucetService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FaucetService")
             .field("cooldown_secs", &self.cooldown_secs)
+            .field("ip_max_per_hour", &self.ip_max_per_hour)
             .field("signer_ready", &self.signer.is_ok())
             .finish_non_exhaustive()
     }
 }
 
 impl FaucetService {
-    /// Create a [`FaucetService`] using `ZEKKO_FAUCET_COOLDOWN_SECS` or the default `600s`.
+    /// Create a [`FaucetService`] using `ZEKKO_FAUCET_COOLDOWN_SECS` (default `600s`)
+    /// and `ZEKKO_FAUCET_IP_MAX_PER_HOUR` (default `20/h`).
     #[must_use]
     pub fn from_env() -> Self {
         let cooldown_secs = std::env::var(ENV_FAUCET_COOLDOWN_SECS)
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_FAUCET_COOLDOWN_SECS);
-        Self::new(cooldown_secs)
+        let ip_max_per_hour = std::env::var(ENV_FAUCET_IP_MAX_PER_HOUR)
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(DEFAULT_FAUCET_IP_MAX_PER_HOUR);
+        Self::with_limits(cooldown_secs, ip_max_per_hour)
     }
 
-    /// Create a [`FaucetService`] with an explicit per-IP and per-address `cooldown_secs`.
+    /// Create a [`FaucetService`] with an explicit per-address `cooldown_secs` and the
+    /// default per-IP hourly quota (`20/h`).
     #[must_use]
     pub fn new(cooldown_secs: u64) -> Self {
+        Self::with_limits(cooldown_secs, DEFAULT_FAUCET_IP_MAX_PER_HOUR)
+    }
+
+    /// Create a [`FaucetService`] with explicit per-address cooldown and per-IP hourly quota.
+    ///
+    /// Passing `0` for either parameter disables that limit.
+    #[must_use]
+    pub fn with_limits(cooldown_secs: u64, ip_max_per_hour: usize) -> Self {
         let signer = InMemoryHybridSigner::generate(CryptoScheme::HybridEd25519MlDsa65)
             .map(AuditedSigner::new)
             .map_err(|e| e.to_string());
 
         Self {
             cooldown_secs,
+            ip_max_per_hour,
             signer,
             rate_state: Mutex::new(RateLimiterState {
-                last_by_ip: HashMap::new(),
+                hits_by_ip: HashMap::new(),
                 last_by_addr: HashMap::new(),
                 seq: 0,
             }),
         }
     }
 
-    /// Configured cooldown window in seconds.
+    /// Configured per-address cooldown window in seconds.
     #[must_use]
     pub const fn cooldown_secs(&self) -> u64 {
         self.cooldown_secs
     }
 
-    /// Validate `raw_address`, enforce per-IP and per-address rate limits, sign an
-    /// attestation envelope over [`FAUCET_DOMAIN`], and enqueue the faucet drip.
+    /// Configured per-IP hourly sliding-window quota (`0` = disabled).
+    #[must_use]
+    pub const fn ip_max_per_hour(&self) -> usize {
+        self.ip_max_per_hour
+    }
+
+    /// Validate `raw_address`, enforce per-address cooldown and per-IP hourly quota,
+    /// sign an attestation envelope over [`FAUCET_DOMAIN`], and enqueue the faucet drip.
+    ///
+    /// Address validation executes before touching limiter state, and limiter counters
+    /// are recorded only after successful mempool admission.
     pub fn drip(
         &self,
         state: &NodeState,
@@ -171,17 +241,44 @@ impl FaucetService {
             .map_err(|e| FaucetError::Signing(e.clone()))?;
 
         let cooldown = Duration::from_secs(self.cooldown_secs);
+        let ip_window = Duration::from_secs(FAUCET_IP_WINDOW_SECS);
         let mut guard = self.rate_state.lock();
         let now_inst = Instant::now();
 
         if self.cooldown_secs > 0 {
-            let ip_retry =
-                remaining_cooldown(guard.last_by_ip.get(&normalized_ip), now_inst, cooldown);
             let addr_retry =
                 remaining_cooldown(guard.last_by_addr.get(&canonical_addr), now_inst, cooldown);
-            let retry_after_secs = ip_retry.max(addr_retry);
-            if retry_after_secs > 0 {
-                return Err(FaucetError::RateLimited { retry_after_secs });
+            if addr_retry > 0 {
+                return Err(FaucetError::RateLimited {
+                    scope: RateLimitScope::Address,
+                    retry_after_secs: addr_retry,
+                });
+            }
+        }
+
+        if self.ip_max_per_hour > 0 {
+            let ip_retry = if let Some(hits) = guard.hits_by_ip.get_mut(&normalized_ip) {
+                prune_window(hits, now_inst, ip_window);
+                if hits.len() >= self.ip_max_per_hour {
+                    remaining_cooldown(hits.front(), now_inst, ip_window).max(1)
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            if ip_retry > 0 {
+                return Err(FaucetError::RateLimited {
+                    scope: RateLimitScope::Ip,
+                    retry_after_secs: ip_retry,
+                });
+            }
+            if guard
+                .hits_by_ip
+                .get(&normalized_ip)
+                .is_some_and(VecDeque::is_empty)
+            {
+                guard.hits_by_ip.remove(&normalized_ip);
             }
         }
 
@@ -208,18 +305,26 @@ impl FaucetService {
         let record =
             state.submit_faucet_drip(addr, FAUCET_DRIP_TZKO, FAUCET_DRIP_TUSDC, envelope)?;
 
-        if self.cooldown_secs > 0 {
-            if guard.last_by_ip.len() >= MAX_RATE_ENTRIES_BEFORE_PRUNE {
-                guard
-                    .last_by_ip
-                    .retain(|_, ts| now_inst.saturating_duration_since(*ts) < cooldown);
+        if self.ip_max_per_hour > 0 {
+            if guard.hits_by_ip.len() >= MAX_RATE_ENTRIES_BEFORE_PRUNE {
+                guard.hits_by_ip.retain(|_, hits| {
+                    prune_window(hits, now_inst, ip_window);
+                    !hits.is_empty()
+                });
             }
+            guard
+                .hits_by_ip
+                .entry(normalized_ip)
+                .or_default()
+                .push_back(now_inst);
+        }
+
+        if self.cooldown_secs > 0 {
             if guard.last_by_addr.len() >= MAX_RATE_ENTRIES_BEFORE_PRUNE {
                 guard
                     .last_by_addr
                     .retain(|_, ts| now_inst.saturating_duration_since(*ts) < cooldown);
             }
-            guard.last_by_ip.insert(normalized_ip, now_inst);
             guard.last_by_addr.insert(canonical_addr, now_inst);
         }
 
@@ -237,6 +342,16 @@ impl FaucetService {
             },
             next_allowed_unix,
         })
+    }
+}
+
+fn prune_window(hits: &mut VecDeque<Instant>, now: Instant, window: Duration) {
+    while let Some(front) = hits.front() {
+        if now.saturating_duration_since(*front) >= window {
+            hits.pop_front();
+        } else {
+            break;
+        }
     }
 }
 

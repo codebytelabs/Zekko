@@ -9,6 +9,7 @@ import {
   Droplets,
   ExternalLink,
   Globe,
+  Loader2,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -18,6 +19,7 @@ import {
   useZekko,
   type AddressSummary,
   type TestnetAsset,
+  type TxRecord,
 } from '@zekko/provider';
 import { DualSealBadge } from '@/components/layout/DualSealBadge';
 import {
@@ -123,7 +125,7 @@ export function WalletRpcPanel(): React.ReactElement {
           className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2.5 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-50"
         >
           <RefreshCw
-            className={`h-3 w-3 ${switching ? 'animate-spin' : ''}`}
+            className={`h-3 w-3 ${switching ? 'animate-spin motion-reduce:animate-none' : ''}`}
             aria-hidden="true"
           />
           <span>Ping</span>
@@ -243,8 +245,8 @@ export function WalletActivityTable({
   address,
   refreshTick,
 }: WalletActivityTableProps): React.ReactElement {
-  const { rpcClient, rpcUrl, rpcReady } = useZekko();
-  const [summary, setSummary] = useState<AddressSummary | null>(null);
+  const { rpcClient, rpcUrl, rpcReady, addressSummary, pendingTxs } = useZekko();
+  const [localSummary, setLocalSummary] = useState<AddressSummary | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -253,7 +255,7 @@ export function WalletActivityTable({
     setError(null);
     try {
       const data = await rpcClient.getAddress(address);
-      setSummary(data);
+      setLocalSummary(data);
     } catch {
       setError(
         'Unable to load recent transactions from the active testnet RPC endpoint.'
@@ -268,7 +270,24 @@ export function WalletActivityTable({
     void loadHistory();
   }, [loadHistory, rpcReady, rpcUrl, refreshTick]);
 
-  const txs = summary?.txs ?? [];
+  // Prefer the live provider snapshot when it matches this wallet address so
+  // balances, pending rows, and confirmed rows stay synchronized in real time.
+  const summary =
+    addressSummary && addressSummary.address === address
+      ? addressSummary
+      : localSummary;
+
+  const pendingRows: TxRecord[] = summary?.pending_txs ?? [];
+  const committedRows: TxRecord[] = summary?.txs ?? [];
+  const seenIds = new Set<string>();
+  const txs: TxRecord[] = [];
+  for (const row of [...pendingRows, ...committedRows]) {
+    if (!seenIds.has(row.tx_id)) {
+      seenIds.add(row.tx_id);
+      txs.push(row);
+    }
+  }
+  const activePendingCount = pendingRows.length || pendingTxs.length;
 
   return (
     <section
@@ -289,6 +308,15 @@ export function WalletActivityTable({
               {summary.tx_count}
             </span>
           )}
+          {activePendingCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-2 py-0.5 font-mono text-xs tabular-nums text-brand-signal">
+              <Loader2
+                className="h-3 w-3 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              <span>{activePendingCount} pending</span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <Link
@@ -306,7 +334,7 @@ export function WalletActivityTable({
             className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2.5 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-50"
           >
             <RefreshCw
-              className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`}
+              className={`h-3 w-3 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`}
               aria-hidden="true"
             />
             <span>Refresh</span>
@@ -399,13 +427,19 @@ export function WalletActivityTable({
                     </td>
                     <td className="px-4 py-3.5">
                       <span
-                        className={`inline-flex rounded-xs border px-2 py-0.5 font-mono text-xs capitalize ${
+                        className={`inline-flex items-center gap-1 rounded-xs border px-2 py-0.5 font-mono text-xs capitalize ${
                           tx.status === 'confirmed'
                             ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
                             : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal'
                         }`}
                       >
-                        {tx.status}
+                        {tx.status !== 'confirmed' && (
+                          <Loader2
+                            className="h-3 w-3 animate-spin motion-reduce:animate-none"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{tx.status}</span>
                       </span>
                     </td>
                     <td className="px-4 py-3.5">

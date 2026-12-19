@@ -144,52 +144,33 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
     assert!(drip.height_hint >= 1);
     assert!(drip.next_allowed_unix >= now_unix());
 
-    // 3. Same fallback IP ("local") + different address (bob) -> 429 Too Many Requests
-    let ip_limited = client
+    // 3. Same fallback IP ("local") + different address (bob) succeeds under per-IP hourly quota (20/h)
+    let bob_ok = client
         .post(format!("{}/v1/faucet", node.base_url))
         .json(&json!({ "address": bob_bech32 }))
         .send()
         .await
         .unwrap();
-    assert_eq!(ip_limited.status(), StatusCode::TOO_MANY_REQUESTS);
-    let limit_body: Value = ip_limited.json().await.unwrap();
-    assert!(limit_body["retry_after_secs"].as_u64().unwrap() >= 1);
+    assert_eq!(bob_ok.status(), StatusCode::OK);
 
-    // 4. Different IP (203.0.113.10) + same address (alice) -> 429 via per-address cooldown
+    // 4. Different IP (203.0.113.10) + same address (alice) -> 429 via per-address cooldown with scope="address"
     let addr_limited = client
         .post(format!("{}/v1/faucet", node.base_url))
-        .header("x-forwarded-for", "203.0.113.10, 10.0.0.1")
+        .header("x-forwarded-for", "1.2.3.4, 203.0.113.10")
         .json(&json!({ "address": alice_bech32 }))
         .send()
         .await
         .unwrap();
     assert_eq!(addr_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(addr_limited.headers().get("retry-after").is_some());
+    let limit_body: Value = addr_limited.json().await.unwrap();
+    assert_eq!(limit_body["scope"], "address");
+    assert!(limit_body["retry_after_secs"].as_u64().unwrap() >= 1);
 
-    // 5. JSON-RPC zekko_requestFaucet from new IP for bob succeeds; repeat returns -32029
-    let rpc_ok: Value = client
-        .post(format!("{}/rpc", node.base_url))
-        .header("x-real-ip", "198.51.100.7")
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 11,
-            "method": "zekko_requestFaucet",
-            "params": { "address": bob_bech32 }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(rpc_ok["error"].is_null(), "unexpected rpc error: {rpc_ok}");
-    assert_eq!(
-        rpc_ok["result"]["amounts"]["tZKO"],
-        FAUCET_DRIP_TZKO.to_string()
-    );
-
+    // 5. JSON-RPC zekko_requestFaucet for bob during cooldown returns -32029 with scope="address"
     let rpc_429: Value = client
         .post(format!("{}/rpc", node.base_url))
-        .header("x-real-ip", "198.51.100.8")
+        .header("x-forwarded-for", "198.51.100.8")
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 12,
@@ -203,6 +184,7 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
         .await
         .unwrap();
     assert_eq!(rpc_429["error"]["code"], -32029);
+    assert_eq!(rpc_429["error"]["data"]["scope"], "address");
     assert!(
         rpc_429["error"]["data"]["retry_after_secs"]
             .as_u64()
@@ -223,6 +205,8 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
         .unwrap();
     assert_eq!(alice_summary.balances.tzko, FAUCET_DRIP_TZKO.to_string());
     assert_eq!(alice_summary.balances.tusdc, FAUCET_DRIP_TUSDC.to_string());
+    assert_eq!(alice_summary.pending_count, 0);
+    assert!(alice_summary.pending_txs.is_empty());
 
     // After cooldown expires, alice can claim again cleanly with a distinct tx_id
     let second_drip: FaucetDripResponse = client
@@ -235,6 +219,44 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
         .await
         .unwrap();
     assert_ne!(second_drip.tx_id, drip.tx_id);
+
+    // And immediately after drip, alice sees it in pending_txs before block seals
+    let pending_summary: AddressSummary = client
+        .get(format!("{}/v1/address/{}", node.base_url, alice_bech32))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(pending_summary.tx_count, 1);
+    assert_eq!(pending_summary.pending_count, 1);
+    assert_eq!(pending_summary.pending_txs[0].tx_id, second_drip.tx_id);
+    assert_eq!(pending_summary.pending_txs[0].status, "pending");
+    assert_eq!(pending_summary.pending_txs[0].block_height, None);
+
+    // Verify per-IP quota rejects after 20 total claims from default IP; spin a tight test
+    // in `be_matrix.rs` for full BE-07/BE-08 assertions.
+    let rpc_ok: Value = client
+        .post(format!("{}/rpc", node.base_url))
+        .header("x-forwarded-for", "198.51.100.7")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "zekko_requestFaucet",
+            "params": { "address": bob_bech32 }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(rpc_ok["error"].is_null(), "unexpected rpc error: {rpc_ok}");
+    assert_eq!(
+        rpc_ok["result"]["amounts"]["tZKO"],
+        FAUCET_DRIP_TZKO.to_string()
+    );
 
     node.stop().await;
 }

@@ -58,8 +58,28 @@ pub const GENESIS_POOL_WBTC_TZKO: u128 = 500_000 * ZEK_PER_ZKO;
 /// Genesis AMM `tZKO-tWBTC` pool initial `tWBTC` reserve (`1.0 tWBTC`).
 pub const GENESIS_POOL_WBTC_TWBTC: u128 = TWBTC_UNITS_PER_TOKEN;
 
+/// Environment variable overriding the idle heartbeat block interval in seconds.
+pub const ENV_HEARTBEAT_SECS: &str = "ZEKKO_HEARTBEAT_SECS";
+
+/// Default idle heartbeat block interval in seconds (`30s`).
+pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
+
+/// Minimum allowed idle heartbeat block interval in seconds (`2s`).
+pub const MIN_HEARTBEAT_SECS: u64 = 2;
+
 /// Standard AMM swap fee in basis points (`30 bps = 0.30%`).
 pub const AMM_FEE_BPS: u16 = 30;
+
+/// Read `ZEKKO_HEARTBEAT_SECS` from the environment, defaulting to `30s` and clamping to `>= 2s`.
+#[must_use]
+pub fn heartbeat_interval_from_env() -> Duration {
+    let secs = std::env::var(ENV_HEARTBEAT_SECS)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_HEARTBEAT_SECS)
+        .max(MIN_HEARTBEAT_SECS);
+    Duration::from_secs(secs)
+}
 
 /// Derive the deterministic Faucet Treasury [`Address`].
 ///
@@ -125,7 +145,9 @@ pub struct ChainMeta {
     pub pq_verified_txs: u64,
     /// Timestamp (ms) of the tip block.
     pub last_block_time_ms: u64,
-    /// Rolling average block interval in milliseconds.
+    /// Rolling average interval in milliseconds across all sealed blocks, including
+    /// idle heartbeat blocks emitted every `ZEKKO_HEARTBEAT_SECS` (default `30s`).
+    /// Non-empty mempools still seal within `2s`.
     pub avg_block_time_ms: u64,
     /// Number of non-genesis block intervals observed.
     pub interval_samples: u64,
@@ -244,7 +266,9 @@ pub struct ChainInfo {
     pub total_txs: u64,
     /// Total confirmed PQ-verified transactions.
     pub pq_verified_txs: u64,
-    /// Rolling average block time in milliseconds.
+    /// Rolling average interval in milliseconds across all sealed blocks, including
+    /// idle heartbeat blocks emitted every `ZEKKO_HEARTBEAT_SECS` (default `30s`).
+    /// Non-empty mempools still seal within `2s`.
     pub avg_block_time_ms: u64,
     /// Number of pending transactions in the mempool.
     pub mempool_depth: usize,
@@ -275,10 +299,16 @@ pub struct AddressSummary {
     pub nonce: u64,
     /// Asset balances in base units (decimal strings).
     pub balances: AddressBalances,
-    /// Total number of transactions involving this address.
+    /// Total number of committed transactions involving this address.
     pub tx_count: usize,
-    /// Recent transactions (newest first, up to 50).
+    /// Recent committed transactions (newest first, up to 50).
     pub txs: Vec<TxRecord>,
+    /// Total number of pending mempool transactions involving this address.
+    #[serde(default)]
+    pub pending_count: usize,
+    /// Pending mempool transactions involving this address (newest first, up to 50).
+    #[serde(default)]
+    pub pending_txs: Vec<TxRecord>,
 }
 
 /// Paginated list of block summaries.
@@ -842,6 +872,19 @@ impl NodeState {
             }
         }
 
+        let matching_pending: Vec<&MempoolEntry> = guard
+            .mempool
+            .iter()
+            .rev()
+            .filter(|e| e.record.from == canonical || e.record.to == canonical)
+            .collect();
+        let pending_count = matching_pending.len();
+        let pending_txs: Vec<TxRecord> = matching_pending
+            .into_iter()
+            .take(50)
+            .map(|e| e.record.clone())
+            .collect();
+
         Ok(AddressSummary {
             address: canonical,
             nonce: acct.nonce,
@@ -852,6 +895,8 @@ impl NodeState {
             },
             tx_count: acct.tx_ids.len(),
             txs,
+            pending_count,
+            pending_txs,
         })
     }
 
@@ -1459,8 +1504,8 @@ impl NodeState {
         Ok(Some(detail))
     }
 
-    /// Check whether a background tick should seal a block (non-empty mempool every 2s,
-    /// or heartbeat every 10s).
+    /// Check whether a background tick should seal a block (non-empty mempool within `2s`,
+    /// or idle heartbeat after `heartbeat_interval`).
     #[must_use]
     pub fn should_seal_on_tick(&self, heartbeat_interval: Duration) -> Option<bool> {
         let guard = self.inner.lock();
@@ -1474,20 +1519,34 @@ impl NodeState {
     }
 }
 
-/// Spawn the background 2s block sealer (with 10s heartbeat cadence when idle).
+/// Spawn the background block sealer using `ZEKKO_HEARTBEAT_SECS` (default `30s`, min `2s`).
+///
+/// Non-empty mempools are sealed on the 2-second ticker regardless of heartbeat cadence.
 pub fn spawn_block_sealer(
     state: NodeState,
-    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
+    spawn_block_sealer_with_heartbeat(state, shutdown, heartbeat_interval_from_env())
+}
+
+/// Spawn the background block sealer with an explicit idle `heartbeat` interval (clamped to `>= 2s`).
+///
+/// Non-empty mempools are sealed on the 2-second ticker regardless of `heartbeat`.
+pub fn spawn_block_sealer_with_heartbeat(
+    state: NodeState,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    heartbeat: Duration,
+) -> tokio::task::JoinHandle<()> {
+    let clamped = heartbeat.max(Duration::from_secs(MIN_HEARTBEAT_SECS));
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(2));
+        let period = Duration::from_secs(2);
+        let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let heartbeat = Duration::from_secs(10);
 
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
-                    if let Some(force_heartbeat) = state.should_seal_on_tick(heartbeat) {
+                    if let Some(force_heartbeat) = state.should_seal_on_tick(clamped) {
                         if let Err(err) = state.seal_block(force_heartbeat) {
                             tracing::error!(error = %err, "block sealer failed");
                         }

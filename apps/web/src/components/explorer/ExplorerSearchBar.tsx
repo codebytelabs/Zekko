@@ -46,19 +46,20 @@ export function ExplorerSearchBar({
  aria-hidden="true"
           />
           <input
- id="explorer-search-input"
- type="text"
- value={query}
- onChange={(e) => {
- setQuery(e.target.value);
- if (errorMessage) setErrorMessage(null);
+            id="explorer-search-input"
+            data-testid="explorer-search-input"
+            type="text"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (errorMessage) setErrorMessage(null);
             }}
- placeholder="Block height (42), 64-hex txid, or zk1... address"
- autoComplete="off"
- spellCheck={false}
- aria-invalid={errorMessage !== null}
- aria-describedby={errorMessage ? 'explorer-search-error' : 'explorer-search-hint'}
- className="w-full rounded-sm border border-hairline bg-surface py-2.5 pl-10 pr-4 font-mono text-sm text-ink-primary placeholder:text-ink-secondary/70 transition-colors focus:border-brand-primary"
+            placeholder="Block height (42), 64-hex txid, or zk1... address"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={errorMessage !== null}
+            aria-describedby={errorMessage ? 'explorer-search-error' : 'explorer-search-hint'}
+            className="w-full rounded-sm border border-hairline bg-surface py-2.5 pl-10 pr-4 font-mono text-sm text-ink-primary placeholder:text-ink-secondary/70 transition-colors focus:border-brand-primary"
           />
         </div>
         <button

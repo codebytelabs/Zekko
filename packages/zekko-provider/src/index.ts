@@ -7,6 +7,8 @@
 
 export * from './types.js';
 export * from './address.js';
+export * from './faucetCooldown.js';
+export * from './liveSync.js';
 export * from './rpcClient.js';
 export * from './webVault.js';
 export {

@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { defineConfig, devices } from '@playwright/test';
 
-const BASE_URL = process.env['PLAYWRIGHT_BASE_URL'] ?? 'http://127.0.0.1:3000';
+const QA_MODE = process.env['QA_MODE'] === 'live' ? 'live' : 'local';
+const DEFAULT_BASE_URL =
+  QA_MODE === 'live' ? 'https://zekko-web-teal.vercel.app' : 'http://127.0.0.1:3000';
+const DEFAULT_RPC_URL =
+  QA_MODE === 'live'
+    ? 'https://zekko-testnet-node-production.up.railway.app'
+    : 'http://127.0.0.1:26657';
+
+const BASE_URL = process.env['PLAYWRIGHT_BASE_URL'] ?? DEFAULT_BASE_URL;
 const RPC_URL =
   process.env['ZEKKO_E2E_RPC_URL'] ??
   process.env['NEXT_PUBLIC_ZEKKO_RPC_URL'] ??
-  'http://127.0.0.1:26657';
+  DEFAULT_RPC_URL;
 
 const isLocalBase =
   BASE_URL.startsWith('http://127.0.0.1') ||
   BASE_URL.startsWith('http://localhost');
 const shouldStartServers =
-  process.env['PLAYWRIGHT_START_SERVERS'] !== '0' && isLocalBase;
+  QA_MODE === 'local' &&
+  process.env['PLAYWRIGHT_START_SERVERS'] !== '0' &&
+  isLocalBase;
 
 export default defineConfig({
   testDir: './e2e',
@@ -21,11 +31,15 @@ export default defineConfig({
   },
   fullyParallel: false,
   workers: 1,
-  forbidOnly: Boolean(process.env['CI']),
+  forbidOnly: true,
   retries: process.env['CI'] ? 1 : 0,
   reporter: process.env['CI']
-    ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]]
-    : [['list']],
+    ? [
+        ['list'],
+        ['./e2e/zero-skip-reporter.ts'],
+        ['html', { open: 'never', outputFolder: 'playwright-report' }],
+      ]
+    : [['list'], ['./e2e/zero-skip-reporter.ts']],
   use: {
     baseURL: BASE_URL,
     channel: process.env['PLAYWRIGHT_CHROME_CHANNEL'] || undefined,
@@ -45,7 +59,7 @@ export default defineConfig({
       name: 'mobile',
       use: {
         ...devices['Desktop Chrome'],
-        viewport: { width: 375, height: 812 },
+        viewport: { width: 390, height: 844 },
         isMobile: true,
         hasTouch: true,
       },
@@ -62,8 +76,8 @@ export default defineConfig({
           env: {
             ...process.env,
             ZEKKO_LISTEN: '127.0.0.1:26657',
-            ZEKKO_DATA_DIR: './target/playwright-testnet-data',
-            ZEKKO_FAUCET_COOLDOWN_SECS: '0',
+            ZEKKO_DATA_DIR: '/tmp/zekko-playwright-data',
+            ZEKKO_FAUCET_COOLDOWN_SECS: process.env['ZEKKO_FAUCET_COOLDOWN_SECS'] ?? '0',
           },
         },
         {

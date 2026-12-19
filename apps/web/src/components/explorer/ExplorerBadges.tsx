@@ -57,19 +57,31 @@ export function TxTypeBadge({ txType }: { txType: string }): React.ReactElement 
   );
 }
 
-export function TxStatusBadge({ status }: { status: string }): React.ReactElement {
- const confirmed = status.toLowerCase() === 'confirmed';
- if (confirmed) {
- return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-semantic-ok/40 bg-semantic-ok-subtle px-2 py-0.5 font-mono text-xs font-medium text-semantic-ok">
+export function TxStatusBadge({
+  status,
+  dataTestId,
+}: {
+  status: string;
+  dataTestId?: string;
+}): React.ReactElement {
+  const confirmed = status.toLowerCase() === 'confirmed';
+  if (confirmed) {
+    return (
+      <span
+        data-testid={dataTestId}
+        className="inline-flex items-center gap-1.5 rounded-sm border border-semantic-ok/40 bg-semantic-ok-subtle px-2 py-0.5 font-mono text-xs font-medium text-semantic-ok"
+      >
         <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
         <span>Confirmed</span>
       </span>
     );
   }
 
- return (
-    <span className="inline-flex items-center gap-1.5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-2 py-0.5 font-mono text-xs font-medium text-brand-signal">
+  return (
+    <span
+      data-testid={dataTestId}
+      className="inline-flex items-center gap-1.5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-2 py-0.5 font-mono text-xs font-medium text-brand-signal"
+    >
       <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>Pending</span>
     </span>
@@ -90,10 +102,17 @@ export function WsStatusBadge({
     );
   }
 
- if (status === 'connecting' || status === 'reconnecting') {
- return (
-      <span className="inline-flex items-center gap-1.5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-2.5 py-1 font-mono text-xs font-medium text-brand-signal">
-        <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+  if (status === 'connecting' || status === 'reconnecting') {
+    return (
+      <span
+        role="status"
+        aria-live="polite"
+        className="inline-flex items-center gap-1.5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-2.5 py-1 font-mono text-xs font-medium text-brand-signal"
+      >
+        <RefreshCw
+          className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
         <span>{status === 'connecting' ? 'WS Connecting' : 'WS Reconnecting'}</span>
       </span>
     );

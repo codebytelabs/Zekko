@@ -14,6 +14,7 @@ import {
   Copy,
   Droplets,
   Info,
+  Loader2,
   RefreshCw,
   ShieldCheck,
   Wallet,
@@ -54,9 +55,13 @@ import {
 type SwapSide = 'buy' | 'sell';
 type QuoteSource = 'rpc' | 'offline' | null;
 
+type SwapPhase = 'submitted' | 'confirming' | 'confirmed' | 'unknown';
+
 interface SwapReceipt {
   readonly txId: string;
   readonly status: string;
+  readonly phase: SwapPhase;
+  readonly blockHeight: number | null;
   readonly poolId: SupportedPoolId;
   readonly tokenIn: TestnetAsset;
   readonly tokenOut: TestnetAsset;
@@ -77,6 +82,7 @@ export function SwapClient(): React.ReactElement {
     rpcReady,
     signAndSendSwap,
     refreshBalances,
+    trackTx,
   } = useZekko();
   const { openWalletDrawer, markOnboardingStep } = useAppShell();
 
@@ -103,7 +109,7 @@ export function SwapClient(): React.ReactElement {
   const [receipt, setReceipt] = useState<SwapReceipt | null>(null);
   const [copiedTxId, setCopiedTxId] = useState<boolean>(false);
 
-  const followUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const receiptRunRef = useRef<number>(0);
   const quoteReqIdRef = useRef<number>(0);
 
   const poolConfig = getPoolConfig(activePoolId);
@@ -153,6 +159,7 @@ export function SwapClient(): React.ReactElement {
 
   // Real-time refresh when node seals blocks or admits swap txs
   useEffect(() => {
+    if (!rpcReady) return;
     const unsubscribe = rpcClient.subscribeLiveEvents((event) => {
       if (event.type === 'block') {
         void loadPools();
@@ -167,13 +174,11 @@ export function SwapClient(): React.ReactElement {
     return () => {
       unsubscribe();
     };
-  }, [rpcClient, loadPools, loadRecentSwaps, account, refreshBalances]);
+  }, [rpcClient, rpcReady, rpcUrl, loadPools, loadRecentSwaps, account, refreshBalances]);
 
   useEffect(() => {
     return () => {
-      if (followUpTimerRef.current !== null) {
-        clearTimeout(followUpTimerRef.current);
-      }
+      receiptRunRef.current += 1;
     };
   }, []);
 
@@ -363,6 +368,7 @@ export function SwapClient(): React.ReactElement {
 
       setSubmitError(null);
       setIsSubmitting(true);
+      const runId = ++receiptRunRef.current;
       try {
         const res = await signAndSendSwap({
           poolId: activePoolId,
@@ -375,7 +381,9 @@ export function SwapClient(): React.ReactElement {
         markOnboardingStep('swap');
         setReceipt({
           txId: res.tx_id,
-          status: res.status,
+          status: 'confirming',
+          phase: 'confirming',
+          blockHeight: null,
           poolId: activePoolId,
           tokenIn,
           tokenOut,
@@ -385,18 +393,32 @@ export function SwapClient(): React.ReactElement {
           slippageBps,
         });
 
-        void loadPools();
         void loadRecentSwaps();
-        void refreshBalances();
 
-        if (followUpTimerRef.current !== null) {
-          clearTimeout(followUpTimerRef.current);
-        }
-        followUpTimerRef.current = setTimeout(() => {
-          void loadPools();
-          void loadRecentSwaps();
-          void refreshBalances();
-        }, 2_500);
+        void trackTx(res.tx_id, 'swap').then((outcome) => {
+          if (receiptRunRef.current !== runId) return;
+          if (outcome.status === 'confirmed') {
+            setReceipt((prev) =>
+              prev && prev.txId === res.tx_id
+                ? {
+                    ...prev,
+                    status: 'confirmed',
+                    phase: 'confirmed',
+                    blockHeight: outcome.blockHeight,
+                  }
+                : prev
+            );
+            void loadPools();
+            void loadRecentSwaps();
+            void refreshBalances();
+          } else {
+            setReceipt((prev) =>
+              prev && prev.txId === res.tx_id
+                ? { ...prev, status: 'unknown', phase: 'unknown' }
+                : prev
+            );
+          }
+        });
       } catch (err) {
         setSubmitError(toActionableSwapError(err, rpcUrl));
       } finally {
@@ -420,6 +442,7 @@ export function SwapClient(): React.ReactElement {
       slippageBps,
       tokenIn,
       tokenOut,
+      trackTx,
     ]
   );
 
@@ -882,7 +905,10 @@ export function SwapClient(): React.ReactElement {
               >
                 {isSubmitting ? (
                   <>
-                    <RefreshCw className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                    <RefreshCw
+                      className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
                     <span>Signing &amp; Submitting...</span>
                   </>
                 ) : (
@@ -900,17 +926,39 @@ export function SwapClient(): React.ReactElement {
             <div
               role="status"
               aria-live="polite"
-              className="border-t border-hairline bg-semantic-ok-subtle/50 p-5"
+              className={`border-t border-hairline p-5 ${
+                receipt.phase === 'confirmed'
+                  ? 'bg-semantic-ok-subtle/50'
+                  : 'bg-brand-signal-subtle/50'
+              }`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-2.5">
-                  <CheckCircle2
-                    className="mt-0.5 h-5 w-5 shrink-0 text-semantic-ok"
-                    aria-hidden="true"
-                  />
+                  {receipt.phase === 'confirmed' ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-5 w-5 shrink-0 text-semantic-ok"
+                      aria-hidden="true"
+                    />
+                  ) : receipt.phase === 'unknown' ? (
+                    <AlertCircle
+                      className="mt-0.5 h-5 w-5 shrink-0 text-brand-signal"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Loader2
+                      className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-brand-signal motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  )}
                   <div className="min-w-0">
                     <h3 className="font-display text-sm font-semibold text-ink-primary">
-                      Swap Submitted &amp; Signed Locally
+                      {receipt.phase === 'confirmed'
+                        ? receipt.blockHeight !== null
+                          ? `Swap Confirmed in block #${receipt.blockHeight}`
+                          : 'Swap Confirmed'
+                        : receipt.phase === 'unknown'
+                          ? 'Swap Submitted — Status Unknown'
+                          : 'Confirming Swap…'}
                     </h3>
                     <p className="mt-0.5 font-mono text-xs tabular-nums text-ink-secondary">
                       {formatDisplayAmount(receipt.amountInBase, receipt.tokenIn)}{' '}
@@ -920,8 +968,18 @@ export function SwapClient(): React.ReactElement {
                     </p>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-sm border border-semantic-ok/40 bg-semantic-ok-subtle px-2 py-0.5 font-mono text-xs font-medium text-semantic-ok">
-                  {receipt.status}
+                <span
+                  className={`shrink-0 rounded-sm border px-2 py-0.5 font-mono text-xs font-medium ${
+                    receipt.phase === 'confirmed'
+                      ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
+                      : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal'
+                  }`}
+                >
+                  {receipt.phase === 'confirmed'
+                    ? 'confirmed'
+                    : receipt.phase === 'unknown'
+                      ? 'timed out'
+                      : 'confirming…'}
                 </span>
               </div>
 

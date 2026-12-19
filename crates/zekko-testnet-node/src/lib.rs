@@ -2,8 +2,9 @@
 //! Lean Post-Quantum Public Testnet node (`zekko-testnet-1`).
 //!
 //! Combines `zekko-types` and `zekko-crypto` (NIST FIPS 204 ML-DSA + Ed25519/secp256k1
-//! hybrid envelopes) with persistent `redb` storage, a 2-second block sealer,
-//! REST + JSON-RPC 2.0 endpoints, and a live WebSocket event stream.
+//! hybrid envelopes) with persistent `redb` storage, a 2-second mempool block sealer
+//! (30-second default idle heartbeat via `ZEKKO_HEARTBEAT_SECS`), REST + JSON-RPC 2.0
+//! endpoints, and a live WebSocket event stream.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
@@ -20,17 +21,20 @@ pub use amm::{
     SubmitSwapResponse, SwapIntent, SwapQuoteQuery, SwapQuoteResponse,
 };
 pub use faucet::{
-    FaucetAmounts, FaucetDripResponse, FaucetError, FaucetRequest, FaucetService,
-    DEFAULT_FAUCET_COOLDOWN_SECS, ENV_FAUCET_COOLDOWN_SECS, FAUCET_DRIP_TUSDC, FAUCET_DRIP_TZKO,
+    FaucetAmounts, FaucetDripResponse, FaucetError, FaucetRequest, FaucetService, RateLimitScope,
+    DEFAULT_FAUCET_COOLDOWN_SECS, DEFAULT_FAUCET_IP_MAX_PER_HOUR, ENV_FAUCET_COOLDOWN_SECS,
+    ENV_FAUCET_IP_MAX_PER_HOUR, FAUCET_DRIP_TUSDC, FAUCET_DRIP_TZKO, FAUCET_IP_WINDOW_SECS,
 };
 pub use rpc::{
-    build_router, build_router_with_cors, build_router_with_faucet_cooldown, HealthResponse,
-    NodeMetrics, MAX_HTTP_BODY_BYTES,
+    build_router, build_router_with_cors, build_router_with_faucet_cooldown,
+    build_router_with_limits, HealthResponse, NodeMetrics, DEFAULT_TRUST_PROXY_HOPS,
+    ENV_TRUST_PROXY_HOPS, MAX_HTTP_BODY_BYTES,
 };
 pub use state::{
-    faucet_treasury_address, protocol_treasury_address, spawn_block_sealer, AccountState,
-    AddressBalances, AddressSummary, AmmPoolState, BlockDetail, BlockSummary, BlocksPage,
-    ChainInfo, NodeError, NodeState, TxsPage, WsEvent,
+    faucet_treasury_address, heartbeat_interval_from_env, protocol_treasury_address,
+    spawn_block_sealer, spawn_block_sealer_with_heartbeat, AccountState, AddressBalances,
+    AddressSummary, AmmPoolState, BlockDetail, BlockSummary, BlocksPage, ChainInfo, NodeError,
+    NodeState, TxsPage, WsEvent, DEFAULT_HEARTBEAT_SECS, ENV_HEARTBEAT_SECS, MIN_HEARTBEAT_SECS,
 };
 pub use tx::{
     compute_key_id_from_envelope, compute_tx_id, derive_address_from_envelope,

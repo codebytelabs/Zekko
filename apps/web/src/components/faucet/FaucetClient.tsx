@@ -12,18 +12,25 @@ import {
   Copy,
   Droplets,
   ExternalLink,
+  Loader2,
   RefreshCw,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import {
+  clearFaucetCooldown,
   formatAssetAmount,
+  getCooldownRemainingSecs,
   isValidZkAddress,
+  readFaucetCooldown,
   shortenZkAddress,
   useZekko,
+  writeFaucetCooldown,
   ZekkoRpcError,
+  type AddressBalances,
   type ChainInfo,
   type FaucetResponse,
+  type RateLimitScope,
 } from '@zekko/provider';
 import { useAppShell } from '@/components/layout/AppProviders';
 import {
@@ -31,9 +38,23 @@ import {
   formatGroupedDecimal,
 } from '@/components/wallet/walletHelpers';
 
+type FaucetReceiptPhase = 'submitted' | 'confirming' | 'confirmed' | 'unknown';
+
 interface FaucetReceipt {
   readonly response: FaucetResponse;
   readonly recipient: string;
+  readonly phase: FaucetReceiptPhase;
+  readonly blockHeight: number | null;
+  readonly newBalances: AddressBalances | null;
+}
+
+function getBrowserStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
 }
 
 export function FaucetClient(): React.ReactElement {
@@ -44,6 +65,7 @@ export function FaucetClient(): React.ReactElement {
     rpcReady,
     claimFaucet,
     refreshBalances,
+    trackTx,
   } = useZekko();
   const { openWalletDrawer, markOnboardingStep } = useAppShell();
 
@@ -55,9 +77,12 @@ export function FaucetClient(): React.ReactElement {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [cooldownEndMs, setCooldownEndMs] = useState<number | null>(null);
+  const [cooldownScope, setCooldownScope] = useState<RateLimitScope | null>(null);
+  const [cooldownAddress, setCooldownAddress] = useState<string>('');
   const [cooldownRemainingSecs, setCooldownRemainingSecs] = useState<number>(0);
   const [receipt, setReceipt] = useState<FaucetReceipt | null>(null);
   const [copiedTxId, setCopiedTxId] = useState<boolean>(false);
+  const receiptRunRef = React.useRef<number>(0);
 
   const loadChainInfo = useCallback(async (): Promise<void> => {
     setInfoLoading(true);
@@ -79,6 +104,35 @@ export function FaucetClient(): React.ReactElement {
     void loadChainInfo();
   }, [loadChainInfo, rpcReady, rpcUrl]);
 
+  const trimmedRecipient = recipient.trim();
+  const hasInput = trimmedRecipient.length > 0;
+  const addressIsValid = hasInput && isValidZkAddress(trimmedRecipient);
+
+  // Restore persisted cooldown strictly for (rpcUrl, trimmedRecipient).
+  // Switching recipient clears the lock if the other address has no active cooldown.
+  useEffect(() => {
+    if (!rpcReady) return;
+    if (!addressIsValid) {
+      setCooldownEndMs(null);
+      setCooldownScope(null);
+      setCooldownAddress('');
+      setCooldownRemainingSecs(0);
+      return;
+    }
+    const stored = readFaucetCooldown(getBrowserStorage(), rpcUrl, trimmedRecipient);
+    if (stored) {
+      setCooldownEndMs(stored.expiresAtMs);
+      setCooldownScope(stored.scope);
+      setCooldownAddress(trimmedRecipient);
+      setCooldownRemainingSecs(getCooldownRemainingSecs(stored));
+    } else {
+      setCooldownEndMs(null);
+      setCooldownScope(null);
+      setCooldownAddress('');
+      setCooldownRemainingSecs(0);
+    }
+  }, [rpcReady, rpcUrl, trimmedRecipient, addressIsValid]);
+
   // Live countdown ticker when rate-limited (HTTP 429)
   useEffect(() => {
     if (cooldownEndMs === null) {
@@ -89,8 +143,13 @@ export function FaucetClient(): React.ReactElement {
     const updateRemaining = (): void => {
       const remaining = Math.ceil((cooldownEndMs - Date.now()) / 1000);
       if (remaining <= 0) {
+        if (cooldownAddress) {
+          clearFaucetCooldown(getBrowserStorage(), rpcUrl, cooldownAddress);
+        }
         setCooldownRemainingSecs(0);
         setCooldownEndMs(null);
+        setCooldownScope(null);
+        setCooldownAddress('');
       } else {
         setCooldownRemainingSecs(remaining);
       }
@@ -99,11 +158,13 @@ export function FaucetClient(): React.ReactElement {
     updateRemaining();
     const interval = window.setInterval(updateRemaining, 1000);
     return () => window.clearInterval(interval);
-  }, [cooldownEndMs]);
+  }, [cooldownEndMs, cooldownAddress, rpcUrl]);
 
-  const trimmedRecipient = recipient.trim();
-  const hasInput = trimmedRecipient.length > 0;
-  const addressIsValid = hasInput && isValidZkAddress(trimmedRecipient);
+  useEffect(() => {
+    return () => {
+      receiptRunRef.current += 1;
+    };
+  }, []);
 
   const handleUseConnectedWallet = useCallback((): void => {
     if (!account) return;
@@ -140,6 +201,7 @@ export function FaucetClient(): React.ReactElement {
       }
 
       setSubmitting(true);
+      const runId = ++receiptRunRef.current;
       try {
         const result =
           account && trimmedRecipient === account.address
@@ -149,27 +211,83 @@ export function FaucetClient(): React.ReactElement {
         setReceipt({
           response: result,
           recipient: trimmedRecipient,
+          phase: 'submitted',
+          blockHeight: null,
+          newBalances: null,
         });
+        clearFaucetCooldown(getBrowserStorage(), rpcUrl, trimmedRecipient);
         setCooldownEndMs(null);
+        setCooldownScope(null);
+        setCooldownAddress('');
         setCooldownRemainingSecs(0);
         markOnboardingStep('faucet');
 
-        if (account) {
-          void refreshBalances();
-        }
-        void loadChainInfo();
+        // Transition immediately to confirming while tracker polls every 1 s (or WS confirms).
+        const trackPromise = trackTx(result.tx_id, 'faucet');
+        setReceipt((prev) =>
+          prev && prev.response.tx_id === result.tx_id && prev.phase === 'submitted'
+            ? { ...prev, phase: 'confirming' }
+            : prev
+        );
+
+        void trackPromise.then(async (outcome) => {
+          if (receiptRunRef.current !== runId) return;
+          if (outcome.status === 'confirmed') {
+            let nextBalances: AddressBalances | null = null;
+            try {
+              const summary = await rpcClient.getAddress(trimmedRecipient);
+              nextBalances = summary.balances;
+            } catch {
+              // Balance banner will still update via live provider polling
+            }
+            if (receiptRunRef.current !== runId) return;
+            setReceipt((prev) =>
+              prev && prev.response.tx_id === result.tx_id
+                ? {
+                    ...prev,
+                    phase: 'confirmed',
+                    blockHeight: outcome.blockHeight,
+                    newBalances: nextBalances,
+                  }
+                : prev
+            );
+            if (account && trimmedRecipient === account.address) {
+              void refreshBalances();
+            }
+            void loadChainInfo();
+          } else {
+            setReceipt((prev) =>
+              prev && prev.response.tx_id === result.tx_id
+                ? { ...prev, phase: 'unknown' }
+                : prev
+            );
+          }
+        });
       } catch (err) {
         if (err instanceof ZekkoRpcError && err.status === 429) {
           const retrySecs =
             err.retryAfterSecs !== undefined && err.retryAfterSecs > 0
               ? err.retryAfterSecs
               : 60;
-          setCooldownEndMs(Date.now() + retrySecs * 1000);
-          setCooldownRemainingSecs(retrySecs);
+          const scope: RateLimitScope | undefined = err.scope;
+          const entry = writeFaucetCooldown(
+            getBrowserStorage(),
+            rpcUrl,
+            trimmedRecipient,
+            retrySecs,
+            scope
+          );
+          setCooldownEndMs(entry.expiresAtMs);
+          setCooldownScope(entry.scope);
+          setCooldownAddress(trimmedRecipient);
+          setCooldownRemainingSecs(getCooldownRemainingSecs(entry));
           setSubmitError(null);
         } else if (err instanceof ZekkoRpcError && err.status === 400) {
+          const detail = err.message.trim();
           setSubmitError(
-            'The testnet node rejected that address format. Verify the zk1... Bech32m checksum and try again.'
+            detail.length > 0
+              ? `Invalid faucet request: ${detail}`
+              : 'The testnet node rejected that address format. Verify the zk1... Bech32m checksum and try again.'
           );
         } else {
           setSubmitError(
@@ -187,9 +305,11 @@ export function FaucetClient(): React.ReactElement {
       trimmedRecipient,
       claimFaucet,
       rpcClient,
+      rpcUrl,
       markOnboardingStep,
       refreshBalances,
       loadChainInfo,
+      trackTx,
     ]
   );
 
@@ -344,6 +464,7 @@ export function FaucetClient(): React.ReactElement {
 
               {cooldownRemainingSecs > 0 && (
                 <div
+                  data-testid="faucet-cooldown"
                   role="status"
                   aria-live="polite"
                   className="rounded-md border border-brand-signal/50 bg-brand-signal-subtle p-4"
@@ -355,12 +476,33 @@ export function FaucetClient(): React.ReactElement {
                     />
                     <div className="min-w-0 flex-1">
                       <p className="font-display text-sm font-semibold text-ink-primary">
-                        Cooldown Window Active
+                        {cooldownScope === 'address'
+                          ? 'This address already claimed'
+                          : cooldownScope === 'ip'
+                            ? 'Too many claims from your network (IP)'
+                            : 'Cooldown Window Active'}
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                        To keep testnet reserves available for everyone, this
-                        address or IP has reached its current drip limit. You can
-                        request again when the timer reaches zero.
+                        {cooldownScope === 'address' ? (
+                          <>
+                            This <strong className="font-medium text-ink-primary">address</strong>{' '}
+                            has already received a faucet drip during the current cooldown window.
+                            Wait for the timer below or switch to a different{' '}
+                            <code className="text-ink-primary">zk1...</code> address.
+                          </>
+                        ) : cooldownScope === 'ip' ? (
+                          <>
+                            Too many claims have been made from your{' '}
+                            <strong className="font-medium text-ink-primary">network (IP)</strong>{' '}
+                            in the past hour. Wait for the countdown below before retrying.
+                          </>
+                        ) : (
+                          <>
+                            To keep testnet reserves available for everyone, this
+                            address or IP has reached its current drip limit. You can
+                            request again when the timer reaches zero.
+                          </>
+                        )}
                       </p>
                       <div className="mt-3 inline-flex items-center gap-2 rounded-xs border border-brand-signal/40 bg-void px-3 py-1.5 font-mono text-sm font-semibold tabular-nums text-brand-signal">
                         <span>Retry in</span>
@@ -407,38 +549,116 @@ export function FaucetClient(): React.ReactElement {
             <section
               aria-live="polite"
               aria-label="Faucet confirmation"
-              className="rounded-md border border-semantic-ok/50 bg-semantic-ok-subtle p-5 sm:p-6"
+              className={`rounded-md border p-5 sm:p-6 ${
+                receipt.phase === 'confirmed'
+                  ? 'border-semantic-ok/50 bg-semantic-ok-subtle'
+                  : 'border-brand-signal/50 bg-brand-signal-subtle'
+              }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2
-                    className="h-5 w-5 shrink-0 text-semantic-ok"
-                    aria-hidden="true"
-                  />
+                  {receipt.phase === 'confirmed' ? (
+                    <CheckCircle2
+                      className="h-5 w-5 shrink-0 text-semantic-ok"
+                      aria-hidden="true"
+                    />
+                  ) : receipt.phase === 'unknown' ? (
+                    <AlertCircle
+                      className="h-5 w-5 shrink-0 text-brand-signal"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Loader2
+                      className="h-5 w-5 shrink-0 animate-spin text-brand-signal motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  )}
                   <h2 className="font-display text-lg font-semibold text-ink-primary">
-                    Testnet Funds Dispensed
+                    {receipt.phase === 'confirmed'
+                      ? 'Testnet Funds Confirmed'
+                      : receipt.phase === 'unknown'
+                        ? 'Drip Submitted — Status Unknown'
+                        : 'Confirming Testnet Drip'}
                   </h2>
                 </div>
-                <span className="rounded-xs border border-semantic-ok/40 bg-void px-2 py-0.5 font-mono text-xs font-medium text-semantic-ok">
-                  PQ Verified
+                <span
+                  data-testid="faucet-status"
+                  className={`rounded-xs border bg-void px-2.5 py-0.5 font-mono text-xs font-medium ${
+                    receipt.phase === 'confirmed'
+                      ? 'border-semantic-ok/40 text-semantic-ok'
+                      : 'border-brand-signal/40 text-brand-signal'
+                  }`}
+                >
+                  {receipt.phase === 'submitted'
+                    ? 'Submitted'
+                    : receipt.phase === 'confirming'
+                      ? 'Confirming…'
+                      : receipt.phase === 'confirmed'
+                        ? receipt.blockHeight !== null
+                          ? `Confirmed in block #${receipt.blockHeight}`
+                          : 'Confirmed'
+                        : 'Confirmation timed out'}
                 </span>
               </div>
+
+              <ol
+                aria-label="Faucet transaction progress"
+                className="mt-4 grid grid-cols-3 gap-2 text-xs font-mono"
+              >
+                <li className="rounded-xs border border-semantic-ok/40 bg-void px-2.5 py-1.5 text-semantic-ok">
+                  1. Submitted
+                </li>
+                <li
+                  className={`rounded-xs border bg-void px-2.5 py-1.5 ${
+                    receipt.phase === 'submitted'
+                      ? 'border-hairline text-ink-muted'
+                      : receipt.phase === 'confirming'
+                        ? 'border-brand-signal/50 text-brand-signal'
+                        : receipt.phase === 'confirmed'
+                          ? 'border-semantic-ok/40 text-semantic-ok'
+                          : 'border-brand-signal/50 text-brand-signal'
+                  }`}
+                >
+                  2. Confirming…
+                </li>
+                <li
+                  className={`rounded-xs border bg-void px-2.5 py-1.5 ${
+                    receipt.phase === 'confirmed'
+                      ? 'border-semantic-ok/40 text-semantic-ok'
+                      : receipt.phase === 'unknown'
+                        ? 'border-brand-signal/50 text-brand-signal'
+                        : 'border-hairline text-ink-muted'
+                  }`}
+                >
+                  {receipt.phase === 'confirmed'
+                    ? receipt.blockHeight !== null
+                      ? `3. Block #${receipt.blockHeight}`
+                      : '3. Confirmed'
+                    : receipt.phase === 'unknown'
+                      ? '3. Unverified'
+                      : '3. Confirmed'}
+                </li>
+              </ol>
 
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-sm border border-hairline bg-void p-3.5">
                   <div className="font-mono text-xs text-ink-secondary">
-                    Dispensed tZKO
+                    {receipt.newBalances ? 'New tZKO Balance' : 'Dispensed tZKO'}
                   </div>
                   <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                    {dispensedTzko} tZKO
+                    {receipt.newBalances
+                      ? `${formatGroupedDecimal(formatAssetAmount(receipt.newBalances.tZKO, 'tZKO', 4))} tZKO`
+                      : `${dispensedTzko} tZKO`}
                   </div>
                 </div>
                 <div className="rounded-sm border border-hairline bg-void p-3.5">
                   <div className="font-mono text-xs text-ink-secondary">
-                    Dispensed tUSDC
+                    {receipt.newBalances ? 'New tUSDC Balance' : 'Dispensed tUSDC'}
                   </div>
                   <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                    {dispensedTusdc} tUSDC
+                    {receipt.newBalances
+                      ? `${formatGroupedDecimal(formatAssetAmount(receipt.newBalances.tUSDC, 'tUSDC', 2))} tUSDC`
+                      : `${dispensedTusdc} tUSDC`}
                   </div>
                 </div>
               </div>
@@ -475,23 +695,38 @@ export function FaucetClient(): React.ReactElement {
                     </button>
                   </dd>
                 </div>
-                {receipt.response.height_hint !== undefined && (
+                {receipt.blockHeight !== null ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-ink-secondary">Confirmed Block</dt>
+                    <dd className="font-mono tabular-nums text-ink-primary">
+                      #{receipt.blockHeight.toLocaleString()}
+                    </dd>
+                  </div>
+                ) : receipt.response.height_hint !== undefined ? (
                   <div className="flex items-center justify-between gap-2">
                     <dt className="text-ink-secondary">Target Height</dt>
                     <dd className="font-mono tabular-nums text-ink-primary">
                       #{receipt.response.height_hint.toLocaleString()}
                     </dd>
                   </div>
-                )}
+                ) : null}
               </dl>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <Link
-                  href={`/explorer/tx/${encodeURIComponent(receipt.response.tx_id)}`}
+                  href={`/explorer/address/${encodeURIComponent(receipt.recipient)}`}
                   prefetch={false}
                   className="inline-flex items-center gap-1.5 rounded-sm bg-brand-primary px-4 py-2 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
                 >
-                  <span>View Proof in Explorer</span>
+                  <span>View in Explorer</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+                <Link
+                  href={`/explorer/tx/${encodeURIComponent(receipt.response.tx_id)}`}
+                  prefetch={false}
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-void px-4 py-2 font-mono text-xs font-medium text-ink-primary transition-colors duration-150 hover:border-brand-primary/60"
+                >
+                  <span>View Proof</span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
                 <Link
@@ -534,7 +769,7 @@ export function FaucetClient(): React.ReactElement {
                 className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2.5 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-50"
               >
                 <RefreshCw
-                  className={`h-3 w-3 ${infoLoading ? 'animate-spin' : ''}`}
+                  className={`h-3 w-3 ${infoLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
                   aria-hidden="true"
                 />
                 <span>Refresh</span>

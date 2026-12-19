@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Loader2,
   Send,
 } from 'lucide-react';
 import {
@@ -29,12 +30,16 @@ import {
   safeParseBigInt,
 } from './walletHelpers';
 
+type TransferPhase = 'submitted' | 'confirming' | 'confirmed' | 'unknown';
+
 interface TransferReceipt {
   readonly response: SubmitTxResponse;
   readonly to: string;
   readonly asset: TestnetAsset;
   readonly amountDisplay: string;
   readonly totalElapsedMs: number;
+  readonly phase: TransferPhase;
+  readonly blockHeight: number | null;
 }
 
 interface WalletSendFormProps {
@@ -44,7 +49,7 @@ interface WalletSendFormProps {
 export function WalletSendForm({
   onTransferSubmitted,
 }: WalletSendFormProps): React.ReactElement {
-  const { account, balances, isLoading, signAndSendTransfer } = useZekko();
+  const { account, balances, isLoading, signAndSendTransfer, trackTx } = useZekko();
   const { markOnboardingStep } = useAppShell();
 
   const [recipient, setRecipient] = useState<string>('');
@@ -53,6 +58,13 @@ export function WalletSendForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null);
   const [copiedTxId, setCopiedTxId] = useState<boolean>(false);
+  const receiptRunRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      receiptRunRef.current += 1;
+    };
+  }, []);
 
   const tzkoBalance = safeParseBigInt(balances.tZKO);
   const activeAssetBalance = safeParseBigInt(balances[asset]);
@@ -132,6 +144,7 @@ export function WalletSendForm({
         return;
       }
 
+      const runId = ++receiptRunRef.current;
       try {
         const start = performance.now();
         const response = await signAndSendTransfer({
@@ -150,10 +163,30 @@ export function WalletSendForm({
             formatAssetAmount(parsedUnits, asset)
           ),
           totalElapsedMs,
+          phase: 'confirming',
+          blockHeight: null,
         });
         setAmountInput('');
         markOnboardingStep('transfer');
         onTransferSubmitted();
+
+        void trackTx(response.tx_id, 'transfer').then((outcome) => {
+          if (receiptRunRef.current !== runId) return;
+          if (outcome.status === 'confirmed') {
+            setReceipt((prev) =>
+              prev && prev.response.tx_id === response.tx_id
+                ? { ...prev, phase: 'confirmed', blockHeight: outcome.blockHeight }
+                : prev
+            );
+            onTransferSubmitted();
+          } else {
+            setReceipt((prev) =>
+              prev && prev.response.tx_id === response.tx_id
+                ? { ...prev, phase: 'unknown' }
+                : prev
+            );
+          }
+        });
       } catch (err) {
         setSubmitError(
           err instanceof Error ? err.message : 'Failed to sign and submit transfer.'
@@ -170,6 +203,7 @@ export function WalletSendForm({
       feeDisplay,
       trimmedRecipient,
       signAndSendTransfer,
+      trackTx,
       markOnboardingStep,
       onTransferSubmitted,
     ]
@@ -348,20 +382,52 @@ export function WalletSendForm({
         <div
           role="status"
           aria-live="polite"
-          className="mt-5 rounded-md border border-semantic-ok/50 bg-semantic-ok-subtle p-4"
+          className={`mt-5 rounded-md border p-4 ${
+            receipt.phase === 'confirmed'
+              ? 'border-semantic-ok/50 bg-semantic-ok-subtle'
+              : 'border-brand-signal/50 bg-brand-signal-subtle'
+          }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2
-                className="h-4 w-4 shrink-0 text-semantic-ok"
-                aria-hidden="true"
-              />
+              {receipt.phase === 'confirmed' ? (
+                <CheckCircle2
+                  className="h-4 w-4 shrink-0 text-semantic-ok"
+                  aria-hidden="true"
+                />
+              ) : receipt.phase === 'unknown' ? (
+                <AlertCircle
+                  className="h-4 w-4 shrink-0 text-brand-signal"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Loader2
+                  className="h-4 w-4 shrink-0 animate-spin text-brand-signal motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              )}
               <span className="font-display text-sm font-semibold text-ink-primary">
-                Transfer Submitted ({receipt.amountDisplay} {receipt.asset})
+                {receipt.phase === 'confirmed'
+                  ? `Transfer Confirmed (${receipt.amountDisplay} ${receipt.asset})`
+                  : receipt.phase === 'unknown'
+                    ? `Transfer Submitted — Status Unknown (${receipt.amountDisplay} ${receipt.asset})`
+                    : `Confirming Transfer… (${receipt.amountDisplay} ${receipt.asset})`}
               </span>
             </div>
-            <span className="rounded-xs border border-semantic-ok/40 bg-void px-2 py-0.5 font-mono text-xs tabular-nums text-semantic-ok">
-              {receipt.totalElapsedMs} ms sign + submit
+            <span
+              className={`rounded-xs border bg-void px-2 py-0.5 font-mono text-xs tabular-nums ${
+                receipt.phase === 'confirmed'
+                  ? 'border-semantic-ok/40 text-semantic-ok'
+                  : 'border-brand-signal/40 text-brand-signal'
+              }`}
+            >
+              {receipt.phase === 'confirmed'
+                ? receipt.blockHeight !== null
+                  ? `Block #${receipt.blockHeight}`
+                  : 'Confirmed'
+                : receipt.phase === 'unknown'
+                  ? 'Timed out'
+                  : `${receipt.totalElapsedMs} ms sign + submit`}
             </span>
           </div>
 

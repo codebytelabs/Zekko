@@ -172,3 +172,39 @@ jobs:
         run: cargo fuzz run fuzz_mldsa_verify --manifest-path fuzz/Cargo.toml -- -max_total_time=60
       - name: Fuzz ledger apply (60s)
         run: cargo fuzz run fuzz_ledger_apply --manifest-path fuzz/Cargo.toml -- -max_total_time=60
+
+  qa:
+    name: QA E2E & API contract (Playwright, zero-skip)
+    runs-on: ubuntu-latest
+    needs: [testnet-node, ts-sdk-and-extension]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build zekko-testnet-node (release)
+        run: cargo build -p zekko-testnet-node --release --locked
+      - name: Install & build @zekko/design-tokens, @zekko/provider, apps/web
+        env:
+          NEXT_PUBLIC_ZEKKO_RPC_URL: http://127.0.0.1:26657
+          NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
+        run: |
+          npm --prefix packages/design-tokens ci && npm --prefix packages/design-tokens run build
+          npm --prefix packages/zekko-provider ci && npm --prefix packages/zekko-provider run build
+          npm --prefix apps/web ci && npm --prefix apps/web run typecheck && npm --prefix apps/web run build
+      - name: Run local QA suite (cooldown=0 & cooldown=600, system Chrome)
+        env:
+          SKIP_BUILD: "1"
+          SKIP_RUST: "1"
+          SKIP_UNIT: "1"
+          PLAYWRIGHT_CHROME_CHANNEL: chrome
+        run: ./scripts/qa/run-local.sh
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 14

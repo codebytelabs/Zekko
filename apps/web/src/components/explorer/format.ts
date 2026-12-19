@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import {
+  ZekkoRpcError,
   formatAssetAmount,
   isValidZkAddress,
+  type AddressSummary,
   type TestnetAsset,
+  type TxRecord,
 } from '@zekko/provider';
 
 const KNOWN_ASSETS = new Set<string>(['tZKO', 'tUSDC', 'tWBTC']);
@@ -57,6 +60,14 @@ export function detectSearchTarget(rawInput: string): SearchDetection {
         value: normalized,
         href: `/explorer/address/${encodeURIComponent(normalized)}`,
         label: `Address ${formatHash(normalized, 8, 6)}`,
+      };
+    }
+    const hasLower = /[a-z]/.test(trimmed);
+    const hasUpper = /[A-Z]/.test(trimmed);
+    if (hasLower && hasUpper) {
+      return {
+        kind: 'invalid',
+        message: 'Mixed-case Bech32m addresses are invalid. Use all lowercase or all uppercase zk1... format.',
       };
     }
     return {
@@ -230,4 +241,89 @@ export async function computePublicKeyFingerprint(
 /** Check whether an identifier represents a clickable zk1... account address. */
 export function isLinkableAddress(addr: string): boolean {
   return addr.trim().toLowerCase().startsWith('zk1') && addr.trim().length > 10;
+}
+
+/** Check whether a decimal integer base-unit string represents zero. */
+export function isZeroBaseUnits(value: string | undefined): boolean {
+  if (value === undefined) return true;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return true;
+  try {
+    return BigInt(trimmed) === 0n;
+  } catch {
+    return false;
+  }
+}
+
+/** Return true when an error represents an HTTP 404 Not Found response from the RPC node. */
+export function isHttpNotFoundError(err: unknown): boolean {
+  if (err instanceof ZekkoRpcError) {
+    return err.status === 404;
+  }
+  if (typeof err === 'object' && err !== null && 'status' in err) {
+    const status = (err as { status?: unknown }).status;
+    if (status === 404) return true;
+  }
+  return false;
+}
+
+/** Structural extension matching the frozen F01/F02/F03 address contract. */
+export type AddressSummaryWithPending = AddressSummary & {
+  pending_txs?: TxRecord[];
+  pending_count?: number;
+};
+
+/** Extract pending transactions for an address, deduplicated against confirmed txs. */
+export function getAddressPendingTxs(summary: AddressSummary): TxRecord[] {
+  const extended = summary as AddressSummaryWithPending;
+  const rawPending = Array.isArray(extended.pending_txs) ? extended.pending_txs : [];
+  const confirmedIds = new Set(summary.txs.map((tx) => tx.tx_id.toLowerCase()));
+  const seen = new Set<string>();
+  const unique: TxRecord[] = [];
+  for (const tx of rawPending) {
+    const id = tx.tx_id.toLowerCase();
+    if (confirmedIds.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    unique.push({ ...tx, status: 'pending' });
+  }
+  return unique.sort((a, b) => b.timestamp_unix - a.timestamp_unix);
+}
+
+/**
+ * Merge and sort transactions for the explorer home feed:
+ * - Deduplicates by `tx_id`, preferring `confirmed` over `pending`
+ * - Places `pending` rows first (newest timestamp first)
+ * - Places `confirmed` rows next (highest block height, then newest timestamp)
+ */
+export function mergeLatestTxs(txs: readonly TxRecord[], limit: number): TxRecord[] {
+  const byId = new Map<string, TxRecord>();
+  for (const tx of txs) {
+    const id = tx.tx_id.toLowerCase();
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, tx);
+      continue;
+    }
+    const existingConfirmed = existing.status.toLowerCase() === 'confirmed';
+    const nextConfirmed = tx.status.toLowerCase() === 'confirmed';
+    if (nextConfirmed && !existingConfirmed) {
+      byId.set(id, tx);
+    } else if (nextConfirmed === existingConfirmed && tx.timestamp_unix >= existing.timestamp_unix) {
+      byId.set(id, tx);
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => {
+      const aPending = a.status.toLowerCase() !== 'confirmed';
+      const bPending = b.status.toLowerCase() !== 'confirmed';
+      if (aPending !== bPending) return aPending ? -1 : 1;
+      if (!aPending && !bPending) {
+        const aHeight = a.block_height ?? -1;
+        const bHeight = b.block_height ?? -1;
+        if (aHeight !== bHeight) return bHeight - aHeight;
+      }
+      return b.timestamp_unix - a.timestamp_unix;
+    })
+    .slice(0, limit);
 }

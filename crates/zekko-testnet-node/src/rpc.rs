@@ -2,13 +2,16 @@
 //! HTTP REST, JSON-RPC 2.0, Prometheus telemetry, and WebSocket server for `zekko-testnet-node`.
 //!
 //! Enforces a 256 KiB request body limit, explicit CORS origin allowlisting via
-//! `ZEKKO_CORS_ORIGINS`, per-IP + per-address faucet rate limiting, and zero
-//! transmission or acceptance of private keys.
+//! `ZEKKO_CORS_ORIGINS`, proxy-hop-aware client IP extraction via
+//! `ZEKKO_TRUST_PROXY_HOPS`, per-address cooldown + per-IP hourly faucet quotas,
+//! and zero transmission or acceptance of private keys.
 
 use crate::amm::{
     self, PoolView, PoolsResponse, SubmitSwapResponse, SwapQuoteQuery, SwapQuoteResponse,
 };
-use crate::faucet::{FaucetDripResponse, FaucetError, FaucetRequest, FaucetService};
+use crate::faucet::{
+    FaucetDripResponse, FaucetError, FaucetRequest, FaucetService, RateLimitScope,
+};
 use crate::state::{BlockDetail, BlocksPage, ChainInfo, NodeError, NodeState, TxsPage, WsEvent};
 use crate::tx::{TxRecord, CHAIN_ID};
 use axum::async_trait;
@@ -34,14 +37,32 @@ use zekko_types::HybridEnvelope;
 /// Maximum allowed HTTP request body size (`256 KiB`).
 pub const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
 
+/// Environment variable specifying how many trusted reverse proxies sit in front of the node.
+///
+/// The client IP is extracted as the entry `ZEKKO_TRUST_PROXY_HOPS` positions from the **right**
+/// of `X-Forwarded-For` (rightmost = appended by the nearest trusted proxy). Setting `0`
+/// disables `X-Forwarded-For` parsing and uses only the TCP peer IP (`ConnectInfo`).
+pub const ENV_TRUST_PROXY_HOPS: &str = "ZEKKO_TRUST_PROXY_HOPS";
+
+/// Default number of trusted reverse proxy hops (`1`, e.g. Railway / Fly edge).
+pub const DEFAULT_TRUST_PROXY_HOPS: u8 = 1;
+
 /// Default CORS allowlist when `ZEKKO_CORS_ORIGINS` is unset.
 const DEFAULT_CORS_ORIGINS: &str = "http://localhost:3000,http://127.0.0.1:3000";
 
-/// Shared router state combining the persistent ledger and rate-limited faucet.
+/// Shared router state combining the persistent ledger, rate-limited faucet, and proxy config.
 #[derive(Clone)]
 struct AppState {
     node: NodeState,
     faucet: Arc<FaucetService>,
+    trust_proxy_hops: u8,
+}
+
+fn parse_trust_proxy_hops_env() -> u8 {
+    std::env::var(ENV_TRUST_PROXY_HOPS)
+        .ok()
+        .and_then(|v| v.trim().parse::<u8>().ok())
+        .unwrap_or(DEFAULT_TRUST_PROXY_HOPS)
 }
 
 /// Build the Axum [`Router`] wired to `state` with security layers applied.
@@ -56,7 +77,12 @@ pub fn build_router(state: NodeState) -> Router {
 
 /// Build the Axum [`Router`] with an explicit comma-separated CORS origin string.
 pub fn build_router_with_cors(state: NodeState, cors_origins: &str) -> Router {
-    build_router_inner(state, cors_origins, FaucetService::from_env())
+    build_router_inner(
+        state,
+        cors_origins,
+        FaucetService::from_env(),
+        parse_trust_proxy_hops_env(),
+    )
 }
 
 /// Build the Axum [`Router`] with explicit CORS origins and a custom faucet cooldown (for tests).
@@ -69,14 +95,37 @@ pub fn build_router_with_faucet_cooldown(
         state,
         cors_origins,
         FaucetService::new(faucet_cooldown_secs),
+        DEFAULT_TRUST_PROXY_HOPS,
     )
 }
 
-fn build_router_inner(state: NodeState, cors_origins: &str, faucet: FaucetService) -> Router {
+/// Build the Axum [`Router`] with explicit CORS origins, faucet limits, and trusted proxy hops.
+pub fn build_router_with_limits(
+    state: NodeState,
+    cors_origins: &str,
+    faucet_cooldown_secs: u64,
+    faucet_ip_max_per_hour: usize,
+    trust_proxy_hops: u8,
+) -> Router {
+    build_router_inner(
+        state,
+        cors_origins,
+        FaucetService::with_limits(faucet_cooldown_secs, faucet_ip_max_per_hour),
+        trust_proxy_hops,
+    )
+}
+
+fn build_router_inner(
+    state: NodeState,
+    cors_origins: &str,
+    faucet: FaucetService,
+    trust_proxy_hops: u8,
+) -> Router {
     let cors = build_cors_layer(cors_origins);
     let app_state = AppState {
         node: state,
         faucet: Arc::new(faucet),
+        trust_proxy_hops,
     };
 
     Router::new()
@@ -128,38 +177,55 @@ fn build_cors_layer(raw_origins: &str) -> CorsLayer {
 }
 
 // ---------------------------------------------------------------------------
-// Safe Client IP Extraction (never 500s when ConnectInfo is absent in tests)
+// Proxy-Hop-Aware Client IP Extraction (never trusts leftmost XFF or X-Real-IP)
 // ---------------------------------------------------------------------------
 
 struct ClientIp(String);
 
+fn extract_trusted_client_ip(
+    headers: &HeaderMap,
+    peer_addr: Option<SocketAddr>,
+    trust_proxy_hops: u8,
+) -> String {
+    if trust_proxy_hops > 0 {
+        let entries: Vec<&str> = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|s| s.split(','))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let hops = usize::from(trust_proxy_hops);
+        if entries.len() >= hops {
+            if let Some(ip) = entries.get(entries.len() - hops) {
+                return (*ip).to_owned();
+            }
+        }
+    }
+    if let Some(addr) = peer_addr {
+        return addr.ip().to_string();
+    }
+    "local".to_owned()
+}
+
 #[async_trait]
-impl<S> FromRequestParts<S> for ClientIp
-where
-    S: Send + Sync,
-{
+impl FromRequestParts<AppState> for ClientIp {
     type Rejection = Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        if let Some(xff) = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-        {
-            if let Some(first) = xff.split(',').map(str::trim).find(|s| !s.is_empty()) {
-                return Ok(Self(first.to_owned()));
-            }
-        }
-        if let Some(xri) = parts.headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
-            let trimmed = xri.trim();
-            if !trimmed.is_empty() {
-                return Ok(Self(trimmed.to_owned()));
-            }
-        }
-        if let Some(ConnectInfo(addr)) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
-            return Ok(Self(addr.ip().to_string()));
-        }
-        Ok(Self("local".to_owned()))
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let peer_addr = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0);
+        Ok(Self(extract_trusted_client_ip(
+            &parts.headers,
+            peer_addr,
+            state.trust_proxy_hops,
+        )))
     }
 }
 
@@ -197,7 +263,9 @@ pub struct NodeMetrics {
     pub total_txs: u64,
     /// Total confirmed PQ-verified transactions.
     pub pq_verified_txs: u64,
-    /// Rolling average block time in milliseconds.
+    /// Rolling average interval in milliseconds across all sealed blocks, including
+    /// idle heartbeat blocks emitted every `ZEKKO_HEARTBEAT_SECS` (default `30s`).
+    /// Non-empty mempools still seal within `2s`.
     pub avg_block_time_ms: u64,
     /// Cumulative ZKO issued in `zek` (decimal string).
     pub total_issued_zek: String,
@@ -272,6 +340,7 @@ struct ApiErrorBody {
 struct FaucetRateLimitBody {
     error: String,
     retry_after_secs: u64,
+    scope: &'static str,
 }
 
 struct ApiError(NodeError);
@@ -315,10 +384,22 @@ impl From<FaucetError> for FaucetApiError {
 impl IntoResponse for FaucetApiError {
     fn into_response(self) -> Response {
         match self.0 {
-            FaucetError::RateLimited { retry_after_secs } => {
+            FaucetError::RateLimited {
+                retry_after_secs,
+                scope,
+            } => {
+                let error = match scope {
+                    RateLimitScope::Address => {
+                        format!("faucet address cooldown active; retry in {retry_after_secs}s")
+                    }
+                    RateLimitScope::Ip => {
+                        format!("faucet IP hourly quota exceeded; retry in {retry_after_secs}s")
+                    }
+                };
                 let body = FaucetRateLimitBody {
-                    error: format!("faucet rate limit exceeded; retry in {retry_after_secs}s"),
+                    error,
                     retry_after_secs,
+                    scope: scope.as_str(),
                 };
                 let mut resp = (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
                 if let Ok(val) = HeaderValue::from_str(&retry_after_secs.to_string()) {
@@ -786,10 +867,23 @@ fn node_err_to_rpc(err: NodeError) -> RpcFailure {
 
 fn faucet_err_to_rpc(err: FaucetError) -> RpcFailure {
     match err {
-        FaucetError::RateLimited { retry_after_secs } => RpcFailure::with_data(
+        FaucetError::RateLimited {
+            retry_after_secs,
+            scope,
+        } => RpcFailure::with_data(
             -32029,
-            format!("faucet rate limit exceeded; retry in {retry_after_secs}s"),
-            json!({ "retry_after_secs": retry_after_secs }),
+            match scope {
+                RateLimitScope::Address => {
+                    format!("faucet address cooldown active; retry in {retry_after_secs}s")
+                }
+                RateLimitScope::Ip => {
+                    format!("faucet IP hourly quota exceeded; retry in {retry_after_secs}s")
+                }
+            },
+            json!({
+                "retry_after_secs": retry_after_secs,
+                "scope": scope.as_str(),
+            }),
         ),
         FaucetError::InvalidAddress { .. } => RpcFailure::new(-32602, err.to_string()),
         FaucetError::Signing(_) => RpcFailure::new(-32603, err.to_string()),

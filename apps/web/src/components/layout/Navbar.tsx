@@ -4,7 +4,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, Moon, Sun, Wallet, X } from 'lucide-react';
+import { Loader2, Menu, Moon, Sun, Wallet, X } from 'lucide-react';
 import {
   formatAssetAmount,
   shortenZkAddress,
@@ -32,8 +32,16 @@ const NAV_ROUTES: readonly NavRoute[] = [
 export function Navbar(): React.ReactElement {
   const pathname = usePathname();
   const { theme, toggleTheme, openWalletDrawer } = useAppShell();
-  const { account, balances } = useZekko();
+  const { account, balances, pendingTxs, lastConfirmed } = useZekko();
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+
+  const pendingCount = pendingTxs.length;
+  const liveAnnouncement =
+    pendingCount > 0
+      ? `${pendingCount} transaction${pendingCount === 1 ? '' : 's'} confirming on testnet.`
+      : lastConfirmed
+        ? `Transaction confirmed${lastConfirmed.blockHeight !== null ? ` in block #${lastConfirmed.blockHeight}` : ''}. Balance is now ${formatAssetAmount(balances.tZKO, 'tZKO', 4)} tZKO.`
+        : '';
 
   const lockupSrc =
     theme === 'light' ? '/zekko-lockup-light.svg' : '/zekko-lockup-dark.svg';
@@ -107,18 +115,34 @@ export function Navbar(): React.ReactElement {
             onClick={openWalletDrawer}
             className="inline-flex h-9 items-center gap-2 rounded-sm bg-brand-primary px-3 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
           >
-            <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {pendingCount > 0 ? (
+              <Loader2
+                data-testid="pending-indicator"
+                className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                aria-label={`${pendingCount} pending transaction${pendingCount === 1 ? '' : 's'}`}
+              />
+            ) : (
+              <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
             {account ? (
               <span className="tabular-nums">
                 {shortenZkAddress(account.address, 6, 4)}{' '}
                 <span className="hidden md:inline">
-                  ({formatAssetAmount(balances.tZKO, 'tZKO', 2)} tZKO)
+                  (
+                  <span data-testid="nav-balance-tzko">
+                    {formatAssetAmount(balances.tZKO, 'tZKO', 2)} tZKO
+                  </span>
+                  )
                 </span>
               </span>
             ) : (
               <span>Connect Wallet</span>
             )}
           </button>
+
+          <span className="sr-only" role="status" aria-live="polite">
+            {liveAnnouncement}
+          </span>
 
           <button
             type="button"

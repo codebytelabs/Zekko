@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   LogOut,
   RefreshCw,
@@ -49,6 +50,8 @@ export function WalletClient(): React.ReactElement {
     hasWebVault,
     balances,
     nonce,
+    pendingTxs,
+    lastConfirmed,
     isLoading,
     rpcReady,
     lockWallet,
@@ -79,6 +82,12 @@ export function WalletClient(): React.ReactElement {
     if (!rpcReady || !accountAddress) return;
     void refreshBalances();
   }, [rpcReady, accountAddress, refreshBalances]);
+
+  const lastConfirmedTxId = lastConfirmed?.txId ?? null;
+  useEffect(() => {
+    if (!lastConfirmedTxId) return;
+    setActivityTick((prev) => prev + 1);
+  }, [lastConfirmedTxId]);
 
   const handleSeedCreated = useCallback(
     (seedHex: string, address: string, scheme: TestnetHybridScheme): void => {
@@ -385,7 +394,7 @@ export function WalletClient(): React.ReactElement {
                   className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-raised px-3 py-2 font-mono text-xs text-ink-primary hover:border-brand-primary/60 disabled:opacity-50"
                 >
                   <RefreshCw
-                    className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+                    className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
                     aria-hidden="true"
                   />
                   <span>Refresh</span>
@@ -421,6 +430,59 @@ export function WalletClient(): React.ReactElement {
               </div>
             </div>
 
+            {pendingTxs.length > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-brand-signal/50 bg-brand-signal-subtle px-3.5 py-2.5 text-xs text-brand-signal"
+              >
+                <div className="flex items-center gap-2">
+                  <Loader2
+                    className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Confirming {pendingTxs.length} pending transaction
+                    {pendingTxs.length === 1 ? '' : 's'}… Balances update automatically once sealed.
+                  </span>
+                </div>
+                {pendingTxs[0] && (
+                  <Link
+                    href={`/explorer/tx/${encodeURIComponent(pendingTxs[0].txId)}`}
+                    prefetch={false}
+                    className="inline-flex items-center gap-1 font-mono font-medium underline hover:text-ink-primary"
+                  >
+                    <span>View tx</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+            )}
+
+            {pendingTxs.length === 0 && lastConfirmed && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-semantic-ok/40 bg-semantic-ok-subtle px-3.5 py-2 text-xs text-semantic-ok"
+              >
+                <span>
+                  Transaction confirmed
+                  {lastConfirmed.blockHeight !== null
+                    ? ` in block #${lastConfirmed.blockHeight.toLocaleString()}`
+                    : ''}
+                  . Portfolio balances refreshed.
+                </span>
+                <Link
+                  href={`/explorer/tx/${encodeURIComponent(lastConfirmed.txId)}`}
+                  prefetch={false}
+                  className="inline-flex items-center gap-1 font-mono font-medium underline hover:text-ink-primary"
+                >
+                  <span>View proof</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              </div>
+            )}
+
             {backupNotice && (
               <p
                 role="status"
@@ -453,7 +515,14 @@ export function WalletClient(): React.ReactElement {
                         {assetMeta.name}
                       </span>
                     </div>
-                    <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-ink-primary">
+                    <p
+                      data-testid={
+                        assetMeta.symbol === 'tZKO'
+                          ? 'wallet-balance-tzko'
+                          : undefined
+                      }
+                      className="mt-2 font-mono text-2xl font-semibold tabular-nums text-ink-primary"
+                    >
                       {formatted}
                     </p>
                   </div>

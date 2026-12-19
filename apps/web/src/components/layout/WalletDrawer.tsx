@@ -8,6 +8,7 @@ import {
   Copy,
   Droplets,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   RefreshCw,
@@ -63,6 +64,8 @@ export function WalletDrawer(): React.ReactElement | null {
     isLocked,
     balances,
     nonce,
+    pendingTxs,
+    lastConfirmed,
     isLoading,
     error,
     clearError,
@@ -308,17 +311,53 @@ export function WalletDrawer(): React.ReactElement | null {
                     className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-50"
                   >
                     <RefreshCw
-                      className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`}
+                      className={`h-3 w-3 ${isLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
                       aria-hidden="true"
                     />
                     <span>Refresh</span>
                   </button>
                 </div>
 
+                {pendingTxs.length > 0 && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mt-3 flex items-center gap-2 rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-2.5 py-1.5 font-mono text-xs text-brand-signal"
+                  >
+                    <Loader2
+                      className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Confirming {pendingTxs.length} pending transaction
+                      {pendingTxs.length === 1 ? '' : 's'}…
+                    </span>
+                  </div>
+                )}
+
+                {pendingTxs.length === 0 && lastConfirmed && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mt-3 flex items-center gap-2 rounded-xs border border-semantic-ok/40 bg-semantic-ok-subtle px-2.5 py-1.5 font-mono text-xs text-semantic-ok"
+                  >
+                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      Confirmed
+                      {lastConfirmed.blockHeight !== null
+                        ? ` in block #${lastConfirmed.blockHeight.toLocaleString()}`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+
                 <dl className="mt-3 space-y-2.5">
                   <div className="flex items-center justify-between border-b border-hairline pb-2">
                     <dt className="font-mono text-xs text-ink-secondary">tZKO</dt>
-                    <dd className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
+                    <dd
+                      data-testid="drawer-balance-tzko"
+                      className="font-mono text-sm font-semibold tabular-nums text-ink-primary"
+                    >
                       {formatAssetAmount(balances.tZKO, 'tZKO', 4)} tZKO
                     </dd>
                   </div>

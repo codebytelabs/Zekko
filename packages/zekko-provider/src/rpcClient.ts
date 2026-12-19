@@ -13,6 +13,7 @@ import {
   type HealthResponse,
   type HybridEnvelope,
   type NodeMetrics,
+  type RateLimitScope,
   type RpcPingResult,
   type RpcPreset,
   type SubmitTxResponse,
@@ -91,18 +92,22 @@ export const DEFAULT_RPC_PRESETS: readonly RpcPreset[] = [
 export class ZekkoRpcError extends Error {
   readonly status: number;
   readonly retryAfterSecs?: number;
+  readonly scope?: RateLimitScope;
   readonly code?: number;
 
   constructor(
     message: string,
     status: number,
-    options?: { retryAfterSecs?: number; code?: number }
+    options?: { retryAfterSecs?: number; code?: number; scope?: RateLimitScope }
   ) {
     super(message);
     this.name = 'ZekkoRpcError';
     this.status = status;
     if (options?.retryAfterSecs !== undefined) {
       this.retryAfterSecs = options.retryAfterSecs;
+    }
+    if (options?.scope !== undefined) {
+      this.scope = options.scope;
     }
     if (options?.code !== undefined) {
       this.code = options.code;
@@ -131,6 +136,7 @@ interface RawErrorPayload {
   error?: string;
   message?: string;
   retry_after_secs?: number;
+  scope?: string;
 }
 
 interface JsonRpcResponseEnvelope<T> {
@@ -247,17 +253,25 @@ export class ZekkoRpcClient {
           (text.length > 0 ? text : `HTTP ${response.status} ${response.statusText}`);
 
         const retryAfterHeader = response.headers?.get?.('retry-after');
-        const parsedHeaderRetry =
-          retryAfterHeader !== null && retryAfterHeader !== undefined && /^\d+$/.test(retryAfterHeader)
-            ? Number.parseInt(retryAfterHeader, 10)
+        const trimmedRetryHeader =
+          typeof retryAfterHeader === 'string' ? retryAfterHeader.trim() : '';
+        const parsedHeaderRetry = /^\d+$/.test(trimmedRetryHeader)
+          ? Number.parseInt(trimmedRetryHeader, 10)
+          : undefined;
+        const bodyRetry =
+          typeof errBody?.retry_after_secs === 'number' &&
+          Number.isFinite(errBody.retry_after_secs) &&
+          errBody.retry_after_secs >= 0
+            ? Math.ceil(errBody.retry_after_secs)
             : undefined;
-        const retryAfterSecs = errBody?.retry_after_secs ?? parsedHeaderRetry;
+        const retryAfterSecs = bodyRetry ?? parsedHeaderRetry;
 
-        throw new ZekkoRpcError(
-          message,
-          response.status,
-          retryAfterSecs !== undefined ? { retryAfterSecs } : undefined
-        );
+        const scope: RateLimitScope | undefined =
+          errBody?.scope === 'address' || errBody?.scope === 'ip' ? errBody.scope : undefined;
+        throw new ZekkoRpcError(message, response.status, {
+          ...(retryAfterSecs !== undefined ? { retryAfterSecs } : {}),
+          ...(scope !== undefined ? { scope } : {}),
+        });
       }
 
       if (parsed === null) {
