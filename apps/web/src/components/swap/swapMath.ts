@@ -11,6 +11,8 @@ import {
 } from '@zekko/provider';
 
 export type SupportedPoolId = 'tZKO-tUSDC' | 'tZKO-tWBTC';
+export type PoolTier = 'default' | 'experimental';
+export type SwapSide = 'buy' | 'sell';
 
 export interface PoolPairConfig {
   readonly poolId: SupportedPoolId;
@@ -18,6 +20,9 @@ export interface PoolPairConfig {
   readonly tokenA: TestnetAsset;
   readonly tokenB: TestnetAsset;
   readonly description: string;
+  readonly tier: PoolTier;
+  readonly badgeLabel?: string;
+  readonly assetNote?: string;
 }
 
 export const SUPPORTED_POOLS: readonly PoolPairConfig[] = [
@@ -26,14 +31,18 @@ export const SUPPORTED_POOLS: readonly PoolPairConfig[] = [
     label: 'tZKO / tUSDC',
     tokenA: 'tZKO',
     tokenB: 'tUSDC',
-    description: 'Primary testnet stablecoin pair',
+    description: 'Default testnet stablecoin pair',
+    tier: 'default',
   },
   {
     poolId: 'tZKO-tWBTC',
     label: 'tZKO / tWBTC',
     tokenA: 'tZKO',
     tokenB: 'tWBTC',
-    description: 'Testnet wrapped Bitcoin pair',
+    description: 'Experimental testnet wrapped Bitcoin pair',
+    tier: 'experimental',
+    badgeLabel: 'Experimental',
+    assetNote: 'Test asset · not BTC-backed',
   },
 ] as const;
 
@@ -72,6 +81,56 @@ export const ASSET_META: Readonly<
 
 export function isTestnetAsset(value: string): value is TestnetAsset {
   return value === 'tZKO' || value === 'tUSDC' || value === 'tWBTC';
+}
+
+export function isSupportedPoolId(value: string): value is SupportedPoolId {
+  return value === 'tZKO-tUSDC' || value === 'tZKO-tWBTC';
+}
+
+/** Normalize an RPC endpoint URL for strict quote key matching. */
+export function normalizeRpcEndpoint(rpcUrl: string): string {
+  return rpcUrl.trim().replace(/\/+$/, '');
+}
+
+export interface SwapQuoteKey {
+  readonly endpoint: string;
+  readonly poolId: SupportedPoolId;
+  readonly side: SwapSide;
+  readonly amountInRaw: string;
+}
+
+export interface ActiveQuoteRecord {
+  readonly key: SwapQuoteKey;
+  readonly source: 'rpc' | 'offline';
+  readonly quote: SwapQuoteResponse;
+}
+
+/** Compare two quote keys field-by-field. */
+export function isSameQuoteKey(a: SwapQuoteKey, b: SwapQuoteKey): boolean {
+  return (
+    a.endpoint === b.endpoint &&
+    a.poolId === b.poolId &&
+    a.side === b.side &&
+    a.amountInRaw === b.amountInRaw
+  );
+}
+
+/** Return true iff `active` is a live RPC quote strictly matching the current trade parameters. */
+export function quoteMatchesKey(
+  active: ActiveQuoteRecord | null,
+  expected: SwapQuoteKey,
+  expectedTokenIn: TestnetAsset,
+  expectedAmountInBase: bigint | null
+): boolean {
+  if (!active || active.source !== 'rpc' || expectedAmountInBase === null || expectedAmountInBase <= 0n) {
+    return false;
+  }
+  return (
+    isSameQuoteKey(active.key, expected) &&
+    active.quote.pool_id === expected.poolId &&
+    active.quote.token_in === expectedTokenIn &&
+    active.quote.amount_in === expectedAmountInBase.toString()
+  );
 }
 
 export function getPoolConfig(poolId: SupportedPoolId): PoolPairConfig {
@@ -114,12 +173,48 @@ export function computeMaxSpendable(
   return balance > ZEKKO_MIN_TX_FEE_ZEK ? balance - ZEKKO_MIN_TX_FEE_ZEK : 0n;
 }
 
-/** Format basis points as percentage string (e.g., `30` -> `0.30%`, `215` -> `2.15%`). */
+/** Format basis points as exact percentage string using integer math (e.g., `30` -> `0.30%`, `215` -> `2.15%`). */
 export function formatBpsPercent(bps: number): string {
-  const clamped = Math.max(0, Math.round(bps));
-  const whole = Math.floor(clamped / 100);
-  const frac = String(clamped % 100).padStart(2, '0');
-  return `${whole}.${frac}%`;
+  if (!Number.isFinite(bps)) return '0.00%';
+  const intBps = BigInt(Math.max(0, Math.round(bps)));
+  const whole = intBps / 100n;
+  const frac = (intBps % 100n).toString().padStart(2, '0');
+  return `${whole.toString()}.${frac}%`;
+}
+
+/**
+ * Format integer pool price impact in basis points without floating-point division.
+ * - Missing/non-finite (`null` / `undefined`) -> `'—'`
+ * - Floored `0` bps (sub-basis-point impact on nonzero input) -> `'Under 0.01%'`
+ * - `1` bps -> `'0.01%'`
+ * - `123` bps -> `'1.23%'`
+ */
+export function formatPriceImpactBps(
+  bps: number | null | undefined
+): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) {
+    return '—';
+  }
+  const floored = Math.floor(bps);
+  if (floored <= 0) {
+    return 'Under 0.01%';
+  }
+  const intBps = BigInt(floored);
+  const whole = intBps / 100n;
+  const frac = (intBps % 100n).toString().padStart(2, '0');
+  return `${whole.toString()}.${frac}%`;
+}
+
+/** Format slippage tolerance basis points as a concise decimal percentage using integer math. */
+export function formatSlippagePercent(bps: number): string {
+  if (!Number.isFinite(bps)) return '0.0%';
+  const intBps = BigInt(Math.max(0, Math.trunc(bps)));
+  const whole = intBps / 100n;
+  const rem = intBps % 100n;
+  if (rem % 10n === 0n) {
+    return `${whole.toString()}.${(rem / 10n).toString()}%`;
+  }
+  return `${whole.toString()}.${rem.toString().padStart(2, '0')}%`;
 }
 
 /** Insert thousands grouping separators into a decimal string without floating-point rounding. */
@@ -290,6 +385,18 @@ export function shortenTxId(txId: string, head = 10, tail = 8): string {
   return `${clean.slice(0, head)}...${clean.slice(-tail)}`;
 }
 
+/** Return true when a swap submission error indicates a stale quote, slippage refusal, or expired intent. */
+export function isStaleQuoteError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes('slippage') ||
+    lower.includes('stale') ||
+    lower.includes('expired') ||
+    lower.includes('quote')
+  );
+}
+
 /** Translate raw RPC, network, or wallet errors into clear actionable user feedback. */
 export function toActionableSwapError(error: unknown, rpcUrl: string): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -304,8 +411,8 @@ export function toActionableSwapError(error: unknown, rpcUrl: string): string {
   ) {
     return `Unable to reach testnet RPC at ${rpcUrl}. Check that the node is online or switch RPC endpoint in the header.`;
   }
-  if (lower.includes('slippage')) {
-    return 'Slippage limit exceeded before execution. Refresh the quote or increase slippage tolerance (1.0% or 2.0%) and retry.';
+  if (lower.includes('slippage') || lower.includes('stale')) {
+    return 'Quote went stale or slippage limit was exceeded before execution. Refresh the quote and review minimum received before signing again.';
   }
   if (lower.includes('insufficient')) {
     return `${raw}. Claim additional test tokens at /faucet or lower your swap amount.`;
@@ -320,7 +427,7 @@ export function toActionableSwapError(error: unknown, rpcUrl: string): string {
     return 'Wallet is locked or disconnected. Open the Wallet Drawer to unlock and sign locally.';
   }
   if (lower.includes('expired')) {
-    return 'Signed swap intent expired before submission. Retry to sign a fresh FIPS 204 intent.';
+    return 'Signed swap intent expired before submission. Refresh the quote to sign a fresh FIPS 204 intent.';
   }
   return raw;
 }

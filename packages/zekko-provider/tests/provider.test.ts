@@ -142,20 +142,20 @@ describe('ZekkoWebVault encryption, AAD binding & WASM HybridEnvelope signing', 
   it('rejects AAD metadata tampering and ciphertext tampering', async () => {
     const storage = createMemoryStorage();
     const vault = new ZekkoWebVault({ storage, iterations: 100_000 });
-    const account = await vault.createWallet('vault-secret-1');
+    const account = await vault.createWallet('vault-secret-15');
     vault.lock();
 
     const originalRaw = storage.getItem(WEB_VAULT_STORAGE_KEY) as string;
     const tamperedAad = JSON.parse(originalRaw) as StoredWebVault;
     tamperedAad.address = keyIdHexToZkAddress('ff'.repeat(32));
     storage.setItem(WEB_VAULT_STORAGE_KEY, JSON.stringify(tamperedAad));
-    await expect(vault.unlock('vault-secret-1')).rejects.toBeInstanceOf(VaultDecryptError);
+    await expect(vault.unlock('vault-secret-15')).rejects.toBeInstanceOf(VaultDecryptError);
 
     const tamperedCipher = JSON.parse(originalRaw) as StoredWebVault;
     const firstByte = tamperedCipher.encrypted.ciphertext[0] ?? 0;
     tamperedCipher.encrypted.ciphertext[0] = firstByte ^ 0xff;
     storage.setItem(WEB_VAULT_STORAGE_KEY, JSON.stringify(tamperedCipher));
-    await expect(vault.unlock('vault-secret-1')).rejects.toBeInstanceOf(VaultDecryptError);
+    await expect(vault.unlock('vault-secret-15')).rejects.toBeInstanceOf(VaultDecryptError);
 
     // Restore valid vault and verify backup roundtrip without exposing private keys
     storage.setItem(WEB_VAULT_STORAGE_KEY, originalRaw);
@@ -167,7 +167,7 @@ describe('ZekkoWebVault encryption, AAD binding & WASM HybridEnvelope signing', 
       storage: createMemoryStorage(),
       iterations: 100_000,
     });
-    const imported = await freshVault.importEncryptedBackup(backupJson, 'vault-secret-1');
+    const imported = await freshVault.importEncryptedBackup(backupJson, 'vault-secret-15');
     expect(imported.address).toBe(account.address);
   }, 30_000);
 
@@ -177,8 +177,8 @@ describe('ZekkoWebVault encryption, AAD binding & WASM HybridEnvelope signing', 
     const vaultA = new ZekkoWebVault({ storage: createMemoryStorage(), iterations: 100_000 });
     const vaultB = new ZekkoWebVault({ storage: createMemoryStorage(), iterations: 100_000 });
 
-    const acctA = await vaultA.importSeedHex(seedHex, 'pw-a', 'hybrid-secp256k1-mldsa65');
-    const acctB = await vaultB.importSeedHex(seedHex, 'pw-b', 'hybrid-secp256k1-mldsa65');
+    const acctA = await vaultA.importSeedHex(seedHex, 'passphrase-seed-a', 'hybrid-secp256k1-mldsa65');
+    const acctB = await vaultB.importSeedHex(seedHex, 'passphrase-seed-b', 'hybrid-secp256k1-mldsa65');
     expect(acctA.address).toBe(acctB.address);
     expect(acctA.ethAddress).toMatch(/^0x[0-9a-f]{40}$/);
 

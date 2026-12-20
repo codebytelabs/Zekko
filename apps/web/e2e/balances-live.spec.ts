@@ -69,12 +69,18 @@ test.describe('Live Post-Faucet Balances & Explorer Propagation', () => {
 
     const faucetConfirmedStart = Date.now();
 
-    // 4. Verify faucet receipt status transitions to confirmed block #N
+    // 4. Verify faucet receipt status transitions to confirmed block #N with honest heading
     const faucetStatus = page.locator('[data-testid="faucet-status"]');
     await expect(faucetStatus).toBeVisible({ timeout: LIVE_BALANCE_TIMEOUT_MS });
     await expect(faucetStatus).toContainText(/Confirmed\s+in\s+block\s+#\d+/i, {
       timeout: LIVE_BALANCE_TIMEOUT_MS,
     });
+    const faucetConfirmationSection = page.locator('section[aria-label="Faucet confirmation"]');
+    await expect(faucetConfirmationSection).toContainText(
+      /Testnet transaction confirmed(?:\s+in\s+block\s+#\d+)?/i
+    );
+    await expect(faucetConfirmationSection).toContainText(/Receipt tZKO/i);
+    await expect(faucetConfirmationSection).toContainText(/Receipt tUSDC/i);
 
     // 5. Navbar chip MUST update to 100 tZKO without reload or Refresh click
     await waitForBalance(page, '[data-testid="nav-balance-tzko"]', '100', LIVE_BALANCE_TIMEOUT_MS);

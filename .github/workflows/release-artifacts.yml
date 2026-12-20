@@ -1,0 +1,125 @@
+name: Release Artifacts Preflight
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*-scanner"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  npm_config_audit: "false"
+  npm_config_fund: "false"
+
+jobs:
+  scanner-preflight:
+    name: Verify public-source scanner install and report schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Capture toolchain versions
+        run: |
+          rustc -Vv
+          cargo --version
+          python3 --version
+      - name: Install zekko-scan from Git outside the monorepo
+        working-directory: ${{ runner.temp }}
+        env:
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            source_ref=(--tag "$GITHUB_REF_NAME")
+          else
+            test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
+            source_ref=(--rev "$SOURCE_SHA")
+          fi
+          cargo install --locked --git "$GITHUB_SERVER_URL/$SOURCE_REPO" \
+            "${source_ref[@]}" --root "$RUNNER_TEMP/zekko-scan-install" zekko-scan
+          "$RUNNER_TEMP/zekko-scan-install/bin/zekko-scan" --version
+      - name: Install pinned JSON Schema validator
+        run: python3 -m pip install --quiet jsonschema==4.26.0
+      - name: Run fixture scan offline and validate CycloneDX 1.6 & SARIF 2.1.0
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/zekko-release-reports"
+          scanner="$RUNNER_TEMP/zekko-scan-install/bin/zekko-scan"
+          fixture=crates/zekko-scan/tests/fixtures/launch-repo
+          mkdir -p "$reports"
+          "$scanner" repo "$fixture" --format cbom --out "$reports/launch-cbom.json"
+          "$scanner" repo "$fixture" --format sarif --out "$reports/launch-sarif.json"
+          python3 scripts/ci/validate_scanner_reports.py \
+            --self-test \
+            --cbom "$reports/launch-cbom.json" \
+            --sarif "$reports/launch-sarif.json" \
+            --expect-fixture
+      - name: Upload scanner preflight evidence artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zekko-scan-preflight-reports
+          path: ${{ runner.temp }}/zekko-release-reports/
+          retention-days: 30
+
+  pq-sdk-pack-preflight:
+    name: Pack @zekko/pq-sdk tarball (read-only, no publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Capture toolchain versions
+        run: |
+          rustc -Vv
+          cargo --version
+          node -v
+          npm -v
+          wasm-pack --version
+      - name: Build WASM, build SDK, and inspect npm pack --json
+        working-directory: packages/pq-sdk
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build:wasm
+          npm run build
+          mkdir -p /tmp/zekko-sdk-preflight
+          npm pack --pack-destination /tmp/zekko-sdk-preflight --json > /tmp/zekko-sdk-preflight/npm-pack.json
+          jq -e '.[0].files | map(.path) | contains([
+            "dist/index.js",
+            "dist/index.d.ts",
+            "wasm/zekko_wasm.js",
+            "wasm/zekko_wasm_bg.wasm",
+            "wasm-node/zekko_wasm.js",
+            "wasm-node/zekko_wasm_bg.wasm"
+          ])' /tmp/zekko-sdk-preflight/npm-pack.json
+      - name: Upload read-only SDK tarball & manifest JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: zekko-pq-sdk-preflight
+          path: /tmp/zekko-sdk-preflight/
+          retention-days: 30

@@ -50,21 +50,50 @@ zekko-scan repo . --format sarif --out results.sarif`,
       },
       {
         id: 'formats-and-scoring',
-        heading: 'Output Formats & Quantum Readiness Score',
+        heading: 'Output Formats & Heuristic Score',
         blocks: [
           {
             type: 'table',
             headers: ['--format', 'Standard / Purpose'],
             rows: [
-              ['markdown', 'Executive report with severity counts and remediation table (default).'],
+              ['markdown', 'Human-readable report with severity counts and remediation table (default).'],
               ['json', 'Structured ScanReport JSON for internal automation.'],
-              ['cbom', 'CycloneDX 1.6-compatible Cryptographic Bill of Materials JSON.'],
-              ['sarif', 'SARIF 2.1.0 JSON for GitHub Security tab & code scanning alerts.'],
+              ['cbom', 'CycloneDX 1.6 schema-validated Cryptographic Bill of Materials JSON (summary counts stored in top-level properties).'],
+              ['sarif', 'SARIF 2.1.0 JSON for CI security review and optional GitHub Code Scanning ingestion.'],
             ],
           },
           {
             type: 'paragraph',
-            text: 'The `0..=100` Quantum Readiness Score deducts `25` points per `CRITICAL` finding, `15` per `HIGH`, and `5` per `MEDIUM` (clamped at `0`; `INFO` incurs zero penalty).',
+            text: 'The `0..=100` score is a simple **heuristic** summary — **not** a readiness certification, compliance grade, or security audit. It deducts `25` points per `CRITICAL` finding, `15` per `HIGH`, and `5` per `MEDIUM` (clamped at `0`; `INFO` incurs zero penalty).',
+          },
+        ],
+      },
+      {
+        id: 'scope-and-limitations',
+        heading: 'Supported Signals, Exclusions & Heuristic Limits',
+        blocks: [
+          {
+            type: 'callout',
+            tone: 'warning',
+            title: 'No finding is not a clean bill of health',
+            text: '`zekko-scan` is a developer-preview static inventory tool for owned source repositories. Passing with zero findings only means none of the rules below matched in scanned files; it does not prove a codebase is post-quantum safe or free of vulnerable cryptography.',
+          },
+          {
+            type: 'table',
+            headers: ['Category', 'Currently Supported Signals'],
+            rows: [
+              ['Dependency manifests', '`Cargo.toml`, `package.json`, `go.mod`, and `requirements.txt` checked against fixed lists of classical signing deps, `pqcrypto-dilithium`, and FIPS 204 deps.'],
+              ['Key material files', '`id_rsa`, `id_ecdsa`, `id_ed25519` (and `.pub`), plus `*.pem`, `*.key`, and `*.pub` scanned for RSA/ECDSA/Ed25519 PEM and SSH headers.'],
+              ['Source/config patterns', '`.rs`, `.ts`, `.js`, `.sol`, `.json`, `.env` (and `.env.*`) scanned for word-bounded 33-byte (`02`/`03`) and 65-byte (`04`) hex secp256k1 public keys; `.sol` files also checked for `ecrecover(`.'],
+            ],
+          },
+          {
+            type: 'list',
+            items: [
+              'Scope exclusions: `.git/`, `target/`, `node_modules/`, `.gitignore` entries, symlinks, binary files (NUL byte in first 8 KiB), files larger than `2 MiB`, depth beyond `64`, and unsupported extensions (for example `.txt`, `.go`, `.py` source files, `.java`, `.c`).',
+              'Potential false positives: `find_first_line` matches the first substring occurrence in `Cargo.toml`/`package.json` (which can point at a package name instead of the dependency line), and non-key 66/130-char hex literals starting with `02`/`03`/`04` can trigger `ZK-EXP-SECP256K1-001`.',
+              'Potential false negatives: transitive lockfile dependencies (`Cargo.lock`, `package-lock.json`), dynamic/reflection crypto loading, runtime TLS/HSM configuration, non-Solidity ECDSA verification, and wrapped/encoded keys are not traced.',
+            ],
           },
         ],
       },
@@ -74,14 +103,14 @@ zekko-scan repo . --format sarif --out results.sarif`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Fail CI builds deterministically with exit code `2` when findings breach policy thresholds. Runtime/IO errors exit with code `1`; passing scans exit with code `0`.',
+            text: 'Opt-in policy gates exit with code `2` **after** writing the report file or stdout output, so CI artifacts survive policy failures. Runtime/IO errors exit with code `1`; passing scans exit with code `0`. Invalid CLI flags (Clap usage errors) write a usage error to stderr without writing a report.',
           },
           {
             type: 'table',
             headers: ['Flag', 'Accepted Values', 'Exit Code 2 Trigger'],
             rows: [
               ['--fail-on <LEVEL>', 'critical | high | medium | low', 'Any finding meets or exceeds the given severity.'],
-              ['--fail-under <SCORE>', 'Integer 0..=100', 'Quantum readiness score is strictly below <SCORE>.'],
+              ['--fail-under <SCORE>', 'Integer 0..=100', 'Heuristic score is strictly below <SCORE> (equality passes).'],
               ['--out <PATH>', 'File path', 'Writes rendered report to file instead of stdout.'],
             ],
           },
@@ -89,17 +118,23 @@ zekko-scan repo . --format sarif --out results.sarif`,
       },
       {
         id: 'github-action',
-        heading: 'Reusable GitHub Action Workflow',
+        heading: 'Copyable GitHub Actions Workflow (Artifact-Only Default)',
         blocks: [
           {
+            type: 'callout',
+            tone: 'info',
+            title: 'Tag pending maintainer release (L02)',
+            text: 'The pinned installer command below references immutable tag `v0.1.0-scanner`, which is **pending tag creation** during L02 maintainer release sign-off. Do not rely on moving branch refs in production CI.',
+          },
+          {
             type: 'paragraph',
-            text: 'Drop this workflow into `.github/workflows/pq-cbom.yml` to generate CycloneDX 1.6 CBOM artifacts and upload SARIF findings to GitHub Code Scanning on every push and pull request.',
+            text: 'Default permissions are `contents: read` only — no secrets, no external uploads, and no elevated fork-PR permissions. Review generated report paths before sharing artifacts externally.',
           },
           {
             type: 'code',
             language: 'yaml',
             filename: '.github/workflows/pq-cbom.yml',
-            code: `name: Quantum Exposure & CBOM Scan
+            code: `name: Crypto Inventory (CBOM & SARIF)
 
 on:
   push:
@@ -108,36 +143,40 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
-  zekko-cbom:
+  zekko-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
 
-      - name: Install zekko-scan
-        run: cargo install --git https://github.com/codebytelabs/Zekko zekko-scan --locked
+      # Pending maintainer creation of immutable tag v0.1.0-scanner (L02)
+      - name: Install pinned zekko-scan
+        run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
 
-      - name: Generate CycloneDX 1.6 CBOM
+      - name: Generate CycloneDX 1.6 CBOM (no policy gate)
         run: zekko-scan repo . --format cbom --out cbom.json
 
-      - name: Run SARIF Scan & Policy Gate
-        run: zekko-scan repo . --format sarif --fail-on critical --fail-under 70 --out zekko.sarif
+      - name: Generate SARIF 2.1.0 (no policy gate)
+        run: zekko-scan repo . --format sarif --out zekko.sarif
 
-      - name: Upload CBOM Artifact
+      - name: Retain CBOM and SARIF artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cyclonedx-cbom
-          path: cbom.json
+          name: zekko-crypto-inventory
+          path: |
+            cbom.json
+            zekko.sarif
 
-      - name: Upload SARIF to GitHub Security
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: zekko.sarif`,
+      # Optional opt-in policy gate (do not swallow failures with || true)
+      # - name: Enforce opt-in policy gate
+      #   run: zekko-scan repo . --format sarif --fail-on critical --fail-under 70 --out zekko-gated.sarif`,
+          },
+          {
+            type: 'paragraph',
+            text: '**Optional GitHub Code Scanning upload:** If your repository supports Code Scanning (for example public repos or GitHub Advanced Security), add `security-events: write` to a separate trusted non-fork job and run `github/codeql-action/upload-sarif@v4` with `sarif_file: zekko.sarif`. Review `artifactLocation.uri` values in `zekko.sarif` before uploading or sharing.',
           },
         ],
       },
@@ -283,11 +322,11 @@ cargo bench -p zekko-crypto --bench pq_bench -- --quick`,
   },
   {
     slug: 'tokenomics',
-    title: 'Monetary Policy, Supply Cap & Kani Proofs',
-    shortTitle: 'Tokenomics',
+    title: 'Testnet issuance (not a token plan)',
+    shortTitle: 'Testnet Issuance',
     category: 'Tooling & Security',
     summary:
-      'Exact 21 trillion ZKO supply cap constants, Bitcoin-style halving curve (50M genesis reward every 210,000 blocks), and Kani formal verification harnesses.',
+      'Testnet emission constants, idle heartbeat vs active block sealer cadence, and Kani formal verification harnesses. Not a mainnet token plan.',
     readingTime: '5 min read',
     sourcePath: 'crates/zekko-types/src/lib.rs',
     keywords: [
@@ -307,17 +346,17 @@ cargo bench -p zekko-crypto --bench pq_bench -- --quick`,
     sections: [
       {
         id: 'honest-testnet-note',
-        heading: 'Testnet vs Protocol Monetary Constants',
+        heading: 'Testnet Issuance vs Idle Heartbeat Cadence',
         blocks: [
           {
             type: 'callout',
             tone: 'info',
-            title: 'Zero Financial Value on `zekko-testnet-1`',
-            text: '`tZKO`, `tUSDC`, and `tWBTC` on `zekko-testnet-1` are worthless testnet tokens for evaluating dual-curve post-quantum signatures, AMM swaps, and explorer indexing.',
+            title: 'Public reference testnet · test assets have no monetary value',
+            text: '`tZKO`, `tUSDC`, and `tWBTC` on `zekko-testnet-1` are disposable testnet tokens for evaluating signatures, swaps, and explorer indexing. Service may reset and independent audit is pending. This page is technical documentation of node constants, **not** a token plan.',
           },
           {
             type: 'paragraph',
-            text: 'The canonical emission constants live in `crates/zekko-types/src/lib.rs` and are enforced by `crates/zekko-ledger/src/monetary.rs`. Base units use 18 decimals (`1 ZKO = 10^18 zek`) for EVM tooling compatibility.',
+            text: 'The canonical emission constants live in `crates/zekko-types/src/lib.rs` and are enforced by `crates/zekko-ledger/src/monetary.rs`. Base units use 18 decimals (`1 ZKO = 10^18 zek`). At `50,000,000` tZKO/block × `210,000` blocks, epoch 0 issues `10.5T` tZKO (half the cap). Note that **~72.9 days at a steady 30 s cadence is arithmetic, not a calendar schedule**: `30 s` is the default idle heartbeat (`ZEKKO_HEARTBEAT_SECS`), whereas nonempty mempools seal every `2 s`, and **issuance increases on idle blocks too**.',
           },
         ],
       },
@@ -341,8 +380,8 @@ cargo bench -p zekko-crypto --bench pq_bench -- --quick`,
             language: 'rust',
             filename: 'crates/zekko-ledger/src/monetary.rs',
             code: `pub fn block_reward(height: u64) -> u128 {
-    let halvings = (height / HALVING_INTERVAL) as u32;
-    if halvings >= MAX_HALVINGS {
+    let halvings = height / HALVING_INTERVAL;
+    if halvings >= u64::from(MAX_HALVINGS) {
         0
     } else {
         GENESIS_REWARD_ZEK >> halvings

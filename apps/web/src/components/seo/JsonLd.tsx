@@ -3,7 +3,7 @@ import React from 'react';
 
 /** Canonical origin for metadata, robots.txt, sitemap.xml, and JSON-LD. */
 export const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || 'https://zekko.dev'
+  process.env.NEXT_PUBLIC_SITE_URL || 'https://zekko-web-teal.vercel.app'
 ).replace(/\/+$/, '');
 
 /** Canonical GitHub repository URL. */
@@ -13,7 +13,7 @@ export const GITHUB_REPO_URL = 'https://github.com/codebytelabs/Zekko';
 export const DEFAULT_OG_IMAGE = '/og-card-1200x630.png';
 
 /** Static release date matching the latest verified content update. */
-export const CONTENT_LAST_MODIFIED = '2026-12-19';
+export const CONTENT_LAST_MODIFIED = '2026-12-20';
 
 /** Resolve a site-relative path to an absolute canonical URL. */
 export function absoluteUrl(pathname: string): string {
@@ -64,7 +64,7 @@ export function buildOrganizationSchema(): JsonLdData {
       height: 512,
     },
     description:
-      'Open-source post-quantum hybrid cryptography SDK, offline CycloneDX CBOM scanner, and public reference testnet built on pure-Rust NIST FIPS 204 ML-DSA.',
+      'Open-source offline cryptography inventory CLI (CycloneDX 1.6 CBOM & SARIF 2.1.0), browser WASM hybrid signature verification, and an optional public reference testnet built on pure-Rust NIST FIPS 204 ML-DSA.',
     sameAs: [GITHUB_REPO_URL],
   };
 }
@@ -82,7 +82,7 @@ export function buildSoftwareApplicationSchema(): JsonLdData {
     codeRepository: GITHUB_REPO_URL,
     license: 'https://opensource.org/licenses/MIT',
     description:
-      'Pure-Rust NIST FIPS 204 ML-DSA-44/65/87 and dual-curve hybrid signature SDK (Ed25519/secp256k1 + ML-DSA), offline CycloneDX 1.6 CBOM & SARIF 2.1.0 scanner, and zekko-testnet-1 public reference network.',
+      'Offline CycloneDX 1.6 CBOM & SARIF 2.1.0 repository scanner, pure-Rust NIST FIPS 204 ML-DSA-44/65/87 and dual-curve hybrid signature SDK (source preview), and zekko-testnet-1 public reference network. Independent audit pending.',
     offers: {
       '@type': 'Offer',
       price: '0',

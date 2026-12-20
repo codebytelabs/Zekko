@@ -43,11 +43,13 @@ All SVG files (`zekko-mark.svg`, `zekko-mark-mono.svg`, `zekko-wordmark.svg`, `z
 
 - **Minimum Clearspace:** Maintain at least **`0.5×` mark width** (`50u` on the `100u` grid) of unobstructed breathing room on all four sides of the mark or horizontal lockup.
 - **Minimum Sizes:**
-  - `zekko-mark.svg` / `icon-16.png`: `16 × 16 px` minimum (favored for browser tabs and compact badges).
-  - `zekko-lockup-dark.svg` / `zekko-lockup-light.svg`: `140 px` minimum width so the geometric `ZEKKO` wordmark remains crisp.
-- **Theme Pairing:**
-  - **Dark Surfaces (`#06080B`, `#0D1117`, `#151B24`):** Use `zekko-mark.svg` or `zekko-lockup-dark.svg` (`#14B8A6` Teal + `#F2F5F9` Platinum).
-  - **Light Surfaces (`#F8FAFC`, `#FFFFFF`):** Use `zekko-lockup-light.svg` (`#0D9488` Deep Teal + `#0B1220` Obsidian, `>= 3.5:1` graphical contrast) or `zekko-mark.svg` (which carries its own `#06080B` vault plate).
+  - `zekko-mark.svg` / `icon-16.png`: `16 × 16 px` minimum (favored for browser tabs, compact badges, and home links narrower than `140 CSS px`).
+  - `zekko-lockup-dark.svg` / `zekko-lockup-light.svg`: **`140 CSS px` minimum rendered width** so the geometric `ZEKKO` wordmark remains crisp. Because the lockup `viewBox` is `448 × 100` (`4.48:1`), use at least `h-8 w-auto` (`143.36 × 32 px`, `width={144} height={32}`). Do **not** use `h-7 w-auto` (`125.44 × 28 px`), which falls below the minimum.
+- **Public Web Asset Paths (`apps/web/public/`):** Serve directly from `/zekko-lockup-dark.svg`, `/zekko-lockup-light.svg`, and `/zekko-mark.svg` (there is no `/brand/` prefix).
+- **Theme Pairing & Pre-Hydration Switching:**
+  - **Dark Surfaces (`#06080B`, `#0D1117`, `#151B24`):** Use `zekko-mark.svg` or `zekko-lockup-dark.svg` (`#14B8A6` Teal + `#F2F5F9` Platinum — `18.34:1` / `8.06:1` on `#06080B`, `17.31:1` / `7.60:1` on `#0D1117`).
+  - **Light Surfaces (`#F8FAFC`, `#FFFFFF`):** Use `zekko-lockup-light.svg` (`#0D9488` Deep Teal + `#0B1220` Obsidian — `17.89:1` / `3.58:1` on `#F8FAFC`, `18.72:1` / `3.74:1` on `#FFFFFF`, both `>= 3.5:1`) or `zekko-mark.svg` (which carries its own `#06080B` vault plate).
+  - **CSS `[data-theme]` Visibility (Not Tailwind `dark:`):** `apps/web` switches themes via `[data-theme="light"]` / `[data-theme="dark"]` CSS custom properties, not Tailwind's `darkMode` class or `prefers-color-scheme`. Render both lockup `<img>` elements toggled via `[data-theme]` CSS rules (with a pre-paint inline script applying `localStorage.getItem('zekko_theme_v1')`) so hard reloads with saved light preference never flash `/zekko-lockup-dark.svg` (`#F2F5F9` on `#F8FAFC` = `1.05:1`).
   - **Single-Color UI Icons:** Use `zekko-mark-mono.svg` with CSS `color`.
 
 ---

@@ -9,7 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::ScanError;
-use crate::model::{AssetType, OutputFormat, ScanMode, ScanReport, ScanSummary, Severity};
+use crate::model::{AssetType, OutputFormat, ScanMode, ScanReport, Severity};
 
 /// Render a [`ScanReport`] in the requested [`OutputFormat`].
 pub fn render_report(report: &ScanReport, format: OutputFormat) -> Result<String, ScanError> {
@@ -29,13 +29,15 @@ pub fn render_json(report: &ScanReport) -> Result<String, ScanError> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CbomDocument<'a> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
     bom_format: &'static str,
     spec_version: &'static str,
     serial_number: String,
     version: u32,
     metadata: CbomMetadata,
     components: Vec<CbomComponent<'a>>,
-    summary: ScanSummary,
+    properties: Vec<CbomProperty>,
 }
 
 #[derive(Serialize)]
@@ -80,8 +82,6 @@ struct CbomCryptoProperties<'a> {
 #[serde(rename_all = "camelCase")]
 struct CbomAlgorithmProperties<'a> {
     primitive: &'a str,
-    quantum_safe: bool,
-    nist_status: &'a str,
 }
 
 #[derive(Serialize)]
@@ -90,7 +90,7 @@ struct CbomProperty {
     value: String,
 }
 
-/// Render CycloneDX 1.6-compatible CBOM JSON.
+/// Render schema-valid CycloneDX 1.6 CBOM JSON.
 pub fn render_cbom(report: &ScanReport) -> Result<String, ScanError> {
     let components = report
         .findings
@@ -109,6 +109,14 @@ pub fn render_cbom(report: &ScanReport) -> Result<String, ScanError> {
                 CbomProperty {
                     name: "zekko:location",
                     value: f.location.clone(),
+                },
+                CbomProperty {
+                    name: "zekko:quantumSafe",
+                    value: f.quantum_safe.to_string(),
+                },
+                CbomProperty {
+                    name: "zekko:nistStatus",
+                    value: f.nist_status.clone(),
                 },
                 CbomProperty {
                     name: "zekko:remediation",
@@ -130,8 +138,6 @@ pub fn render_cbom(report: &ScanReport) -> Result<String, ScanError> {
                     asset_type: f.asset_type,
                     algorithm_properties: CbomAlgorithmProperties {
                         primitive: &f.primitive,
-                        quantum_safe: f.quantum_safe,
-                        nist_status: &f.nist_status,
                     },
                 },
                 properties,
@@ -139,7 +145,31 @@ pub fn render_cbom(report: &ScanReport) -> Result<String, ScanError> {
         })
         .collect();
 
+    let summary_properties = vec![
+        CbomProperty {
+            name: "zekko:criticalCount",
+            value: report.summary.critical.to_string(),
+        },
+        CbomProperty {
+            name: "zekko:highCount",
+            value: report.summary.high.to_string(),
+        },
+        CbomProperty {
+            name: "zekko:mediumCount",
+            value: report.summary.medium.to_string(),
+        },
+        CbomProperty {
+            name: "zekko:infoCount",
+            value: report.summary.info.to_string(),
+        },
+        CbomProperty {
+            name: "zekko:heuristicReadinessScore",
+            value: report.summary.quantum_readiness_score.to_string(),
+        },
+    ];
+
     let doc = CbomDocument {
+        schema: "http://cyclonedx.org/schema/bom-1.6.schema.json",
         bom_format: "CycloneDX",
         spec_version: "1.6",
         serial_number: format!("urn:uuid:{}", Uuid::new_v4()),
@@ -155,7 +185,7 @@ pub fn render_cbom(report: &ScanReport) -> Result<String, ScanError> {
             },
         },
         components,
-        summary: report.summary,
+        properties: summary_properties,
     };
 
     Ok(serde_json::to_string_pretty(&doc)?)
@@ -344,7 +374,7 @@ pub fn render_markdown(report: &ScanReport) -> String {
     let _ = writeln!(out, "- **Mode:** {mode_label}");
     let _ = writeln!(
         out,
-        "- **Quantum Readiness Score:** **{}/100**\n",
+        "- **Quantum Readiness Score (heuristic):** **{}/100**\n",
         report.summary.quantum_readiness_score
     );
 

@@ -131,10 +131,10 @@ export function DualCurveDemoWidget(): React.ReactElement {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-4">
         <div>
           <h2 className="font-display text-base font-semibold text-ink-primary">
-            Interactive Browser WASM Dual-Seal Proof
+            Interactive Browser WASM Signature Verification
           </h2>
           <p className="mt-0.5 text-xs text-ink-secondary">
-            Runs pure-Rust NIST FIPS 204 compiled to WebAssembly inside this tab
+            Signature verification only (no wallet or RPC) — not consensus, finality, or audit evidence
           </p>
         </div>
         <span className="rounded-xs border border-hairline bg-void px-2 py-1 font-mono text-xs text-brand-primary">
@@ -249,8 +249,8 @@ export function DualCurveDemoWidget(): React.ReactElement {
                 </div>
                 <p className="mt-0.5 text-ink-primary">
                   {result.verified
-                    ? 'Both signature legs passed verification against the domain-separated payload.'
-                    : 'Classical signature remained untouched, yet modifying 1 byte of ML-DSA-65 caused strict rejection.'}
+                    ? 'Both signature legs passed verification against the domain-separated payload (signature check only).'
+                    : 'Classical signature remained untouched, yet modifying 1 byte of ML-DSA-65 caused rejection.'}
                 </p>
               </div>
             </div>
@@ -300,8 +300,8 @@ export function DualCurveDemoWidget(): React.ReactElement {
               aria-hidden="true"
             />
             <span>
-              Click above to execute real client-side keygen, hybrid signing,
-              and verification in WebAssembly.
+              Click above to execute local keygen, hybrid signing, and signature
+              verification in WebAssembly (no wallet or RPC required).
             </span>
           </div>
         )}

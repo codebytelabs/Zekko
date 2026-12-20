@@ -4,16 +4,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Check,
   ChevronDown,
   Copy,
+  Loader2,
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
-import { useZekko, ZEKKO_CHAIN_ID } from '@zekko/provider';
+import {
+  formatLastCheckedTime,
+  useZekko,
+  ZEKKO_CHAIN_ID,
+} from '@zekko/provider';
 
 export function RpcSelector(): React.ReactElement {
-  const { rpcUrl, setRpcUrl, presets, rpcLatencyMs, rpcClient } = useZekko();
+  const { rpcUrl, setRpcUrl, presets, rpcState, retryRpcProbe } = useZekko();
   const [open, setOpen] = useState<boolean>(false);
   const [customUrl, setCustomUrl] = useState<string>('');
   const [switching, setSwitching] = useState<boolean>(false);
@@ -84,22 +90,50 @@ export function RpcSelector(): React.ReactElement {
     }
   }, [rpcUrl]);
 
-  const handleReping = useCallback(async (): Promise<void> => {
+  const handleRetry = useCallback((): void => {
     setLocalError(null);
-    setSwitching(true);
-    try {
-      await setRpcUrl(rpcUrl);
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'Failed to ping active RPC node'
-      );
-    } finally {
-      setSwitching(false);
-    }
-  }, [rpcUrl, setRpcUrl]);
+    retryRpcProbe();
+  }, [retryRpcProbe]);
 
-  const isOnline = rpcLatencyMs !== null;
+  const { status, latencyMs, lastCheckedAt, info, chainIdMismatch, error } = rpcState;
   const activePreset = presets.find((p) => p.rpcUrl === rpcUrl);
+  const lastCheckedLabel = formatLastCheckedTime(lastCheckedAt);
+
+  const triggerTone =
+    status === 'live'
+      ? 'border-hairline bg-surface text-ink-primary hover:border-brand-primary/50'
+      : status === 'checking'
+        ? 'border-hairline bg-surface text-ink-secondary hover:border-border-strong'
+        : 'border-brand-signal/50 bg-brand-signal-subtle text-brand-signal hover:border-brand-signal';
+
+  const triggerStatusText =
+    status === 'live'
+      ? latencyMs !== null
+        ? `${latencyMs} ms`
+        : 'Live'
+      : status === 'checking'
+        ? 'Checking testnet…'
+        : status === 'stale'
+          ? 'Stale'
+          : 'RPC unavailable';
+
+  const badgeTone =
+    status === 'live'
+      ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
+      : status === 'checking'
+        ? 'border-hairline bg-raised text-ink-secondary'
+        : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal';
+
+  const badgeText =
+    status === 'live'
+      ? latencyMs !== null
+        ? `Live ${latencyMs} ms`
+        : 'Live'
+      : status === 'checking'
+        ? 'Checking testnet…'
+        : status === 'stale'
+          ? `Stale · last checked ${lastCheckedLabel}`
+          : 'RPC unavailable';
 
   return (
     <div ref={containerRef} className="relative">
@@ -109,15 +143,21 @@ export function RpcSelector(): React.ReactElement {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label="Select Zekko Testnet RPC endpoint"
-        className={`inline-flex items-center gap-2 rounded-sm border px-2.5 py-1.5 font-mono text-xs transition-colors duration-150 ${
-          isOnline
-            ? 'border-hairline bg-surface text-ink-primary hover:border-brand-primary/50'
-            : 'border-brand-signal/50 bg-brand-signal-subtle text-brand-signal hover:border-brand-signal'
-        }`}
+        className={`inline-flex items-center gap-2 rounded-sm border px-2.5 py-1.5 font-mono text-xs transition-colors duration-150 ${triggerTone}`}
       >
-        {isOnline ? (
+        {status === 'live' ? (
           <Activity
             className="h-3.5 w-3.5 shrink-0 text-semantic-ok"
+            aria-hidden="true"
+          />
+        ) : status === 'checking' ? (
+          <Loader2
+            className="h-3.5 w-3.5 shrink-0 animate-spin text-ink-secondary motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+        ) : status === 'stale' ? (
+          <AlertTriangle
+            className="h-3.5 w-3.5 shrink-0"
             aria-hidden="true"
           />
         ) : (
@@ -125,7 +165,7 @@ export function RpcSelector(): React.ReactElement {
         )}
         <span className="hidden sm:inline">{ZEKKO_CHAIN_ID}</span>
         <span className="tabular-nums text-ink-secondary">
-          {isOnline ? `${rpcLatencyMs} ms` : 'Offline'}
+          {triggerStatusText}
         </span>
         <ChevronDown className="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
       </button>
@@ -136,8 +176,8 @@ export function RpcSelector(): React.ReactElement {
           aria-label="Network and RPC endpoint configuration"
           className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-hairline bg-surface p-3.5 shadow-panel"
         >
-          <div className="flex items-center justify-between border-b border-hairline pb-2.5">
-            <div>
+          <div className="flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
+            <div className="min-w-0">
               <div className="font-display text-sm font-semibold text-ink-primary">
                 {ZEKKO_CHAIN_ID}
               </div>
@@ -146,15 +186,37 @@ export function RpcSelector(): React.ReactElement {
               </div>
             </div>
             <span
-              className={`rounded-xs border px-2 py-0.5 font-mono text-xs tabular-nums ${
-                isOnline
-                  ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
-                  : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal'
-              }`}
+              className={`shrink-0 rounded-xs border px-2 py-0.5 font-mono text-xs tabular-nums ${badgeTone}`}
             >
-              {isOnline ? `Live ${rpcLatencyMs} ms` : 'Offline'}
+              {badgeText}
             </span>
           </div>
+
+          {(status === 'stale' || status === 'unavailable') && (
+            <div className="mt-2.5 flex items-start justify-between gap-2 rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-2.5 py-2 text-xs text-brand-signal">
+              <div className="min-w-0">
+                <div className="font-medium">
+                  {chainIdMismatch
+                    ? error ?? 'Chain ID mismatch'
+                    : status === 'stale'
+                      ? `Stale · last checked ${lastCheckedLabel}`
+                      : 'RPC unavailable'}
+                </div>
+                {info !== null && (
+                  <div className="mt-0.5 font-mono text-[11px] text-ink-secondary">
+                    Last known height #{info.height.toLocaleString()}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="shrink-0 rounded-xs border border-brand-signal/50 bg-void px-2 py-0.5 font-mono text-xs font-medium text-brand-signal hover:bg-raised"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           <div className="mt-3 space-y-1.5">
             <div className="text-xs font-medium text-ink-secondary">
@@ -214,20 +276,20 @@ export function RpcSelector(): React.ReactElement {
                 <button
                   type="button"
                   disabled={switching}
-                  onClick={() => void handleReping()}
-                  aria-label="Ping active RPC node"
+                  onClick={handleRetry}
+                  aria-label="Retry active RPC probe"
                   className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-50"
                 >
                   <RefreshCw
-                    className={`h-3 w-3 ${switching ? 'animate-spin' : ''}`}
+                    className={`h-3 w-3 ${switching || status === 'checking' ? 'animate-spin motion-reduce:animate-none' : ''}`}
                     aria-hidden="true"
                   />
-                  <span>Ping</span>
+                  <span>Retry</span>
                 </button>
               </div>
             </div>
             <div className="mt-1.5 truncate rounded-xs border border-hairline bg-void px-2 py-1.5 font-mono text-xs text-ink-primary">
-              {rpcClient.getRpcUrl()}
+              {rpcUrl}
             </div>
           </div>
 

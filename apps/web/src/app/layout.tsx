@@ -35,9 +35,9 @@ const ibmPlexMono = IBM_Plex_Mono({
   display: 'swap',
 });
 
-const DEFAULT_TITLE = 'Zekko — Post-Quantum Hybrid Custody & Public Testnet';
+const DEFAULT_TITLE = 'Zekko Scan — Offline Cryptography Inventory (CBOM & SARIF)';
 const DEFAULT_DESCRIPTION =
-  'Pure-Rust dual-curve custody pairing Ed25519/secp256k1 with NIST FIPS 204 ML-DSA-65 on the live zekko-testnet-1 network with browser WASM verification.';
+  'Run Zekko Scan locally or in CI to inventory cryptography and export CycloneDX 1.6 CBOM and SARIF 2.1.0. Try browser WASM hybrid signature verification with no wallet required.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -68,7 +68,7 @@ export const metadata: Metadata = {
         url: DEFAULT_OG_IMAGE,
         width: 1200,
         height: 630,
-        alt: 'Zekko Post-Quantum Hybrid Custody and Live PQ Testnet',
+        alt: 'Zekko Scan offline cryptography inventory and browser verification preview',
       },
     ],
     type: 'website',
@@ -99,6 +99,13 @@ export default function RootLayout({
       className={`${spaceGrotesk.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
       suppressHydrationWarning
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem('zekko_theme_v1');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;}}catch(e){}`,
+          }}
+        />
+      </head>
       <body className="flex min-h-screen flex-col bg-void text-ink-primary antialiased">
         <a
           href="#main-content"

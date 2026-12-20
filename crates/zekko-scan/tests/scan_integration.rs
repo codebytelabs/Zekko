@@ -103,12 +103,46 @@ fn repo_fixture_exact_counts_and_cbom() -> Result<(), Box<dyn Error>> {
 
     let cbom_str = render_cbom(&report)?;
     let cbom: serde_json::Value = serde_json::from_str(&cbom_str)?;
+    assert_eq!(
+        cbom["$schema"],
+        "http://cyclonedx.org/schema/bom-1.6.schema.json"
+    );
     assert_eq!(cbom["bomFormat"], "CycloneDX");
     assert_eq!(cbom["specVersion"], "1.6");
-    assert_eq!(cbom["summary"]["critical"], 1);
-    assert_eq!(cbom["summary"]["high"], 2);
-    assert_eq!(cbom["summary"]["medium"], 2);
-    assert_eq!(cbom["summary"]["quantumReadinessScore"], 35);
+    assert!(cbom.get("summary").is_none());
+
+    let prop_map = |val: &serde_json::Value| -> std::collections::BTreeMap<String, String> {
+        val.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                Some((
+                    p["name"].as_str()?.to_string(),
+                    p["value"].as_str()?.to_string(),
+                ))
+            })
+            .collect()
+    };
+
+    let root_props = prop_map(&cbom["properties"]);
+    assert_eq!(
+        root_props.get("zekko:criticalCount").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        root_props.get("zekko:highCount").map(String::as_str),
+        Some("2")
+    );
+    assert_eq!(
+        root_props.get("zekko:mediumCount").map(String::as_str),
+        Some("2")
+    );
+    assert_eq!(
+        root_props
+            .get("zekko:heuristicReadinessScore")
+            .map(String::as_str),
+        Some("35")
+    );
 
     let components = cbom["components"]
         .as_array()
@@ -117,9 +151,16 @@ fn repo_fixture_exact_counts_and_cbom() -> Result<(), Box<dyn Error>> {
     for comp in components {
         assert_eq!(comp["type"], "cryptographic-asset");
         assert!(comp["cryptoProperties"]["assetType"].is_string());
-        assert!(comp["cryptoProperties"]["algorithmProperties"]["primitive"].is_string());
-        assert!(comp["cryptoProperties"]["algorithmProperties"]["quantumSafe"].is_boolean());
-        assert!(comp["cryptoProperties"]["algorithmProperties"]["nistStatus"].is_string());
+        let alg = &comp["cryptoProperties"]["algorithmProperties"];
+        assert!(alg["primitive"].is_string());
+        assert!(alg.get("quantumSafe").is_none());
+        assert!(alg.get("nistStatus").is_none());
+        let cprops = prop_map(&comp["properties"]);
+        assert!(matches!(
+            cprops.get("zekko:quantumSafe").map(String::as_str),
+            Some("true" | "false")
+        ));
+        assert!(cprops.contains_key("zekko:nistStatus"));
     }
 
     let md = render_markdown(&report);

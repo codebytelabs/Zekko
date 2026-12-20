@@ -5,7 +5,14 @@ import {
   type LocalHybridScheme,
   restoreLocalHybridWalletFromSeed,
 } from '../lib/sign';
-import { saveWalletToStorage } from '../lib/wallet';
+import {
+  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
+  NEW_VAULT_PASSPHRASE_GUIDANCE,
+  TESTNET_ONLY_WALLET_WARNING,
+  countCodePoints,
+  saveWalletToStorage,
+  validateNewVaultPassphrase,
+} from '../lib/wallet';
 import { styles } from './styles';
 
 interface Props {
@@ -45,8 +52,9 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
       setError('Name must be 1–32 chars (alphanumeric/hyphen/underscore).');
       return;
     }
-    if (passphrase.length < 8) {
-      setError('Passphrase must be at least 8 characters.');
+    const passphraseError = validateNewVaultPassphrase(passphrase);
+    if (passphraseError !== null) {
+      setError(passphraseError);
       return;
     }
     if (passphrase !== confirm) {
@@ -94,6 +102,9 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
         <p style={styles.modalDesc}>
           Deterministically derives both classical and ML-DSA-65 keys locally in WASM.
         </p>
+        <div role="note" style={styles.signalBox}>
+          {TESTNET_ONLY_WALLET_WARNING}
+        </div>
         {error && (
           <div role="alert" style={styles.errorBox}>
             {error}
@@ -153,16 +164,25 @@ export const RestoreWalletModal: React.FC<Props> = ({ onClose, onRestored }) => 
           </div>
           <div style={styles.inputGroup}>
             <label htmlFor="restore-pass" style={styles.label}>
-              Passphrase
+              Passphrase (min {MIN_NEW_VAULT_PASSPHRASE_LENGTH} chars)
             </label>
             <input
               id="restore-pass"
               type="password"
               autoComplete="new-password"
+              placeholder={`Minimum ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (spaces allowed)`}
+              aria-describedby="restore-pass-help"
               value={passphrase}
               onChange={(e) => setPassphrase(e.target.value)}
               style={styles.input}
             />
+            <div
+              id="restore-pass-help"
+              style={{ fontSize: '11px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}
+            >
+              {NEW_VAULT_PASSPHRASE_GUIDANCE} ({countCodePoints(passphrase)}/
+              {MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters)
+            </div>
           </div>
           <div style={styles.inputGroup}>
             <label htmlFor="restore-pass2" style={styles.label}>

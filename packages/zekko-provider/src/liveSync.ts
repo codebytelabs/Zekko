@@ -5,21 +5,68 @@
  * hooks so React `<ZekkoProvider>` and Vitest share the exact same logic.
  */
 
-import type {
-  AddressSummary,
-  ConfirmedTxRecord,
-  PendingTxEntry,
-  PendingTxKind,
-  TxRecord,
-  TxTrackResult,
-  TxTrackStatus,
-  WsConnectionStatus,
-  WsEvent,
+import {
+  type AddressSummary,
+  type ChainInfo,
+  type ConfirmedTxRecord,
+  type PendingTxEntry,
+  type PendingTxKind,
+  type RpcEndpointState,
+  type TxRecord,
+  type TxTrackResult,
+  type TxTrackStatus,
+  type WsConnectionStatus,
+  type WsEvent,
+  ZEKKO_CHAIN_ID,
 } from './types.js';
 
 export const DEFAULT_BALANCE_POLL_MS = 4_000;
 export const DEFAULT_TX_POLL_MS = 1_000;
 export const DEFAULT_TX_TIMEOUT_MS = 60_000;
+export const DEFAULT_RPC_PROBE_INTERVAL_MS = 5_000;
+export const DEFAULT_RPC_PROBE_TIMEOUT_MS = 4_000;
+export const DEFAULT_RPC_UNAVAILABLE_THRESHOLD = 2;
+
+/** Format a deduplicated, balance-free confirmation announcement string. */
+export function formatConfirmedTxAnnouncement(
+  confirmed: Pick<ConfirmedTxRecord, 'blockHeight'> | null
+): string {
+  if (!confirmed) return '';
+  return confirmed.blockHeight !== null
+    ? `Testnet transaction confirmed in block #${confirmed.blockHeight}`
+    : 'Testnet transaction confirmed';
+}
+
+/** Create the initial neutral `checking` endpoint state (used for SSR & endpoint switch). */
+export function createInitialRpcEndpointState(rpcUrl: string): RpcEndpointState {
+  return {
+    rpcUrl,
+    status: 'checking',
+    info: null,
+    latencyMs: null,
+    lastCheckedAt: null,
+    consecutiveFailures: 0,
+    chainIdMismatch: false,
+    error: null,
+  };
+}
+
+/** Format an epoch-ms observation timestamp for `Stale · last checked <time>`. */
+export function formatLastCheckedTime(lastCheckedAt: number | null): string {
+  if (lastCheckedAt === null || !Number.isFinite(lastCheckedAt)) {
+    return '—';
+  }
+  const date = new Date(lastCheckedAt);
+  try {
+    return date.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return date.toISOString().slice(11, 19);
+  }
+}
 
 /** Minimal `document` contract for visibility-aware polling. */
 export interface VisibilityDocumentLike {
@@ -98,6 +145,7 @@ export class PendingTxTracker {
 
   private readonly pending = new Map<string, InternalTrackedTx>();
   private readonly statuses = new Map<string, TxTrackStatus>();
+  private readonly confirmedRecords = new Map<string, ConfirmedTxRecord>();
   private lastConfirmed: ConfirmedTxRecord | null = null;
   private generation = 0;
 
@@ -158,6 +206,16 @@ export class PendingTxTracker {
     const existing = this.pending.get(cleanId);
     if (existing) {
       return existing.promise;
+    }
+
+    const alreadyConfirmed = this.confirmedRecords.get(cleanId);
+    if (alreadyConfirmed) {
+      return Promise.resolve({
+        txId: cleanId,
+        status: 'confirmed',
+        blockHeight: alreadyConfirmed.blockHeight,
+        ...(alreadyConfirmed.tx !== undefined ? { tx: alreadyConfirmed.tx } : {}),
+      });
     }
 
     const gen = this.generation;
@@ -223,6 +281,7 @@ export class PendingTxTracker {
     }
     this.pending.clear();
     this.statuses.clear();
+    this.confirmedRecords.clear();
     this.lastConfirmed = null;
     this.emitUpdate();
   }
@@ -292,6 +351,23 @@ export class PendingTxTracker {
   private finalizeConfirmed(txId: string, tx: TxRecord): void {
     const record = this.pending.get(txId);
     if (!record) return;
+    if (this.confirmedRecords.has(txId)) {
+      if (record.timer !== null) {
+        clearTimeout(record.timer);
+        record.timer = null;
+      }
+      this.pending.delete(txId);
+      const existing = this.confirmedRecords.get(txId);
+      if (existing) {
+        record.resolve({
+          txId,
+          status: 'confirmed',
+          blockHeight: existing.blockHeight,
+          ...(existing.tx !== undefined ? { tx: existing.tx } : {}),
+        });
+      }
+      return;
+    }
     if (record.timer !== null) {
       clearTimeout(record.timer);
       record.timer = null;
@@ -306,6 +382,7 @@ export class PendingTxTracker {
       confirmedAt: this.now(),
       tx,
     };
+    this.confirmedRecords.set(txId, confirmed);
     this.lastConfirmed = confirmed;
     this.onConfirmed?.(confirmed);
     this.emitUpdate();
@@ -500,5 +577,301 @@ export class LiveBalanceController {
     this.doc?.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.win?.removeEventListener('focus', this.handleFocus);
     this.listenersAttached = false;
+  }
+}
+
+export interface RpcHealthMonitorOptions {
+  /** Probe `/v1/info` for the given normalized RPC URL using the provided abort signal. */
+  probeInfo: (rpcUrl: string, signal: AbortSignal) => Promise<ChainInfo>;
+  /** Expected `chain_id` returned by `/v1/info` (defaults to `zekko-testnet-1`). */
+  expectedChainId?: string;
+  /** Retry interval after each probe finishes (defaults to `5_000 ms`). */
+  intervalMs?: number;
+  /** Per-attempt deadline before aborting (defaults to `4_000 ms`). */
+  timeoutMs?: number;
+  /** Consecutive failures required to transition to `unavailable` (defaults to `2`). */
+  unavailableThreshold?: number;
+  /** Injectable clock for observation timestamps & latency measurement. */
+  now?: () => number;
+  /** Callback invoked on every state transition. */
+  onStateChange?: (state: RpcEndpointState) => void;
+}
+
+function isValidChainInfoPayload(value: unknown): value is ChainInfo {
+  if (value === null || typeof value !== 'object') return false;
+  const candidate = value as Partial<ChainInfo>;
+  return (
+    typeof candidate.chain_id === 'string' &&
+    candidate.chain_id.length > 0 &&
+    typeof candidate.height === 'number' &&
+    Number.isFinite(candidate.height)
+  );
+}
+
+/**
+ * Single active-endpoint health probe controller for `/v1/info`.
+ *
+ * Guarantees:
+ * - Zero overlapping probes for the same endpoint.
+ * - Stale/aborted responses from replaced endpoints are ignored via epoch & seq guards.
+ * - Chain ID mismatch is exposed explicitly without misreporting `'live'`.
+ * - Honest state machine:
+ *   * Initial / after switch: `'checking'` with `info: null`.
+ *   * Valid response: `'live'` with observation timestamp.
+ *   * First failure after success: `'stale'` retaining last good figures.
+ *   * Two consecutive failures: `'unavailable'` (retains last-known sample if present).
+ *   * First failure without any sample: stays `'checking'` until threshold.
+ */
+export class RpcHealthMonitor {
+  private readonly probeInfo: (rpcUrl: string, signal: AbortSignal) => Promise<ChainInfo>;
+  private readonly expectedChainId: string;
+  private readonly intervalMs: number;
+  private readonly timeoutMs: number;
+  private readonly unavailableThreshold: number;
+  private readonly now: () => number;
+  private readonly onStateChange: ((state: RpcEndpointState) => void) | undefined;
+
+  private state: RpcEndpointState;
+  private epoch = 0;
+  private seq = 0;
+  private stopped = true;
+  private inFlight = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private epochAbort: AbortController | null = null;
+
+  constructor(initialRpcUrl: string, options: RpcHealthMonitorOptions) {
+    this.probeInfo = options.probeInfo;
+    this.expectedChainId = options.expectedChainId ?? ZEKKO_CHAIN_ID;
+    this.intervalMs = options.intervalMs ?? DEFAULT_RPC_PROBE_INTERVAL_MS;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_RPC_PROBE_TIMEOUT_MS;
+    this.unavailableThreshold =
+      options.unavailableThreshold ?? DEFAULT_RPC_UNAVAILABLE_THRESHOLD;
+    this.now = options.now ?? (() => Date.now());
+    this.onStateChange = options.onStateChange;
+    this.state = createInitialRpcEndpointState(initialRpcUrl);
+  }
+
+  /** Current immutable health snapshot. */
+  getState(): RpcEndpointState {
+    return this.state;
+  }
+
+  /** Whether a probe is currently in flight for the active endpoint. */
+  isProbing(): boolean {
+    return this.inFlight;
+  }
+
+  /** Start monitoring `rpcUrl` immediately (resets state if endpoint changed). */
+  start(rpcUrl?: string): void {
+    const target = rpcUrl ?? this.state.rpcUrl;
+    if (!this.stopped && target === this.state.rpcUrl) {
+      if (!this.inFlight && this.retryTimer === null) {
+        void this.runProbe();
+      }
+      return;
+    }
+    this.resetForEndpoint(target);
+    this.stopped = false;
+    void this.runProbe();
+  }
+
+  /** Switch to `nextRpcUrl`: aborts prior probe, resets state cleanly, and probes immediately. */
+  switchEndpoint(nextRpcUrl: string): void {
+    this.resetForEndpoint(nextRpcUrl);
+    this.stopped = false;
+    void this.runProbe();
+  }
+
+  /**
+   * Request an immediate probe retry for the active endpoint.
+   * No-ops if stopped or if a probe is already in flight for the active endpoint.
+   */
+  retry(): void {
+    if (this.stopped || this.inFlight) return;
+    this.clearRetryTimer();
+    void this.runProbe();
+  }
+
+  /** Stop all timers and abort any in-flight probe without losing the last snapshot. */
+  stop(): void {
+    this.stopped = true;
+    this.epoch += 1;
+    this.clearRetryTimer();
+    if (this.epochAbort) {
+      this.epochAbort.abort();
+      this.epochAbort = null;
+    }
+    this.inFlight = false;
+  }
+
+  private resetForEndpoint(nextRpcUrl: string): void {
+    this.epoch += 1;
+    this.clearRetryTimer();
+    if (this.epochAbort) {
+      this.epochAbort.abort();
+      this.epochAbort = null;
+    }
+    this.inFlight = false;
+    this.setState(createInitialRpcEndpointState(nextRpcUrl));
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private scheduleNextProbe(expectedEpoch: number): void {
+    if (this.stopped || expectedEpoch !== this.epoch) return;
+    this.clearRetryTimer();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.stopped || expectedEpoch !== this.epoch) return;
+      void this.runProbe();
+    }, this.intervalMs);
+  }
+
+  private setState(next: RpcEndpointState): void {
+    this.state = next;
+    this.onStateChange?.(next);
+  }
+
+  private async runProbe(): Promise<void> {
+    if (this.stopped || this.inFlight) return;
+    const myEpoch = this.epoch;
+    const mySeq = ++this.seq;
+    const myUrl = this.state.rpcUrl;
+
+    const epochController = new AbortController();
+    this.epochAbort = epochController;
+
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onEpochAbort = (): void => {
+      attemptController.abort();
+    };
+    epochController.signal.addEventListener('abort', onEpochAbort, { once: true });
+
+    const deadlineTimer = setTimeout(() => {
+      timedOut = true;
+      attemptController.abort();
+    }, this.timeoutMs);
+
+    this.inFlight = true;
+    const startedAt = this.now();
+
+    try {
+      const info = await this.probeInfo(myUrl, attemptController.signal);
+      if (
+        this.stopped ||
+        myEpoch !== this.epoch ||
+        mySeq !== this.seq ||
+        epochController.signal.aborted
+      ) {
+        return;
+      }
+
+      if (!isValidChainInfoPayload(info)) {
+        this.recordFailure(myUrl, 'Invalid /v1/info payload from RPC endpoint');
+        return;
+      }
+
+      if (info.chain_id !== this.expectedChainId) {
+        this.setState({
+          rpcUrl: myUrl,
+          status: 'unavailable',
+          info: this.state.info,
+          latencyMs: null,
+          lastCheckedAt: this.state.lastCheckedAt,
+          consecutiveFailures: this.state.consecutiveFailures + 1,
+          chainIdMismatch: true,
+          error: `Chain ID mismatch: expected ${this.expectedChainId}, got ${info.chain_id}`,
+        });
+        return;
+      }
+
+      const checkedAt = this.now();
+      const latencyMs = Math.max(0, Math.round(checkedAt - startedAt));
+      this.setState({
+        rpcUrl: myUrl,
+        status: 'live',
+        info,
+        latencyMs,
+        lastCheckedAt: checkedAt,
+        consecutiveFailures: 0,
+        chainIdMismatch: false,
+        error: null,
+      });
+    } catch (err) {
+      if (
+        this.stopped ||
+        myEpoch !== this.epoch ||
+        mySeq !== this.seq ||
+        epochController.signal.aborted
+      ) {
+        return;
+      }
+      const message = timedOut
+        ? `RPC probe timed out after ${this.timeoutMs} ms`
+        : err instanceof Error
+          ? err.message
+          : 'RPC probe failed';
+      this.recordFailure(myUrl, message);
+    } finally {
+      clearTimeout(deadlineTimer);
+      epochController.signal.removeEventListener('abort', onEpochAbort);
+      if (myEpoch === this.epoch && mySeq === this.seq) {
+        this.inFlight = false;
+        if (this.epochAbort === epochController) {
+          this.epochAbort = null;
+        }
+        this.scheduleNextProbe(myEpoch);
+      }
+    }
+  }
+
+  private recordFailure(myUrl: string, errorMessage: string): void {
+    const prev = this.state;
+    const nextFailures = prev.consecutiveFailures + 1;
+    if (nextFailures >= this.unavailableThreshold) {
+      this.setState({
+        rpcUrl: myUrl,
+        status: 'unavailable',
+        info: prev.info,
+        latencyMs: prev.latencyMs,
+        lastCheckedAt: prev.lastCheckedAt,
+        consecutiveFailures: nextFailures,
+        chainIdMismatch: false,
+        error: errorMessage,
+      });
+      return;
+    }
+
+    if (prev.info !== null) {
+      this.setState({
+        rpcUrl: myUrl,
+        status: 'stale',
+        info: prev.info,
+        latencyMs: prev.latencyMs,
+        lastCheckedAt: prev.lastCheckedAt,
+        consecutiveFailures: nextFailures,
+        chainIdMismatch: false,
+        error: errorMessage,
+      });
+      return;
+    }
+
+    // First failure without any prior sample stays 'checking' until threshold.
+    this.setState({
+      rpcUrl: myUrl,
+      status: 'checking',
+      info: null,
+      latencyMs: null,
+      lastCheckedAt: null,
+      consecutiveFailures: nextFailures,
+      chainIdMismatch: false,
+      error: errorMessage,
+    });
   }
 }

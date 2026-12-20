@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import React from 'react';
+import { TESTNET_ONLY_WALLET_WARNING } from '../lib/wallet';
 import { ZekkoMark } from './ZekkoMark';
 import { styles } from './styles';
 
@@ -82,6 +83,9 @@ export const LockedView: React.FC<Props> = ({
         WASM. Supports Ed25519 + secp256k1 with 100% local signing and live
         Testnet sync.
       </p>
+      <div role="note" style={{ ...styles.signalBox, width: '100%', marginBottom: '12px', textAlign: 'left' }}>
+        {TESTNET_ONLY_WALLET_WARNING}
+      </div>
       {pendingApprovalOrigin && (
         <div role="status" style={{ ...styles.signalBox, width: '100%', marginBottom: '10px', textAlign: 'left' }}>
           Create or restore a wallet to review the pending request from{' '}

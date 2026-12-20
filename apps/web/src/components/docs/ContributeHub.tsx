@@ -55,8 +55,8 @@ export function ContributeHub(): React.ReactElement {
         </h1>
         <p className="mt-3 max-w-2xl text-base leading-7 text-ink-secondary">
           Pure-Rust post-quantum hybrid cryptography, browser WebAssembly tooling,
-          CycloneDX 1.6 CBOM scanning, and the live <code className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-sm text-brand-primary">zekko-testnet-1</code> stack.
-          Zero C-FFI, zero non-test panics, and full auditability across every crate.
+          CycloneDX 1.6 CBOM scanning, and the optional <code className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-sm text-brand-primary">zekko-testnet-1</code> reference node.
+          Zero C-FFI, zero non-test panics, and independent audit pending.
         </p>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -368,8 +368,8 @@ export function ContributeHub(): React.ReactElement {
               </h2>
             </div>
             <p className="mt-2 text-sm leading-6 text-ink-secondary">
-              Never open public GitHub issues for vulnerabilities. Report via
-              Private Security Advisories or email{' '}
+              Audit pending. Never open public GitHub issues for vulnerabilities.
+              Report via GitHub Private Security Advisories or email{' '}
               <code className="rounded-xs border border-hairline bg-void px-1.5 py-0.5 font-mono text-xs text-ink-primary">
                 codebyte.devs@gmail.com
               </code>
@@ -378,14 +378,25 @@ export function ContributeHub(): React.ReactElement {
             <p className="mt-3 font-mono text-xs text-ink-secondary">
               Target SLA: 48h ack · 5 business days initial triage.
             </p>
-            <Link
-              href="/docs/security-and-audit"
-              prefetch={false}
-              className="mt-4 inline-flex items-center gap-1 font-mono text-xs font-medium text-brand-primary hover:underline"
-            >
-              <span>Read Security & Audit Status</span>
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+            <div className="mt-4 flex flex-wrap gap-4">
+              <a
+                href={`${GITHUB_REPO_URL}/blob/main/SECURITY.md`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-xs font-medium text-brand-primary hover:underline"
+              >
+                <span>SECURITY.md</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+              <Link
+                href="/docs/security-and-audit"
+                prefetch={false}
+                className="inline-flex items-center gap-1 font-mono text-xs font-medium text-brand-primary hover:underline"
+              >
+                <span>Security &amp; Audit</span>
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
 
           <div className="lg:col-span-2">
@@ -393,10 +404,10 @@ export function ContributeHub(): React.ReactElement {
               id="grants-heading"
               className="font-display text-lg font-semibold text-ink-primary"
             >
-              FOSS Public-Good Grant Tracks
+              Proposed funding scopes
             </h2>
             <p className="mt-1 text-sm text-ink-secondary">
-              Active open-source funding scopes documented in{' '}
+              Draft funding scopes documented in{' '}
               <a
                 href={`${GITHUB_REPO_URL}/blob/main/docs/GRANT_APPLICATIONS.md`}
                 target="_blank"
@@ -404,8 +415,8 @@ export function ContributeHub(): React.ReactElement {
                 className="font-mono text-xs text-brand-primary hover:underline"
               >
                 docs/GRANT_APPLICATIONS.md
-              </a>{' '}
-              supporting independent audits, ACVP KAT alignment, and tooling expansion.
+              </a>
+              . No awards are confirmed; timelines are excluded until funding is committed.
             </p>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -419,6 +430,9 @@ export function ContributeHub(): React.ReactElement {
                   </h3>
                   <p className="mt-1 font-mono text-xs font-medium text-brand-primary tabular-nums">
                     {grant.targetAsk}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[11px] text-brand-signal">
+                    Target request · award not confirmed
                   </p>
                   <p className="mt-2 text-xs leading-5 text-ink-secondary">
                     {grant.focus}

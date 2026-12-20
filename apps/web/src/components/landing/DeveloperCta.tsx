@@ -5,52 +5,55 @@ import React, { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Check, Copy, Terminal } from 'lucide-react';
 
-type SnippetTab = 'provider' | 'rust' | 'scan';
+type SnippetTab = 'scan' | 'rust' | 'wasm';
 
 const SNIPPETS: Record<
   SnippetTab,
-  { label: string; filename: string; code: string }
+  { label: string; filename: string; code: string; note: string }
 > = {
-  provider: {
-    label: '@zekko/provider (TypeScript)',
-    filename: 'connect-and-sign.ts',
-    code: `import { ZekkoRpcClient, detectZekkoExtension } from '@zekko/provider';
+  scan: {
+    label: 'zekko-scan (CLI)',
+    filename: 'scan-repo.sh',
+    code: `# Source checkout preview (v0.1.0-scanner tag pending maintainer creation)
+cargo run --locked -p zekko-scan -- repo ./my-repo \\
+  --format cbom --out cbom.json
 
-const provider = detectZekkoExtension();
-const accounts = await provider.request({ method: 'zekko_requestAccounts' });
-
-const envelope = await provider.request({
-  method: 'zekko_signEnvelope',
-  params: {
-    domain: 'zekko-testnet-1:tx:v1',
-    payloadUtf8: JSON.stringify({ to: 'zk1...', amount: '1000000000000000000' }),
-  },
-});
-
-const rpc = new ZekkoRpcClient('https://zekko-testnet-node-production.up.railway.app');
-const receipt = await rpc.submitTransfer(envelope);`,
+cargo run --locked -p zekko-scan -- repo ./my-repo \\
+  --format sarif --out sarif.json`,
+    note: 'Outputs CycloneDX 1.6 CBOM and SARIF 2.1.0 offline. Not yet published on crates.io.',
   },
   rust: {
     label: 'zekko-crypto (Rust)',
     filename: 'hybrid_envelope.rs',
-    code: `use zekko_crypto::agility::{HybridKeypair, Scheme, sign_envelope, verify_envelope};
+    code: `use zekko_crypto::{verify_envelope, AgileKeypair};
+use zekko_types::CryptoScheme;
 
-let kp = HybridKeypair::generate(Scheme::HybridEd25519MlDsa65)?;
-let envelope = sign_envelope(&kp, "zekko-testnet-1:tx:v1", b"transfer-intent")?;
-verify_envelope(&envelope)?; // Checks BOTH Ed25519 and FIPS 204 ML-DSA-65`,
+let kp = AgileKeypair::generate(CryptoScheme::HybridEd25519MlDsa65)?;
+let envelope = kp.sign_envelope("zekko-testnet-1:tx:v1", b"example-intent")?;
+verify_envelope(&envelope)?; // Signature verification only (both legs required)`,
+    note: 'Source preview from github.com/codebytelabs/Zekko. Audit pending.',
   },
-  scan: {
-    label: 'zekko-scan (CBOM / SARIF)',
-    filename: 'ci-pq-audit.sh',
-    code: `# Scan codebase for quantum-vulnerable RSA/ECDSA/Ed25519 call sites
-cargo run -p zekko-scan -- scan ./src \\
-  --format sarif \\
-  --cbom-out target/zekko-cbom.json`,
+  wasm: {
+    label: '@zekko/pq-sdk (Source preview)',
+    filename: 'verify-local.ts',
+    code: `// Build locally from packages/pq-sdk (not yet published on npm)
+import {
+  initPqSdk,
+  generateKeypair,
+  signEnvelope,
+  verifyEnvelope,
+} from '@zekko/pq-sdk';
+
+await initPqSdk();
+const kp = generateKeypair('hybrid-ed25519-mldsa65');
+const envelope = signEnvelope(kp, 'zekko-testnet-1:tx:v1', 'example-intent');
+const verified = verifyEnvelope(envelope); // Signature verification only`,
+    note: 'Source preview only — @zekko/pq-sdk and @zekko/provider are not published on npm.',
   },
 };
 
 export function DeveloperCta(): React.ReactElement {
-  const [activeTab, setActiveTab] = useState<SnippetTab>('provider');
+  const [activeTab, setActiveTab] = useState<SnippetTab>('scan');
   const [copied, setCopied] = useState<boolean>(false);
 
   const current = SNIPPETS[activeTab];
@@ -66,31 +69,31 @@ export function DeveloperCta(): React.ReactElement {
   }, [current.code]);
 
   return (
-    <section className="bg-surface py-16 sm:py-20">
+    <section className="border-b border-hairline bg-surface py-16 sm:py-20">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:items-center">
         <div className="lg:col-span-5">
           <div className="inline-flex items-center gap-2 rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs text-brand-primary">
             <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>For Developers and Custodians</span>
+            <span>Evaluation Source Preview</span>
           </div>
           <h2 className="mt-4 font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
-            Integrate hybrid signatures or scan your stack for quantum risk
+            Reproducible commands verified against this repository
           </h2>
           <p className="mt-3 text-base leading-relaxed text-ink-secondary">
-            Drop in the browser wallet connector, call pure-Rust{' '}
-            <code className="text-ink-primary">zekko-crypto</code> in custody
-            services, or run{' '}
-            <code className="text-ink-primary">zekko-scan</code> in CI to
-            emit CycloneDX CBOM and GitHub SARIF reports.
+            Start with <code className="text-ink-primary">zekko-scan</code> from
+            source, inspect the hybrid signature envelope in pure Rust, or build{' '}
+            <code className="text-ink-primary">@zekko/pq-sdk</code> locally for
+            browser verification. No package is represented as live on crates.io
+            or npm yet.
           </p>
 
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
-              href="/docs"
+              href="/docs/cbom-scanner"
               prefetch={false}
               className="inline-flex items-center gap-2 rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
             >
-              <span>Read Protocol Docs</span>
+              <span>Run the scanner</span>
               <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
             <Link
@@ -98,7 +101,7 @@ export function DeveloperCta(): React.ReactElement {
               prefetch={false}
               className="inline-flex items-center gap-2 rounded-sm border border-hairline bg-void px-4 py-2.5 font-mono text-xs font-semibold text-ink-primary hover:border-brand-primary/60"
             >
-              <span>Explore Crates &amp; Contribute</span>
+              <span>Source &amp; Contribute</span>
               <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>
@@ -153,6 +156,9 @@ export function DeveloperCta(): React.ReactElement {
             <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-ink-primary">
               <code>{current.code}</code>
             </pre>
+            <div className="border-t border-hairline bg-surface px-4 py-2 text-xs text-ink-secondary">
+              {current.note}
+            </div>
           </div>
         </div>
       </div>

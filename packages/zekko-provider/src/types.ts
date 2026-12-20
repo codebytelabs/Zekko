@@ -315,6 +315,36 @@ export interface RpcPingResult {
   error?: string;
 }
 
+/** Health probe status for the active RPC endpoint (`GET /v1/info`). */
+export type RpcHealthStatus = 'checking' | 'live' | 'stale' | 'unavailable';
+
+/** Active RPC endpoint health snapshot exposed by `<ZekkoProvider>`. */
+export interface RpcEndpointState {
+  readonly rpcUrl: string;
+  readonly status: RpcHealthStatus;
+  readonly info: ChainInfo | null;
+  readonly latencyMs: number | null;
+  /** Unix epoch milliseconds when the last valid sample was observed. */
+  readonly lastCheckedAt: number | null;
+  /** Consecutive probe failures since the last valid sample (or endpoint switch). */
+  readonly consecutiveFailures: number;
+  /** True when the endpoint returned a chain_id different from the expected chain ID. */
+  readonly chainIdMismatch: boolean;
+  /** Latest probe error message, if any. */
+  readonly error: string | null;
+}
+
+/** Read lifecycle status for the active account's balances. */
+export type BalanceReadStatus = 'idle' | 'loading' | 'fresh' | 'updating' | 'error';
+
+/** Deduplicated confirmation announcement for a single transaction ID. */
+export interface TxConfirmationAnnouncement {
+  readonly txId: string;
+  readonly kind: PendingTxKind;
+  readonly blockHeight: number | null;
+  readonly message: string;
+}
+
 /** Public Zekko account descriptor exposed by `window.zekko` and `ZekkoWebVault`. */
 export interface ZekkoAccount {
   address: string;

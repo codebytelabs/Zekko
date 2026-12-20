@@ -50,9 +50,9 @@ test.describe('Landing, Accessibility & Zero-Error Route Sweep', () => {
     // Keyboard-only wallet create + focus traversal into faucet
     await page.goto('/wallet', { waitUntil: 'domcontentloaded' });
     await page.locator('#wallet-create-passphrase').focus();
-    await page.keyboard.type('zekko-kbd-pass');
+    await page.keyboard.type('zekko-kbd-passphrase');
     await page.keyboard.press('Tab');
-    await page.keyboard.type('zekko-kbd-pass');
+    await page.keyboard.type('zekko-kbd-passphrase');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
 
@@ -80,6 +80,86 @@ test.describe('Landing, Accessibility & Zero-Error Route Sweep', () => {
       expect(response?.status(), `Expected HTTP 200 for ${route}`).toBe(200);
       await expect(page.locator('h1').first(), `Expected visible <h1> on ${route}`).toBeVisible();
       await assertNoHorizontalOverflow(page, `${route} (${testInfo.project.name})`);
+    }
+
+    errors.assertClean();
+  });
+
+  test('[FE-E-15b] light and dark theme logos match background and respect 140px lockup minimum with no overflow', async ({
+    page,
+  }, testInfo) => {
+    requireDesktop(testInfo);
+    const errors = attachErrorCollector(page);
+    await seedLocalRpcIfNeeded(page);
+
+    const viewports = [
+      { width: 375, height: 812 },
+      { width: 1280, height: 800 },
+    ] as const;
+
+    for (const theme of ['dark', 'light'] as const) {
+      const expectedLockup =
+        theme === 'light' ? '/zekko-lockup-light.svg' : '/zekko-lockup-dark.svg';
+      const forbiddenLockup =
+        theme === 'light' ? '/zekko-lockup-dark.svg' : '/zekko-lockup-light.svg';
+
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.addInitScript((savedTheme: string) => {
+          try {
+            window.localStorage.setItem('zekko_theme_v1', savedTheme);
+          } catch {
+            // ignore
+          }
+        }, theme);
+
+        await page.goto('/', { waitUntil: 'domcontentloaded' });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await assertNoHorizontalOverflow(page, `/ (${theme} ${vp.width}px)`);
+
+        const logos = await page.evaluate(() => {
+          const selectors = ['header a[href="/"] img', 'footer a[href="/"] img'] as const;
+          return selectors.map((sel) => {
+            const imgs = Array.from(document.querySelectorAll<HTMLImageElement>(sel));
+            const visible = imgs.filter((el) => {
+              const style = window.getComputedStyle(el);
+              const rect = el.getBoundingClientRect();
+              return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0;
+            });
+            return {
+              sel,
+              visible: visible.map((el) => ({
+                src: el.getAttribute('src') ?? '',
+                width: el.getBoundingClientRect().width,
+              })),
+            };
+          });
+        });
+
+        for (const group of logos) {
+          expect(
+            group.visible.length,
+            `Expected 1 visible logo for ${group.sel} in ${theme} at ${vp.width}px`
+          ).toBeGreaterThanOrEqual(1);
+          for (const img of group.visible) {
+            expect(
+              img.src,
+              `Wrong theme lockup for ${group.sel} in ${theme} at ${vp.width}px`
+            ).not.toContain(forbiddenLockup);
+            if (img.src.includes('zekko-lockup')) {
+              expect(img.src).toContain(expectedLockup);
+              expect(
+                img.width,
+                `Lockup below 140 CSS px for ${group.sel} in ${theme} at ${vp.width}px`
+              ).toBeGreaterThanOrEqual(140);
+            } else {
+              expect(img.src).toContain('/zekko-mark.svg');
+            }
+          }
+        }
+      }
     }
 
     errors.assertClean();

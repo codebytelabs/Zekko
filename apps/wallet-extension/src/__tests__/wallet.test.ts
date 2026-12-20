@@ -9,17 +9,20 @@ import path from 'node:path';
 import { BECH32_CHARSET, isValidZk1Address, shortenAddress } from '../lib/address';
 import { feeZkoToZek, formatZek, MIN_FEE_ZEK, zkoToZek } from '../lib/format';
 import {
+  countCodePoints,
   type DecryptedWallet,
   decryptSeed,
   DecryptError,
   encryptSeed,
   loadWalletsFromStorage,
   MAX_PBKDF2_ITERATIONS,
+  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
   MIN_PBKDF2_ITERATIONS,
   PBKDF2_ITERATIONS,
   saveWalletToStorage,
   scrubWallet,
   type StoredWallet,
+  validateNewVaultPassphrase,
   type VaultAadInput,
   WALLET_SCHEMA_VERSION,
   type WalletSecrets,
@@ -289,7 +292,8 @@ describe('storage AAD verification & legacy migration trust model', () => {
       keyIdHex: 'e'.repeat(64),
       ethAddress: '0x' + '9'.repeat(40),
     };
-    await saveWalletToStorage('custody-1', secrets.ethAddress!, secrets, 'strong-pass-99');
+    const pass = 'strong-pass-999';
+    await saveWalletToStorage('custody-1', secrets.ethAddress!, secrets, pass);
 
     const wallets = store.zekko_wallets as StoredWallet[];
     expect(wallets).toHaveLength(1);
@@ -300,19 +304,77 @@ describe('storage AAD verification & legacy migration trust model', () => {
       { ...wallets[0]!, address: '0x' + '0'.repeat(40) },
     ];
     store.zekko_wallets = tamperedAddress;
-    await expect(loadWalletsFromStorage('strong-pass-99')).rejects.toBeInstanceOf(DecryptError);
+    await expect(loadWalletsFromStorage(pass)).rejects.toBeInstanceOf(DecryptError);
 
     // Downgrade schema from 4 to 3 in storage -> must STILL fail because ciphertext requires AAD
     const downgradedSchema: StoredWallet[] = [{ ...wallets[0]!, schema: 3 }];
     store.zekko_wallets = downgradedSchema;
-    await expect(loadWalletsFromStorage('strong-pass-99')).rejects.toBeInstanceOf(DecryptError);
+    await expect(loadWalletsFromStorage(pass)).rejects.toBeInstanceOf(DecryptError);
 
     // Restore original -> unlocks cleanly
     store.zekko_wallets = wallets;
-    const loaded = await loadWalletsFromStorage('strong-pass-99');
+    const loaded = await loadWalletsFromStorage(pass);
     expect(loaded).toHaveLength(1);
     expect(loaded[0]!.address).toBe(secrets.ethAddress);
     expect(loaded[0]!.scheme).toBe('hybrid-secp256k1-mldsa65');
+  });
+
+  test('15-code-point creation floor preserves spaces/unicode and never locks out legacy short vaults', async () => {
+    expect(MIN_NEW_VAULT_PASSPHRASE_LENGTH).toBe(15);
+    expect(countCodePoints('🔐'.repeat(14))).toBe(14);
+    expect(countCodePoints('🔐'.repeat(15))).toBe(15);
+    expect(validateNewVaultPassphrase('a'.repeat(14))).not.toBeNull();
+    expect(validateNewVaultPassphrase('a'.repeat(15))).toBeNull();
+    expect(validateNewVaultPassphrase('🔐'.repeat(14))).not.toBeNull();
+    expect(validateNewVaultPassphrase('🔐'.repeat(15))).toBeNull();
+
+    const secrets: WalletSecrets = {
+      scheme: 'hybrid-ed25519-mldsa65',
+      classicalPkHex: 'a'.repeat(64),
+      pqPkHex: 'b'.repeat(100),
+      classicalSkHex: 'c'.repeat(64),
+      pqSkHex: 'd'.repeat(200),
+      keyIdHex: 'e'.repeat(64),
+    };
+
+    // New wallet creation rejects 14 code points (ASCII & emoji)
+    await expect(
+      saveWalletToStorage('short-ascii', secrets.keyIdHex, secrets, 'a'.repeat(14))
+    ).rejects.toThrow(/15/);
+    await expect(
+      saveWalletToStorage('short-emoji', secrets.keyIdHex, secrets, '🔐'.repeat(14))
+    ).rejects.toThrow(/15/);
+
+    // Long pasted passphrase with leading/trailing spaces survives verbatim
+    const spacedPass = '  zekko long passphrase with spaces  ';
+    await saveWalletToStorage('spaced-vault', secrets.keyIdHex, secrets, spacedPass);
+    const snapshot = JSON.stringify(store.zekko_wallets);
+
+    // Wrong (trimmed) passphrase fails and leaves stored vault intact
+    await expect(loadWalletsFromStorage(spacedPass.trim())).rejects.toBeInstanceOf(DecryptError);
+    expect(JSON.stringify(store.zekko_wallets)).toBe(snapshot);
+
+    // Exact spaced passphrase unlocks
+    const unlockedSpaced = await loadWalletsFromStorage(spacedPass);
+    expect(unlockedSpaced).toHaveLength(1);
+    expect(unlockedSpaced[0]!.name).toBe('spaced-vault');
+
+    // Legacy encrypted v3 & v4 wallets with short (<15 char) passphrases still unlock cleanly
+    const shortLegacyPass = 'old-pw';
+    const legacyEnc = await encryptSeed(secrets, shortLegacyPass, MIN_PBKDF2_ITERATIONS);
+    const legacyRecord: StoredWallet = {
+      name: 'legacy-short',
+      address: secrets.keyIdHex,
+      scheme: secrets.scheme,
+      encrypted: legacyEnc,
+      schema: 3,
+    };
+    store.zekko_wallets = [legacyRecord];
+
+    const unlockedLegacy = await loadWalletsFromStorage(shortLegacyPass);
+    expect(unlockedLegacy).toHaveLength(1);
+    expect(unlockedLegacy[0]!.name).toBe('legacy-short');
+    expect(unlockedLegacy[0]!.address).toBe(secrets.keyIdHex);
   });
 
   test('legacy schema v3 migration trusts decrypted secrets.scheme and derived address over spoofed metadata', async () => {

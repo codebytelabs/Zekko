@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Activity, RefreshCw, WifiOff } from 'lucide-react';
+import React from 'react';
+import { Activity, AlertTriangle, Loader2, RefreshCw, WifiOff } from 'lucide-react';
 import {
   formatAssetAmount,
+  formatLastCheckedTime,
   useZekko,
-  type ChainInfo,
 } from '@zekko/provider';
 
 function formatSupplyZko(totalIssuedZek: string, maxSupplyZek: string): string {
@@ -22,33 +22,10 @@ function formatSupplyZko(totalIssuedZek: string, maxSupplyZek: string): string {
 }
 
 export function LiveTestnetTicker(): React.ReactElement {
-  const { rpcClient, rpcUrl, rpcReady } = useZekko();
-  const [info, setInfo] = useState<ChainInfo | null>(null);
-  const [offline, setOffline] = useState<boolean>(false);
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-
-  const pollInfo = useCallback(async (): Promise<void> => {
-    setRefreshing(true);
-    try {
-      const next = await rpcClient.getInfo();
-      setInfo(next);
-      setOffline(false);
-    } catch {
-      setOffline(true);
-      setInfo(null);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [rpcClient]);
-
-  useEffect(() => {
-    if (!rpcReady) return;
-    void pollInfo();
-    const interval = window.setInterval(() => {
-      void pollInfo();
-    }, 5000);
-    return () => window.clearInterval(interval);
-  }, [pollInfo, rpcReady, rpcUrl]);
+  const { rpcState, rpcUrl, retryRpcProbe } = useZekko();
+  const { status, info, lastCheckedAt, chainIdMismatch, error } = rpcState;
+  const hasLastKnown = info !== null;
+  const lastCheckedLabel = formatLastCheckedTime(lastCheckedAt);
 
   return (
     <section
@@ -57,18 +34,18 @@ export function LiveTestnetTicker(): React.ReactElement {
     >
       <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-mono text-xs">
-            {offline || !info ? (
+          <div className="flex items-center gap-2 font-mono text-xs" role="status" aria-live="polite">
+            {status === 'checking' && (
               <>
-                <WifiOff
-                  className="h-3.5 w-3.5 text-brand-signal"
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin text-ink-secondary motion-reduce:animate-none"
                   aria-hidden="true"
                 />
-                <span className="text-brand-signal">
-                  Node Offline — Switch RPC or Start Local Node ({rpcUrl})
-                </span>
+                <span className="text-ink-secondary">Checking testnet…</span>
               </>
-            ) : (
+            )}
+
+            {status === 'live' && info && (
               <>
                 <Activity
                   className="h-3.5 w-3.5 text-semantic-ok"
@@ -77,52 +54,102 @@ export function LiveTestnetTicker(): React.ReactElement {
                 <span className="text-ink-primary">
                   Live Telemetry ({info.chain_id})
                 </span>
+                <span className="text-ink-muted">
+                  · last checked {lastCheckedLabel}
+                </span>
+              </>
+            )}
+
+            {status === 'stale' && (
+              <>
+                <AlertTriangle
+                  className="h-3.5 w-3.5 text-brand-signal"
+                  aria-hidden="true"
+                />
+                <span className="text-brand-signal">
+                  Stale · last checked {lastCheckedLabel}
+                </span>
+              </>
+            )}
+
+            {status === 'unavailable' && (
+              <>
+                <WifiOff
+                  className="h-3.5 w-3.5 text-brand-signal"
+                  aria-hidden="true"
+                />
+                <span className="text-brand-signal">
+                  {chainIdMismatch
+                    ? error ?? `RPC unavailable — chain ID mismatch (${rpcUrl})`
+                    : `RPC unavailable (${rpcUrl})`}
+                  {hasLastKnown ? ` · showing last-known from ${lastCheckedLabel}` : ''}
+                </span>
               </>
             )}
           </div>
 
           <button
             type="button"
-            onClick={() => void pollInfo()}
+            onClick={() => retryRpcProbe()}
             className="inline-flex items-center gap-1.5 rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary"
           >
             <RefreshCw
-              className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`}
+              className={`h-3 w-3 ${status === 'checking' ? 'animate-spin motion-reduce:animate-none' : ''}`}
               aria-hidden="true"
             />
-            <span>Refresh</span>
+            <span>{status === 'unavailable' ? 'Retry' : 'Refresh'}</span>
           </button>
         </div>
 
         <dl className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-sm border border-hairline bg-void px-3.5 py-3">
-            <dt className="text-xs text-ink-secondary">Block Height</dt>
+            <dt className="flex items-center justify-between text-xs text-ink-secondary">
+              <span>Block Height</span>
+              {hasLastKnown && status !== 'live' && (
+                <span className="font-mono text-[10px] text-ink-muted">Last known</span>
+              )}
+            </dt>
             <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink-primary">
-              {info ? `#${info.height.toLocaleString()}` : 'Offline'}
+              {info ? `#${info.height.toLocaleString()}` : '—'}
             </dd>
           </div>
           <div className="rounded-sm border border-hairline bg-void px-3.5 py-3">
-            <dt className="text-xs text-ink-secondary">Verified PQ Txs</dt>
+            <dt className="flex items-center justify-between text-xs text-ink-secondary">
+              <span>Verified PQ Txs</span>
+              {hasLastKnown && status !== 'live' && (
+                <span className="font-mono text-[10px] text-ink-muted">Last known</span>
+              )}
+            </dt>
             <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink-primary">
               {info
                 ? `${info.pq_verified_txs.toLocaleString()} / ${info.total_txs.toLocaleString()}`
-                : 'Offline'}
+                : '—'}
             </dd>
           </div>
           <div className="rounded-sm border border-hairline bg-void px-3.5 py-3">
-            <dt className="text-xs text-ink-secondary">Issued / Supply Cap</dt>
+            <dt className="flex items-center justify-between text-xs text-ink-secondary">
+              <span>Issued / Supply Cap</span>
+              {hasLastKnown && status !== 'live' && (
+                <span className="font-mono text-[10px] text-ink-muted">Last known</span>
+              )}
+            </dt>
             <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink-primary">
               {info
                 ? formatSupplyZko(info.total_issued_zek, info.max_supply_zek)
-                : '21T ZKO cap'}
+                : '—'}
             </dd>
           </div>
           <div className="rounded-sm border border-hairline bg-void px-3.5 py-3">
-            <dt className="text-xs text-ink-secondary">Avg Block Time</dt>
+            <dt className="flex items-center justify-between text-xs text-ink-secondary">
+              <span>Avg Block Time</span>
+              {hasLastKnown && status !== 'live' && (
+                <span className="font-mono text-[10px] text-ink-muted">Last known</span>
+              )}
+            </dt>
             <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink-primary">
               {info
                 ? `${(info.avg_block_time_ms / 1000).toFixed(2)} s`
-                : 'Offline'}
+                : '—'}
             </dd>
           </div>
         </dl>

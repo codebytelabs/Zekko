@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Metadata } from 'next';
 import React from 'react';
 import { Hero } from '@/components/landing/Hero';
-import { LiveTestnetTicker } from '@/components/landing/LiveTestnetTicker';
 import { PlainEnglishExplainer } from '@/components/landing/PlainEnglishExplainer';
+import { LiveTestnetTicker } from '@/components/landing/LiveTestnetTicker';
 import { EcosystemQuickLaunch } from '@/components/landing/EcosystemQuickLaunch';
 import { LaunchVideoSection } from '@/components/landing/LaunchVideoSection';
 import { ComparisonMatrix } from '@/components/landing/ComparisonMatrix';
@@ -20,9 +18,9 @@ import {
   type FaqItem,
 } from '@/components/seo/JsonLd';
 
-const HOME_TITLE = 'Zekko — Post-Quantum Hybrid Custody & Public Testnet';
+const HOME_TITLE = 'Zekko Scan — Offline Cryptography Inventory (CBOM & SARIF)';
 const HOME_DESCRIPTION =
-  'Pure-Rust dual-curve custody pairing Ed25519/secp256k1 with NIST FIPS 204 ML-DSA-65 on the live zekko-testnet-1 network with browser WASM verification.';
+  'Run Zekko Scan locally or in CI to inventory cryptography and export CycloneDX 1.6 CBOM and SARIF 2.1.0. Try browser WASM hybrid signature verification with no wallet required.';
 
 export const metadata: Metadata = {
   title: {
@@ -41,7 +39,7 @@ export const metadata: Metadata = {
         url: DEFAULT_OG_IMAGE,
         width: 1200,
         height: 630,
-        alt: 'Zekko Post-Quantum Hybrid Custody and Live PQ Testnet',
+        alt: 'Zekko Scan offline cryptography inventory and browser verification preview',
       },
     ],
   },
@@ -55,54 +53,51 @@ export const metadata: Metadata = {
 
 const HOME_FAQS: readonly FaqItem[] = [
   {
-    question: 'What makes classical crypto wallets vulnerable to quantum computers?',
+    question: 'What does Zekko Scan do in the developer preview?',
     answer:
-      'Bitcoin, Ethereum, and Solana rely on secp256k1 or Ed25519 elliptic-curve signatures. Once an address spends funds and exposes its public key on-chain, a sufficiently large quantum computer running Shor\'s algorithm can derive the private key and forge spends.',
+      'zekko-scan runs offline with no network uploads or telemetry to inventory recognized cryptographic patterns and dependencies in supported source files and manifests. It outputs Markdown, JSON, CycloneDX 1.6 CBOM, and SARIF 2.1.0 reports. No finding does not mean a codebase is free of cryptographic risk.',
   },
   {
-    question: 'How does Zekko\'s dual-curve hybrid envelope protect transactions?',
+    question: 'Are zekko-scan or @zekko/pq-sdk published on crates.io or npm yet?',
     answer:
-      'Zekko binds a classical signature (Ed25519 or secp256k1, 64 bytes) and a post-quantum lattice signature (NIST FIPS 204 ML-DSA-65, 3,309 bytes) inside a domain-separated ZEKKO_ENV_V1 envelope. Both legs must verify, so security never drops below classical curves today while resisting quantum attacks.',
+      'Not yet. Both are currently source previews in github.com/codebytelabs/Zekko. The documented cargo install --git command targeting tag v0.1.0-scanner is pending maintainer tag creation and fresh-environment verification; until then, build from a repository checkout.',
   },
   {
-    question: 'How fast is pure-Rust ML-DSA-65 hybrid signing and verification?',
+    question: 'Is Zekko FIPS-validated or independently audited?',
     answer:
-      'On Apple M3 Pro using Criterion benchmarks (rustc 1.100.1, zero C-FFI), HybridEd25519MlDsa65 keygen takes 125.88 µs, signing takes 314.34 µs, and verification takes 114.63 µs natively (~8,701.7 envelopes/sec sequentially on one core), or 162 µs verify in browser WebAssembly (246.36 KiB gzipped).',
+      'No. ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is pending. Use Zekko for evaluation, R&D, and non-production fixtures only.',
   },
   {
-    question: 'Do private keys ever leave the browser when using the Zekko Web Wallet?',
+    question: 'Do the docs or browser verification playground require a wallet or live RPC?',
     answer:
-      'No. Private keys are generated and encrypted locally in browser WebAssembly using PBKDF2-600k and AES-256-GCM. Only signed ZEKKO_ENV_V1 envelopes are broadcast to zekko-testnet-1 RPC endpoints.',
+      'No. Both /docs and /playground run without connecting a wallet, creating an account, or reaching a testnet RPC endpoint. Browser verification runs locally in WebAssembly and verifies signatures only — not consensus, finality, or audit status.',
   },
   {
-    question: 'How can engineering teams audit quantum exposure with zekko-scan?',
+    question: 'How fast is pure-Rust ML-DSA-65 hybrid signature verification?',
     answer:
-      'zekko-scan runs completely offline with zero telemetry against repositories or exported wallet key lists, outputting Markdown, JSON, CycloneDX 1.6 CBOM, and SARIF 2.1.0 reports with deterministic CI policy gates (--fail-on and --fail-under).',
+      'In Criterion benchmarks on Apple M3 Pro (11 cores, 18 GiB RAM, macOS 15.6.1, rustc 1.100.1), HybridEd25519MlDsa65 keygen measured 125.88 µs, signing 314.34 µs, and signature verification 114.63 µs natively (~8,701.7 envelopes/sec sequentially on one core), or 162.00 µs verify in Node.js v22.20.0 WebAssembly (246.36 KiB gzipped).',
+  },
+  {
+    question: 'What is zekko-testnet-1?',
+    answer:
+      'zekko-testnet-1 is an optional public reference testnet for exercising signature envelopes and integration flows. Test assets have no monetary value, the service may reset, and independent audit is pending.',
   },
 ];
 
 export default function HomePage(): React.ReactElement {
-  const launchVideoPath = path.join(
-    process.cwd(),
-    'public',
-    'media',
-    'zekko-launch.mp4'
-  );
-  const hasLaunchVideo = fs.existsSync(launchVideoPath);
-
   return (
     <>
       <JsonLd data={buildOrganizationSchema()} />
       <JsonLd data={buildSoftwareApplicationSchema()} />
       <JsonLd data={buildFaqPageSchema(HOME_FAQS)} />
       <Hero />
-      <LiveTestnetTicker />
       <PlainEnglishExplainer />
+      <DeveloperCta />
+      <LiveTestnetTicker />
       <EcosystemQuickLaunch />
-      <LaunchVideoSection hasLaunchVideo={hasLaunchVideo} />
+      <LaunchVideoSection hasLaunchVideo={false} />
       <ComparisonMatrix />
       <SecurityGuarantees />
-      <DeveloperCta />
     </>
   );
 }

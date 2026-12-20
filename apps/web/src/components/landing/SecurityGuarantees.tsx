@@ -1,51 +1,56 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import React from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Binary,
   FileCheck2,
   KeyRound,
   ShieldCheck,
 } from 'lucide-react';
 
-interface GuaranteeItem {
+interface EngineeringControlItem {
   title: string;
   spec: string;
   detail: string;
   icon: React.ReactNode;
 }
 
-const GUARANTEES: readonly GuaranteeItem[] = [
+const GITHUB_SECURITY_URL =
+  'https://github.com/codebytelabs/Zekko/blob/main/SECURITY.md';
+
+const ENGINEERING_CONTROLS: readonly EngineeringControlItem[] = [
   {
     title: 'Memory-Safe Pure Rust',
     spec: '#![deny(unsafe_code)]',
     detail:
-      'Zero C-FFI wrappers and zero unsafe blocks across zekko-types, zekko-crypto, zekko-ledger, zekko-scan, zekko-wasm, and zekko-testnet-node.',
+      'Zero C-FFI wrappers and zero unsafe blocks enforced across zekko-types, zekko-crypto, zekko-ledger, zekko-scan, zekko-wasm, and zekko-testnet-node.',
     icon: (
       <ShieldCheck className="h-4 w-4 text-brand-primary" aria-hidden="true" />
     ),
   },
   {
-    title: 'Kani-Verified Ledger Arithmetic',
-    spec: 'zekko-ledger + redb',
+    title: 'Bounded Ledger Arithmetic',
+    spec: 'zekko-ledger + Kani',
     detail:
-      'Supply conservation (21T ZKO cap), UTXO transition checks, and Sparse Merkle Tree roots verified with checked arithmetic.',
+      'Kani bounded model checking verifies checked arithmetic for the supply-cap helper (not a full protocol or consensus audit).',
     icon: (
       <FileCheck2 className="h-4 w-4 text-brand-primary" aria-hidden="true" />
     ),
   },
   {
-    title: 'NIST FIPS 204 Pure-Rust Crypto',
+    title: 'Standardized ML-DSA Parameter Sets',
     spec: 'fips204 = "0.5.1"',
     detail:
-      'Standardized ML-DSA-44, ML-DSA-65, and ML-DSA-87 paired with Ed25519 (ed25519-dalek) and secp256k1 (k256) in domain-separated envelopes.',
+      'ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Paired with Ed25519 and secp256k1 in domain-separated envelopes.',
     icon: <Binary className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
   },
   {
-    title: 'Client-Only Private Keys',
+    title: 'Local Evaluation Keys',
     spec: 'PBKDF2-600k + AES-256-GCM',
     detail:
-      'Private keys are generated and encrypted inside your browser or MV3 extension and never transmitted to testnet RPC endpoints.',
+      'Evaluation wallet keys are generated and encrypted in browser storage and not sent to testnet RPC endpoints. Do not use seeds holding real assets.',
     icon: (
       <KeyRound className="h-4 w-4 text-brand-primary" aria-hidden="true" />
     ),
@@ -58,16 +63,16 @@ export function SecurityGuarantees(): React.ReactElement {
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="max-w-2xl">
           <h2 className="font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
-            Engineering guarantees and transparent audit status
+            Engineering controls &amp; audit status
           </h2>
           <p className="mt-3 text-base text-ink-secondary">
-            Built for verifiable cryptographic custody without unsubstantiated
-            security theater.
+            Evidence-linked engineering checks only — no compliance certification
+            or audit sign-off is claimed.
           </p>
         </div>
 
         <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {GUARANTEES.map((item) => (
+          {ENGINEERING_CONTROLS.map((item) => (
             <article
               key={item.title}
               className="rounded-md border border-hairline bg-surface p-5"
@@ -88,18 +93,40 @@ export function SecurityGuarantees(): React.ReactElement {
           ))}
         </div>
 
-        <div className="mt-6 flex items-start gap-3 rounded-md border border-brand-signal/40 bg-brand-signal-subtle p-4 text-sm text-ink-primary">
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0 text-brand-signal"
-            aria-hidden="true"
-          />
-          <div>
-            <span className="font-semibold">Audit Disclosure:</span>{' '}
-            <span className="text-ink-secondary">
-              zekko-testnet-1 is a public post-quantum reference testnet for
-              testing and integration. Independent 3rd-party cryptographic audit
-              is pending prior to mainnet launch.
-            </span>
+        <div className="mt-6 flex flex-col gap-3 rounded-md border border-brand-signal/40 bg-brand-signal-subtle p-4 text-sm text-ink-primary sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-brand-signal"
+              aria-hidden="true"
+            />
+            <div>
+              <span className="font-semibold">Audit pending:</span>{' '}
+              <span className="text-ink-secondary">
+                Public reference testnet · test assets have no monetary value ·
+                service may reset · independent audit pending. ML-DSA is
+                standardized in NIST FIPS 204; Zekko is not represented as a
+                FIPS-validated module.
+              </span>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-3 font-mono text-xs">
+            <a
+              href={GITHUB_SECURITY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-brand-primary hover:underline"
+            >
+              <span>SECURITY.md</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+            <Link
+              href="/docs/security-and-audit"
+              prefetch={false}
+              className="inline-flex items-center gap-1 font-semibold text-brand-primary hover:underline"
+            >
+              <span>Security &amp; Audit</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
           </div>
         </div>
       </div>

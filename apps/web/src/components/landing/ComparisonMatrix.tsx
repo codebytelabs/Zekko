@@ -10,54 +10,54 @@ interface BenchmarkRow {
   signatureBytes: string;
   nativeVerifyUs: string;
   wasmVerifyUs: string;
-  quantumStatus: 'Exposed' | 'Quantum-Safe' | 'Dual-Hardened';
+  typeLabel: 'Classical' | 'ML-DSA' | 'Hybrid';
 }
 
 const BENCHMARK_ROWS: readonly BenchmarkRow[] = [
   {
     scheme: 'Ed25519',
-    role: 'Classical baseline (Solana / Sui / Cosmos)',
+    role: 'Classical baseline',
     publicKeyBytes: '32 B',
     signatureBytes: '64 B',
     nativeVerifyUs: '26.89 µs',
     wasmVerifyUs: '—',
-    quantumStatus: 'Exposed',
+    typeLabel: 'Classical',
   },
   {
     scheme: 'Secp256k1Ecdsa',
-    role: 'Classical baseline (Bitcoin / Ethereum)',
+    role: 'Classical baseline (canonical low-S)',
     publicKeyBytes: '33 B',
     signatureBytes: '64 B',
     nativeVerifyUs: '39.26 µs',
     wasmVerifyUs: '—',
-    quantumStatus: 'Exposed',
+    typeLabel: 'Classical',
   },
   {
     scheme: 'MlDsa65',
-    role: 'Pure NIST FIPS 204 Cat 3',
+    role: 'NIST FIPS 204 Cat 3 parameter set',
     publicKeyBytes: '1,952 B',
     signatureBytes: '3,309 B',
     nativeVerifyUs: '88.01 µs',
     wasmVerifyUs: '—',
-    quantumStatus: 'Quantum-Safe',
+    typeLabel: 'ML-DSA',
   },
   {
     scheme: 'HybridEd25519MlDsa65',
-    role: 'Zekko default dual-curve hybrid',
+    role: 'Ed25519 + ML-DSA-65 envelope',
     publicKeyBytes: '1,984 B',
     signatureBytes: '3,373 B',
     nativeVerifyUs: '114.63 µs',
     wasmVerifyUs: '162.00 µs',
-    quantumStatus: 'Dual-Hardened',
+    typeLabel: 'Hybrid',
   },
   {
     scheme: 'HybridSecp256k1MlDsa65',
-    role: 'EVM-compatible dual-curve hybrid',
+    role: 'secp256k1 + ML-DSA-65 envelope',
     publicKeyBytes: '1,985 B',
     signatureBytes: '3,373 B',
     nativeVerifyUs: '126.95 µs',
     wasmVerifyUs: '304.00 µs',
-    quantumStatus: 'Dual-Hardened',
+    typeLabel: 'Hybrid',
   },
 ];
 
@@ -68,14 +68,18 @@ export function ComparisonMatrix(): React.ReactElement {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
-              Measured signature footprint and verification speed
+              Measured signature sizes and verification timings
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-secondary sm:text-base">
-              Reproducible Criterion and Node.js WASM measurements from{' '}
-              <code className="text-ink-primary">docs/BENCHMARKS_PQ.md</code> on
-              Apple M3 Pro. Post-quantum security trades 64-byte signatures for
-              3,373-byte hybrid envelopes while keeping browser verification
-              sub-millisecond.
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-ink-secondary sm:text-base">
+              Criterion native benchmarks (<code className="text-ink-primary">rustc 1.100.1</code>)
+              and Node.js <code className="text-ink-primary">v22.20.0</code> WASM
+              timings from{' '}
+              <code className="text-ink-primary">docs/BENCHMARKS_PQ.md</code> on{' '}
+              <strong className="font-medium text-ink-primary">
+                Apple M3 Pro (11 cores, 18 GiB RAM, macOS 15.6.1)
+              </strong>
+              . Measurements cover standalone signature verification only — not
+              consensus, finality, or audit evidence.
             </p>
           </div>
           <Link
@@ -83,7 +87,7 @@ export function ComparisonMatrix(): React.ReactElement {
             prefetch={false}
             className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold text-brand-primary hover:underline"
           >
-            <span>Run Live Browser Benchmark</span>
+            <span>Try browser verification</span>
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -93,7 +97,7 @@ export function ComparisonMatrix(): React.ReactElement {
             <thead>
               <tr className="border-b border-hairline bg-surface font-mono text-xs text-ink-secondary">
                 <th className="px-4 py-3 font-medium">Scheme</th>
-                <th className="px-4 py-3 font-medium">Role</th>
+                <th className="px-4 py-3 font-medium">Parameter Role</th>
                 <th className="px-4 py-3 text-right font-medium">Public Key</th>
                 <th className="px-4 py-3 text-right font-medium">Signature</th>
                 <th className="px-4 py-3 text-right font-medium">
@@ -102,7 +106,7 @@ export function ComparisonMatrix(): React.ReactElement {
                 <th className="px-4 py-3 text-right font-medium">
                   WASM Verify
                 </th>
-                <th className="px-4 py-3 font-medium">Shor Resistance</th>
+                <th className="px-4 py-3 font-medium">Category</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline">
@@ -129,14 +133,14 @@ export function ComparisonMatrix(): React.ReactElement {
                   <td className="px-4 py-3.5">
                     <span
                       className={`inline-block rounded-xs border px-2 py-0.5 font-mono text-xs ${
-                        row.quantumStatus === 'Dual-Hardened'
+                        row.typeLabel === 'Hybrid'
                           ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
-                          : row.quantumStatus === 'Quantum-Safe'
+                          : row.typeLabel === 'ML-DSA'
                             ? 'border-brand-primary/40 bg-brand-primary-subtle text-brand-primary'
                             : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal'
                       }`}
                     >
-                      {row.quantumStatus}
+                      {row.typeLabel}
                     </span>
                   </td>
                 </tr>
