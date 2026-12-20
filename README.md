@@ -19,7 +19,7 @@
 > **Developer Preview &amp; Audit Disclosure:**
 > - **Audit status:** Independent third-party cryptographic audit is **pending**. Use for evaluation, R&amp;D, and non-production fixtures only — **do not** use for production custody, real assets, or customer secrets.
 > - **Standards:** ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module.
-> - **Registry status:** Source preview only. `zekko-scan`, `zekko-types`, `zekko-crypto`, and `zekko-wasm` are **not** yet published on crates.io; `@zekko/pq-sdk`, `@zekko/provider`, and `@zekko/design-tokens` are **not** yet published on npm. Tag `v0.1.0-scanner` is **pending maintainer creation** and fresh-environment verification.
+> - **Registry status:** Source preview on registries (`zekko-scan`, `zekko-types`, `zekko-crypto`, and `zekko-wasm` are **not** yet published on crates.io; `@zekko/pq-sdk`, `@zekko/provider`, and `@zekko/design-tokens` are **not** yet published on npm). `zekko-scan` is available today via the verified immutable Git tag [`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner) (`52635819`).
 > - **Optional testnet:** Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
 
 ---
@@ -28,25 +28,28 @@
 
 `zekko-scan` runs offline with zero telemetry and zero uploads against supported repository files and manifests. No findings is **not** a clean bill of health; the numeric score is a heuristic, not a readiness certification.
 
-### Source checkout (verified path until `v0.1.0-scanner` tag exists)
+### Install from verified Git tag ([`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner))
 
-Requires `rustc 1.100.1` (see [`rust-toolchain.toml`](rust-toolchain.toml)).
-
-```bash
-# Generate CycloneDX 1.6 CBOM JSON
-cargo run --locked -p zekko-scan -- repo ./my-repo --format cbom --out cbom.json
-
-# Generate SARIF 2.1.0 JSON for CI artifact review / opt-in Code Scanning
-cargo run --locked -p zekko-scan -- repo ./my-repo --format sarif --out sarif.json
-
-# Optional deterministic CI gate (writes report first, exits 2 on policy failure)
-cargo run --locked -p zekko-scan -- repo ./my-repo --format sarif --fail-on high --out sarif.json
-```
-
-**Planned tagged install (pending maintainer creation of `v0.1.0-scanner` and fresh-runner verification — do not advertise as live until L02 completes):**
+Requires `rustc 1.100.1` (see [`rust-toolchain.toml`](rust-toolchain.toml)). Externally verified against immutable tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`; not yet published on crates.io):
 
 ```bash
 cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+
+# Generate CycloneDX 1.6 CBOM JSON
+zekko-scan repo ./my-repo --format cbom --out cbom.json
+
+# Generate SARIF 2.1.0 JSON for CI artifact review / opt-in Code Scanning
+zekko-scan repo ./my-repo --format sarif --out sarif.json
+
+# Optional deterministic CI gate (writes report first, exits 2 on policy failure)
+zekko-scan repo ./my-repo --format sarif --fail-on high --out sarif.json
+```
+
+### Or run from a source checkout
+
+```bash
+cargo run --locked -p zekko-scan -- repo ./my-repo --format cbom --out cbom.json
+cargo run --locked -p zekko-scan -- repo ./my-repo --format sarif --out sarif.json
 ```
 
 Exit codes: `0` pass · `2` policy violation (after output is written) · `1` runtime/IO error.
@@ -89,6 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Optional Public Reference Testnet (`zekko-testnet-1`)
 
 > Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
+> Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).
 
 ```bash
 # Run a disposable local testnet node (REST, JSON-RPC 2.0, WebSocket /ws)
@@ -137,7 +141,7 @@ Criterion native benchmarks (`rustc 1.100.1 (20ddd0171 2026-11-25)`) and Node.js
 | `zekko-types` | [`crates/zekko-types`](crates/zekko-types) | Source preview (not on crates.io) | `CryptoScheme`, `HybridEnvelope` (`ZEKKO_ENV_V1`), bounded codecs, Bech32m `zk1` |
 | `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | Source preview (not on crates.io) | Pure-Rust ML-DSA (`fips204`), Ed25519/secp256k1 hybrids, `AgileKeypair`, `AuditedSigner`, KAT vectors |
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview (not on crates.io) | `wasm-bindgen` bindings for `wasm32-unknown-unknown` |
-| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Source preview (`v0.1.0-scanner` tag pending) | Offline crypto inventory CLI (CycloneDX 1.6 `cbom`, `sarif` 2.1.0, Markdown/JSON) |
+| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Git tag [`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner) (not on crates.io) | Offline crypto inventory CLI (CycloneDX 1.6 `cbom`, `sarif` 2.1.0, Markdown/JSON) |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness |
 | `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-1` (`redb`, REST, JSON-RPC 2.0, `/ws`, faucet, AMM pools) |
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | Source preview (not on npm) | TypeScript wrapper over `zekko-wasm` |

@@ -117,6 +117,7 @@ test.describe('Landing, Accessibility & Zero-Error Route Sweep', () => {
         await page.reload({ waitUntil: 'domcontentloaded' });
 
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await expect(page.getByRole('button', { name: 'Toggle color theme' })).toBeVisible();
         await assertNoHorizontalOverflow(page, `/ (${theme} ${vp.width}px)`);
 
         const logos = await page.evaluate(() => {
@@ -161,6 +162,14 @@ test.describe('Landing, Accessibility & Zero-Error Route Sweep', () => {
         }
       }
     }
+
+    const themeBtn = page.getByRole('button', { name: 'Toggle color theme' });
+    await themeBtn.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(themeBtn).toBeVisible();
+    await themeBtn.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(themeBtn).toBeVisible();
 
     errors.assertClean();
   });

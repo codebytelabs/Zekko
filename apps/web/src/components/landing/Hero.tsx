@@ -56,14 +56,14 @@ export function Hero(): React.ReactElement {
                   className="h-3.5 w-3.5 text-brand-primary"
                   aria-hidden="true"
                 />
-                <span>Runnable source-checkout example</span>
+                <span>Install &amp; run offline (v0.1.0-scanner)</span>
               </span>
               <span>offline · no network</span>
             </div>
             <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-ink-primary">
-              <code>{`# Source preview (v0.1.0-scanner tag pending maintainer creation)
-cargo run --locked -p zekko-scan -- repo ./my-repo --format cbom --out cbom.json
-cargo run --locked -p zekko-scan -- repo ./my-repo --format sarif --out sarif.json`}</code>
+              <code>{`cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+zekko-scan repo ./my-repo --format cbom --out cbom.json
+zekko-scan repo ./my-repo --format sarif --out sarif.json`}</code>
             </pre>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-hairline bg-void px-4 py-2.5 font-mono text-xs text-ink-secondary">
               <span>Expected artifacts:</span>

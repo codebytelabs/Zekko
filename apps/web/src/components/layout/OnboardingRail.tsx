@@ -25,35 +25,37 @@ export function OnboardingRail(): React.ReactElement | null {
   const {
     onboardingDismissed,
     completedSteps,
+    shellHydrated,
     dismissOnboarding,
     openWalletDrawer,
   } = useAppShell();
 
-  if (onboardingDismissed) {
+  if (shellHydrated && onboardingDismissed) {
     return null;
   }
 
   const completedCount = completedSteps.length;
+  const counterLabel = shellHydrated ? `${completedCount}/5` : '—/5';
 
   return (
     <section
-      aria-label="Try Zekko PQ in 60 Seconds"
-      className="border-b border-hairline bg-surface"
+      aria-label="5-Step Testnet Tour"
+      className="zekko-onboarding-rail border-b border-hairline bg-surface"
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="font-mono text-xs font-semibold text-brand-primary">
-              Try Zekko PQ in 60 Seconds
+              5-Step Testnet Tour
             </span>
-            <span className="rounded-xs border border-hairline bg-void px-1.5 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
-              {completedCount}/5
+            <span className="min-w-[2.5rem] rounded-xs border border-hairline bg-void px-1.5 py-0.5 text-center font-mono text-xs tabular-nums text-ink-secondary">
+              {counterLabel}
             </span>
           </div>
           <button
             type="button"
             onClick={dismissOnboarding}
-            aria-label="Dismiss 60-second checklist"
+            aria-label="Dismiss 5-step testnet tour"
             className="rounded-xs p-1 text-ink-secondary hover:text-ink-primary lg:hidden"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -62,7 +64,7 @@ export function OnboardingRail(): React.ReactElement | null {
 
         <ol className="flex flex-wrap items-center gap-2">
           {CHECKLIST_STEPS.map((step) => {
-            const done = completedSteps.includes(step.id);
+            const done = shellHydrated && completedSteps.includes(step.id);
             const commonClass = `inline-flex items-center gap-1.5 rounded-xs border px-2.5 py-1 font-mono text-xs transition-colors duration-150 ${
               done
                 ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
@@ -109,7 +111,7 @@ export function OnboardingRail(): React.ReactElement | null {
         <button
           type="button"
           onClick={dismissOnboarding}
-          aria-label="Dismiss 60-second checklist"
+          aria-label="Dismiss 5-step testnet tour"
           className="hidden rounded-xs border border-hairline bg-void p-1 text-ink-secondary hover:text-ink-primary lg:inline-flex"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />

@@ -63,3 +63,7 @@
 [data-theme="light"] .zekko-logo-light {
   display: block;
 }
+
+[data-onboarding-dismissed="true"] .zekko-onboarding-rail {
+  display: none;
+}

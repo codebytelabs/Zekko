@@ -119,9 +119,12 @@ export function EcosystemQuickLaunch(): React.ReactElement {
           </Link>
         </div>
 
-        <p className="mt-5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-4 py-2.5 text-xs text-ink-primary">
-          {TESTNET_NOTICE}
-        </p>
+        <div className="mt-5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-4 py-2.5 text-xs leading-relaxed text-ink-primary">
+          <p>{TESTNET_NOTICE}</p>
+          <p className="mt-1">
+            Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).
+          </p>
+        </div>
 
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {LAUNCH_CARDS.map((card) => (

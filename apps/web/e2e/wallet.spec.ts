@@ -130,6 +130,30 @@ test.describe('Wallet Create, Import, Lock/Unlock & Persistence', () => {
     await portfolio.getByRole('button', { name: 'Disconnect' }).click();
     await expect(portfolio).toBeHidden();
 
+    // Seed 5/5 progress while vault exists (locked), confirm reload preserves it, then delete vault -> resets to 0/5
+    await page.evaluate(() => {
+      window.localStorage.setItem(
+        'zekko_onboarding_v1',
+        JSON.stringify({
+          dismissed: false,
+          completed: ['wallet', 'faucet', 'transfer', 'swap', 'verify'],
+        })
+      );
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const tour = page.locator('section[aria-label="5-Step Testnet Tour"]');
+    await expect(tour).toContainText('5/5', { timeout: 15_000 });
+
+    await page.getByRole('button', { name: 'Replace or delete stored vault' }).click();
+    await page.getByRole('button', { name: 'Delete Stored Vault' }).click();
+    await expect(tour).toContainText('0/5');
+    expect(
+      await page.evaluate(() => {
+        const raw = window.localStorage.getItem('zekko_onboarding_v1');
+        return raw ? (JSON.parse(raw) as { completed?: string[] }).completed : null;
+      })
+    ).toEqual([]);
+
     errors.assertClean();
   });
 

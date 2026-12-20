@@ -100,9 +100,11 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        <link rel="preload" as="image" href="/zekko-lockup-dark.svg" />
+        <link rel="preload" as="image" href="/zekko-lockup-light.svg" />
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var t=localStorage.getItem('zekko_theme_v1');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;}}catch(e){}`,
+            __html: `try{var t=localStorage.getItem('zekko_theme_v1');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;}var o=JSON.parse(localStorage.getItem('zekko_onboarding_v1')||'null');if(o&&o.dismissed){document.documentElement.dataset.onboardingDismissed='true';}}catch(e){}`,
           }}
         />
       </head>

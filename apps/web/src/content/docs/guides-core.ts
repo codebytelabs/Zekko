@@ -89,13 +89,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             language: 'typescript',
             filename: 'sign-local.ts',
             code: `import {
-  init,
+  initPqSdk,
   generateKeypair,
   signEnvelope,
   verifyEnvelope,
 } from '@zekko/pq-sdk';
 
-await init();
+await initPqSdk();
 
 const kp = generateKeypair('hybrid-ed25519-mldsa65');
 const payload = new TextEncoder().encode('zekko-testnet-1 intent');
@@ -115,16 +115,17 @@ console.log('keyId:', kp.keyIdHex, 'scheme:', envelope.scheme);`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Inventory recognized cryptographic patterns offline and emit CycloneDX 1.6 CBOM JSON or SARIF 2.1.0 for CI review. `zekko-scan` is currently a source preview (not yet published on crates.io; tag `v0.1.0-scanner` is pending maintainer creation).',
+            text: 'Inventory recognized cryptographic patterns offline and emit CycloneDX 1.6 CBOM JSON or SARIF 2.1.0 for CI review. `zekko-scan` is not yet published on crates.io; install today via the verified immutable Git tag [`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner) (`52635819`).',
           },
           {
             type: 'code',
             language: 'bash',
             filename: 'terminal',
-            code: `# Run from a repository checkout (offline, zero telemetry)
-cargo run --locked -p zekko-scan -- repo . --format markdown
-cargo run --locked -p zekko-scan -- repo . --format cbom --out cbom.json
-cargo run --locked -p zekko-scan -- repo . --format sarif --out sarif.json`,
+            code: `# Install from verified immutable Git tag v0.1.0-scanner (offline, zero telemetry)
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+zekko-scan repo . --format markdown
+zekko-scan repo . --format cbom --out cbom.json
+zekko-scan repo . --format sarif --out sarif.json`,
           },
         ],
       },
@@ -411,7 +412,7 @@ assert_eq!(entries[0].seq, 0);`,
             headers: ['Export', 'Type / Purpose'],
             rows: [
               ['CryptoScheme', "Union of 'ed25519' | 'secp256k1-ecdsa' | 'mldsa-44' | 'mldsa-65' | 'mldsa-87' | 'hybrid-ed25519-mldsa65' | 'hybrid-secp256k1-mldsa65' | 'hybrid-ed25519-mldsa87' | 'hybrid-secp256k1-mldsa87'"],
-              ['init()', 'Initializes the WebAssembly module idempotently (browser or Node.js).'],
+              ['initPqSdk()', 'Initializes the WebAssembly module idempotently (browser or Node.js).'],
               ['supportedSchemes()', 'Returns SchemeInfo[] with exact key and signature byte counts.'],
               ['generateKeypair(scheme)', 'Generates a HybridKeypair locally using CSPRNG.'],
               ['deriveKeypairFromSeed(scheme, seedHex)', 'Deterministic derivation matching Rust AgileKeypair::from_master_seed.'],
@@ -493,7 +494,7 @@ assert_eq!(entries[0].seq, 0);`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Copy these parameters into local scripts or custom RPC clients (minimum fee `0.001 tZKO` = `10^15 zek`).',
+            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus). Copy these parameters into local scripts or custom RPC clients (minimum fee `0.001 tZKO` = `10^15 zek`).',
           },
           {
             type: 'add-testnet-card',

@@ -74,9 +74,10 @@ cargo run --locked -p zekko-scan -- repo ./fixture \\
                   aria-hidden="true"
                 />
                 <span>
-                  Source preview: not yet published on crates.io; tagged install
-                  (<code className="text-ink-primary">v0.1.0-scanner</code>) is
-                  pending maintainer creation and fresh-runner verification.
+                  Not yet published on crates.io; install today from the
+                  verified immutable Git tag{' '}
+                  <code className="text-ink-primary">v0.1.0-scanner</code> (
+                  <code className="text-ink-primary">52635819</code>).
                 </span>
               </li>
             </ul>

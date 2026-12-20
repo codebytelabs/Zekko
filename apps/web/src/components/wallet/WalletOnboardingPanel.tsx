@@ -50,7 +50,7 @@ export function WalletOnboardingPanel({
     disconnect,
     webVault,
   } = useZekko();
-  const { markOnboardingStep } = useAppShell();
+  const { markOnboardingStep, resetOnboarding } = useAppShell();
 
   const [tab, setTab] = useState<ConnectorTab>('web-vault');
   const [vaultAction, setVaultAction] = useState<VaultAction>('create');
@@ -236,12 +236,13 @@ export function WalletOnboardingPanel({
   const handleResetVault = useCallback((): void => {
     webVault.clearVault();
     disconnect();
+    resetOnboarding();
     setConfirmReset(false);
     setShowRestoreExisting(false);
     setPassphrase('');
     setConfirmPassphrase('');
     setLocalError(null);
-  }, [webVault, disconnect]);
+  }, [webVault, disconnect, resetOnboarding]);
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

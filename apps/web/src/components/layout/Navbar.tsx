@@ -30,7 +30,7 @@ const NAV_ROUTES: readonly NavRoute[] = [
 
 export function Navbar(): React.ReactElement {
   const pathname = usePathname();
-  const { theme, toggleTheme, openWalletDrawer } = useAppShell();
+  const { toggleTheme, openWalletDrawer } = useAppShell();
   const { account, balances, pendingTxs, lastConfirmedAnnouncement } = useZekko();
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
@@ -54,6 +54,9 @@ export function Navbar(): React.ReactElement {
               alt="Zekko"
               width={144}
               height={32}
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
               className="zekko-logo-dark h-8 w-auto"
             />
             <img
@@ -61,6 +64,9 @@ export function Navbar(): React.ReactElement {
               alt="Zekko"
               width={144}
               height={32}
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
               className="zekko-logo-light h-8 w-auto"
             />
           </Link>
@@ -99,16 +105,11 @@ export function Navbar(): React.ReactElement {
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={
-              theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
-            }
+            aria-label="Toggle color theme"
             className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-hairline bg-surface text-ink-secondary transition-colors duration-150 hover:border-border-strong hover:text-ink-primary"
           >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4" aria-hidden="true" />
-            )}
+            <Sun className="zekko-logo-dark h-4 w-4" aria-hidden="true" />
+            <Moon className="zekko-logo-light h-4 w-4" aria-hidden="true" />
           </button>
 
           <button

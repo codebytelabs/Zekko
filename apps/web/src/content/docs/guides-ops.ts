@@ -123,8 +123,8 @@ zekko-scan repo . --format sarif --out results.sarif`,
           {
             type: 'callout',
             tone: 'info',
-            title: 'Tag pending maintainer release (L02)',
-            text: 'The pinned installer command below references immutable tag `v0.1.0-scanner`, which is **pending tag creation** during L02 maintainer release sign-off. Do not rely on moving branch refs in production CI.',
+            title: 'Verified immutable release tag (v0.1.0-scanner)',
+            text: 'The pinned installer command below references the live immutable Git tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`), published at `https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner` and externally verified via `cargo install --locked`. `zekko-scan` is not yet published on crates.io. Do not rely on moving branch refs in production CI.',
           },
           {
             type: 'paragraph',
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
 
-      # Pending maintainer creation of immutable tag v0.1.0-scanner (L02)
+      # Verified immutable Git tag v0.1.0-scanner (https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner)
       - name: Install pinned zekko-scan
         run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
 
@@ -352,7 +352,7 @@ cargo bench -p zekko-crypto --bench pq_bench -- --quick`,
             type: 'callout',
             tone: 'info',
             title: 'Public reference testnet · test assets have no monetary value',
-            text: '`tZKO`, `tUSDC`, and `tWBTC` on `zekko-testnet-1` are disposable testnet tokens for evaluating signatures, swaps, and explorer indexing. Service may reset and independent audit is pending. This page is technical documentation of node constants, **not** a token plan.',
+            text: '`tZKO`, `tUSDC`, and `tWBTC` on `zekko-testnet-1` are disposable testnet tokens for evaluating signatures, swaps, and explorer indexing. Service may reset and independent audit is pending. Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus). This page is technical documentation of node constants, **not** a token plan.',
           },
           {
             type: 'paragraph',

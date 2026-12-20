@@ -37,9 +37,11 @@ interface AppShellContextValue {
   closeWalletDrawer: () => void;
   onboardingDismissed: boolean;
   completedSteps: readonly OnboardingStepId[];
+  shellHydrated: boolean;
   markOnboardingStep: (step: OnboardingStepId) => void;
   dismissOnboarding: () => void;
   reopenOnboarding: () => void;
+  resetOnboarding: () => void;
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
@@ -77,16 +79,45 @@ function writePersistedOnboarding(state: OnboardingPersistedState): void {
 }
 
 function WalletOnboardingSync({
+  shellHydrated,
+  completedStepsCount,
   onWalletConnected,
+  onResetOnboarding,
 }: {
+  shellHydrated: boolean;
+  completedStepsCount: number;
   onWalletConnected: () => void;
+  onResetOnboarding: () => void;
 }): null {
-  const { account } = useZekko();
+  const { account, hasWebVault, hasExtension, rpcReady, webVault } = useZekko();
   useEffect(() => {
     if (account) {
       onWalletConnected();
     }
   }, [account, onWalletConnected]);
+
+  useEffect(() => {
+    if (!shellHydrated || !rpcReady) return;
+    if (
+      !hasWebVault &&
+      !webVault.hasVault() &&
+      !hasExtension &&
+      !account &&
+      completedStepsCount > 0
+    ) {
+      onResetOnboarding();
+    }
+  }, [
+    shellHydrated,
+    rpcReady,
+    hasWebVault,
+    hasExtension,
+    webVault,
+    account,
+    completedStepsCount,
+    onResetOnboarding,
+  ]);
+
   return null;
 }
 
@@ -117,6 +148,11 @@ export function AppProviders({
     const savedOnboarding = readPersistedOnboarding();
     setOnboardingDismissed(savedOnboarding.dismissed);
     setCompletedSteps(savedOnboarding.completed);
+    if (savedOnboarding.dismissed) {
+      document.documentElement.dataset.onboardingDismissed = 'true';
+    } else {
+      delete document.documentElement.dataset.onboardingDismissed;
+    }
     setHydrated(true);
   }, []);
 
@@ -163,6 +199,9 @@ export function AppProviders({
 
   const dismissOnboarding = useCallback((): void => {
     setOnboardingDismissed(true);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.onboardingDismissed = 'true';
+    }
     writePersistedOnboarding({
       dismissed: true,
       completed: completedSteps,
@@ -171,11 +210,22 @@ export function AppProviders({
 
   const reopenOnboarding = useCallback((): void => {
     setOnboardingDismissed(false);
+    if (typeof document !== 'undefined') {
+      delete document.documentElement.dataset.onboardingDismissed;
+    }
     writePersistedOnboarding({
       dismissed: false,
       completed: completedSteps,
     });
   }, [completedSteps]);
+
+  const resetOnboarding = useCallback((): void => {
+    setCompletedSteps([]);
+    writePersistedOnboarding({
+      dismissed: onboardingDismissed,
+      completed: [],
+    });
+  }, [onboardingDismissed]);
 
   const markWalletComplete = useCallback((): void => {
     markOnboardingStep('wallet');
@@ -191,9 +241,11 @@ export function AppProviders({
       closeWalletDrawer,
       onboardingDismissed,
       completedSteps,
+      shellHydrated: hydrated,
       markOnboardingStep,
       dismissOnboarding,
       reopenOnboarding,
+      resetOnboarding,
     }),
     [
       theme,
@@ -204,16 +256,23 @@ export function AppProviders({
       closeWalletDrawer,
       onboardingDismissed,
       completedSteps,
+      hydrated,
       markOnboardingStep,
       dismissOnboarding,
       reopenOnboarding,
+      resetOnboarding,
     ]
   );
 
   return (
     <AppShellContext.Provider value={value}>
       <ZekkoProvider>
-        <WalletOnboardingSync onWalletConnected={markWalletComplete} />
+        <WalletOnboardingSync
+          shellHydrated={hydrated}
+          completedStepsCount={completedSteps.length}
+          onWalletConnected={markWalletComplete}
+          onResetOnboarding={resetOnboarding}
+        />
         {children}
       </ZekkoProvider>
     </AppShellContext.Provider>

@@ -60,7 +60,7 @@ const HYBRID_SCHEME_OPTIONS: readonly {
 ];
 
 export function WalletDrawer(): React.ReactElement | null {
-  const { isWalletDrawerOpen, closeWalletDrawer } = useAppShell();
+  const { isWalletDrawerOpen, closeWalletDrawer, resetOnboarding } = useAppShell();
   const {
     account,
     mode,
@@ -192,10 +192,11 @@ export function WalletDrawer(): React.ReactElement | null {
   const handleResetVault = useCallback((): void => {
     webVault.clearVault();
     disconnect();
+    resetOnboarding();
     setConfirmReset(false);
     setPassphrase('');
     setLocalError(null);
-  }, [webVault, disconnect]);
+  }, [webVault, disconnect, resetOnboarding]);
 
   if (!isWalletDrawerOpen) return null;
 

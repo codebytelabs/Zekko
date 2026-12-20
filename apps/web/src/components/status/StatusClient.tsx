@@ -747,6 +747,9 @@ export function StatusClient(): React.ReactElement {
             last sample time, block height, confirmed demo transactions, and
             source/deployment identity.
           </p>
+          <p className="mt-3 max-w-2xl rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3.5 py-2 text-xs leading-relaxed text-ink-primary">
+            Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).
+          </p>
           <p className="mt-2 text-xs text-ink-secondary">
             Source &amp; deployment identity:{' '}
             <a

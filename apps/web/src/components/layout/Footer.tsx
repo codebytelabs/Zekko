@@ -20,6 +20,8 @@ export function Footer(): React.ReactElement {
                 alt="Zekko"
                 width={144}
                 height={32}
+                loading="eager"
+                decoding="sync"
                 className="zekko-logo-dark h-8 w-auto"
               />
               <img
@@ -27,6 +29,8 @@ export function Footer(): React.ReactElement {
                 alt="Zekko"
                 width={144}
                 height={32}
+                loading="eager"
+                decoding="sync"
                 className="zekko-logo-light h-8 w-auto"
               />
             </Link>

@@ -1,7 +1,7 @@
 # Zekko Scan Developer Preview (`zekko-pq`) — Implementation Status
 
 > **Last Updated:** 2026-12-20 · **Baseline SHA:** `5550879a` · **Toolchain:** `rustc 1.100.1` (`20ddd0171 2026-11-25`) · **License:** `MIT OR Apache-2.0`
-> **Release Target:** `v0.1.0-scanner` (**pending maintainer tag creation &amp; fresh-environment verification**; existing `v1.0.1-testnet` tag points to `849a3351`, not `5550879a`).
+> **Release Target:** [`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner) (**live immutable Git tag on `526358198cf0c5f6f3cb50440f9d7895f75732b5`**, externally verified via `cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan`; existing `v1.0.1-testnet` tag points to `849a3351`).
 > **Audit Status:** **Pending.** Do not use for production custody, real assets, or customer secrets.
 > **Standards Note:** ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module.
 
@@ -11,7 +11,7 @@
 
 | Artifact | crates.io / npm Status | Current Verified Path |
 |---|---|---|
-| `zekko-scan` (`0.1.0`) | **Not published** (404 on crates.io) | Source checkout (`cargo run --locked -p zekko-scan -- ...`); tagged `v0.1.0-scanner` git install pending L02 |
+| `zekko-scan` (`0.1.0`) | **Not published** (404 on crates.io) | Live immutable Git tag [`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner) (`cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan`) &amp; source checkout |
 | `zekko-types`, `zekko-crypto`, `zekko-wasm` | **Not published** (404 on crates.io) | Source checkout only |
 | `@zekko/pq-sdk` | **Not published** (404 on npm) | Local build (`packages/pq-sdk`) |
 | `@zekko/provider` | **Not published** (404 on npm; uses `file:../pq-sdk`) | Internal workspace package |
@@ -40,7 +40,7 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 | `zekko-types` | [`crates/zekko-types`](crates/zekko-types) | Source preview | `cargo test --workspace --all-features`, `wasm32` check, `#![deny(unsafe_code)]` |
 | `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | Source preview | Pure-Rust `fips204 = "0.5.1"` (ML-DSA-44/65/87), `AuditedSigner`, Criterion bench (`docs/BENCHMARKS_PQ.md`, Apple M3 Pro, signature verification only), KAT vectors |
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview | `wasm32-unknown-unknown` build (`246.36 KiB` gzipped `.wasm`), `wasm-bindgen = "0.2.130"` |
-| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Source preview | Offline `repo` &amp; `keys` scanner (CycloneDX 1.6 CBOM, SARIF 2.1.0, Markdown/JSON, `--fail-on`, `--fail-under`); `v0.1.0-scanner` tag pending L02 |
+| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Released (`v0.1.0-scanner` Git tag; not on crates.io) | Offline `repo` &amp; `keys` scanner (CycloneDX 1.6 CBOM, SARIF 2.1.0, Markdown/JSON, `--fail-on`, `--fail-under`); externally verified on `v0.1.0-scanner` (`52635819`) |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness (not a protocol audit) |
 | `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-1` `redb` node (`30 s` default idle heartbeat, `2 s` active sealer), REST + JSON-RPC 2.0 + `/ws`, faucet, AMM pools (`tZKO-tUSDC`, `tZKO-tWBTC`) |
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | Source preview | TypeScript/ESM wrapper (`tsc` + `vitest run`) over `zekko-wasm` |

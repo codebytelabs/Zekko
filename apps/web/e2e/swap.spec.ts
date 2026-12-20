@@ -278,7 +278,7 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
 
     await newWallet(page);
     await page
-      .locator('section[aria-label="Try Zekko PQ in 60 Seconds"] a[href="/swap"], footer a[href="/swap"]')
+      .locator('section[aria-label="5-Step Testnet Tour"] a[href="/swap"], footer a[href="/swap"]')
       .first()
       .click();
     await expect(page).toHaveURL(/\/swap$/);

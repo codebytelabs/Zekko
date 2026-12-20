@@ -270,7 +270,7 @@ export async function claimFaucet(
   const preserveSession = options.useConnectedWallet !== false && !options.address;
   const inAppFaucetLink = page
     .locator(
-      'section[aria-label="Try Zekko PQ in 60 Seconds"] a[href="/faucet"], nav[aria-label="Primary navigation"] a[href="/faucet"], footer a[href="/faucet"]'
+      'section[aria-label="5-Step Testnet Tour"] a[href="/faucet"], nav[aria-label="Primary navigation"] a[href="/faucet"], footer a[href="/faucet"]'
     )
     .first();
 
