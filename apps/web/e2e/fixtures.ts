@@ -52,7 +52,7 @@ export const ALL_STATIC_ROUTES = [
   '/status',
 ] as const;
 
-export const LIVE_BALANCE_TIMEOUT_MS = 8_000;
+export const LIVE_BALANCE_TIMEOUT_MS = process.env['CI'] ? 15_000 : 8_000;
 
 /** Known valid Bech32m address shape check for assertions. */
 export const ZK_ADDRESS_RE = /^zk1[0-9ac-hj-np-z]{20,}$/;

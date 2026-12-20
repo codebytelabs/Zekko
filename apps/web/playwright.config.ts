@@ -45,7 +45,7 @@ export default defineConfig({
     channel: process.env['PLAYWRIGHT_CHROME_CHANNEL'] || undefined,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    video: process.env['CI'] ? 'retain-on-failure' : 'off',
+    video: 'off',
   },
   projects: [
     {

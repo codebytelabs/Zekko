@@ -15,7 +15,7 @@ path       = "src/lib.rs"
 
 [dependencies]
 zekko-types  = { workspace = true }
-zekko-crypto = { path = "../zekko-crypto", default-features = false, features = ["ml-dsa", "secp256k1", "wasm"] }
+zekko-crypto = { workspace = true, default-features = false, features = ["ml-dsa", "secp256k1", "wasm"] }
 wasm-bindgen = { workspace = true }
 serde        = { workspace = true }
 serde_json   = { workspace = true }

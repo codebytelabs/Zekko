@@ -160,6 +160,8 @@ jobs:
     name: Fuzz smoke (nightly)
     if: github.ref == 'refs/heads/main' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -167,11 +169,11 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install --locked cargo-fuzz
       - name: Fuzz hybrid envelope (30s)
-        run: cargo fuzz run --fuzz-dir fuzz fuzz_hybrid_envelope -- -max_total_time=30 -rss_limit_mb=4096
+        run: cargo +nightly fuzz run --fuzz-dir fuzz fuzz_hybrid_envelope -- -max_total_time=30 -rss_limit_mb=4096
       - name: Fuzz ML-DSA verify (30s)
-        run: cargo fuzz run --fuzz-dir fuzz fuzz_mldsa_verify -- -max_total_time=30 -rss_limit_mb=4096
+        run: cargo +nightly fuzz run --fuzz-dir fuzz fuzz_mldsa_verify -- -max_total_time=30 -rss_limit_mb=4096
       - name: Fuzz ledger apply (30s)
-        run: cargo fuzz run --fuzz-dir fuzz fuzz_ledger_apply -- -max_total_time=30 -rss_limit_mb=4096
+        run: cargo +nightly fuzz run --fuzz-dir fuzz fuzz_ledger_apply -- -max_total_time=30 -rss_limit_mb=4096
 
   qa:
     name: QA E2E & API contract (Playwright, zero-skip)
