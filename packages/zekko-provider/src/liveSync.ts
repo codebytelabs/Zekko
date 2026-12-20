@@ -875,3 +875,62 @@ export class RpcHealthMonitor {
     });
   }
 }
+
+export interface SigningSessionSnapshot {
+  readonly gen: number;
+  readonly rpcUrl: string;
+  readonly address: string | null;
+}
+
+export class SigningSessionChangedError extends Error {
+  constructor(
+    message = 'RPC endpoint or wallet session changed while preparing transaction; submission cancelled. Review and retry on the active endpoint.'
+  ) {
+    super(message);
+    this.name = 'SigningSessionChangedError';
+  }
+}
+
+export function assertSigningSessionUnchanged(
+  expected: SigningSessionSnapshot,
+  current: SigningSessionSnapshot
+): void {
+  if (
+    current.gen !== expected.gen ||
+    current.rpcUrl !== expected.rpcUrl ||
+    current.address !== expected.address
+  ) {
+    throw new SigningSessionChangedError();
+  }
+}
+
+export interface GuardedSubmissionOptions<TEnvelope, TResult> {
+  readonly getSession: () => SigningSessionSnapshot;
+  readonly resolveNonce: (rpcUrl: string) => Promise<number>;
+  readonly sign: (nonce: number) => Promise<TEnvelope>;
+  readonly submit: (rpcUrl: string, envelope: TEnvelope) => Promise<TResult>;
+}
+
+/**
+ * Guards an async prepare -> sign -> submit transaction flow against mid-flight
+ * RPC endpoint switches, account switches, disconnects, or vault resets.
+ *
+ * Checks session invariants both before signing and immediately before submitting
+ * so an in-flight signing prompt can never route a transaction to a newly
+ * selected RPC endpoint or stale wallet session.
+ */
+export async function runGuardedSubmission<TEnvelope, TResult>(
+  options: GuardedSubmissionOptions<TEnvelope, TResult>
+): Promise<{
+  readonly result: TResult;
+  readonly nonce: number;
+  readonly session: SigningSessionSnapshot;
+}> {
+  const origin = options.getSession();
+  const activeNonce = await options.resolveNonce(origin.rpcUrl);
+  assertSigningSessionUnchanged(origin, options.getSession());
+  const envelope = await options.sign(activeNonce);
+  assertSigningSessionUnchanged(origin, options.getSession());
+  const result = await options.submit(origin.rpcUrl, envelope);
+  return { result, nonce: activeNonce, session: origin };
+}

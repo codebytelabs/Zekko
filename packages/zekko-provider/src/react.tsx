@@ -15,6 +15,7 @@ import React, {
 } from 'react';
 import { isValidZkAddress } from './address.js';
 import {
+  assertSigningSessionUnchanged,
   computeEffectiveNonce,
   createInitialRpcEndpointState,
   DEFAULT_RPC_PROBE_INTERVAL_MS,
@@ -23,6 +24,8 @@ import {
   LiveBalanceController,
   PendingTxTracker,
   RpcHealthMonitor,
+  runGuardedSubmission,
+  type SigningSessionSnapshot,
 } from './liveSync.js';
 import {
   DEFAULT_RPC_PRESETS,
@@ -701,15 +704,25 @@ export function ZekkoProvider({
   }, [webVault, liveController, resetAccountChainState]);
 
   const resolveNextNonce = useCallback(
-    async (address: string): Promise<number> => {
+    async (address: string, endpointUrl?: string): Promise<number> => {
+      const client = new ZekkoRpcClient(endpointUrl ?? rpcClient.getRpcUrl());
       try {
-        const summary = await rpcClient.getAddress(address);
+        const summary = await client.getAddress(address);
         return computeEffectiveNonce(summary, address, pendingNonceHintRef.current);
       } catch {
         return Math.max(nonce, pendingNonceHintRef.current);
       }
     },
     [rpcClient, nonce]
+  );
+
+  const captureSessionSnapshot = useCallback(
+    (): SigningSessionSnapshot => ({
+      gen: balanceGenRef.current,
+      rpcUrl: rpcUrlRef.current,
+      address: accountAddressRef.current,
+    }),
+    []
   );
 
   const signAndSendTransfer = useCallback(
@@ -722,64 +735,67 @@ export function ZekkoProvider({
       }
 
       const targetAddress = account.address;
-      const targetRpcUrl = rpcUrlRef.current;
-      const targetGen = balanceGenRef.current;
       setError(null);
       setIsLoading(true);
       try {
-        const activeNonce = await resolveNextNonce(targetAddress);
-        let envelope: HybridEnvelope;
+        const { result, nonce: activeNonce, session } = await runGuardedSubmission({
+          getSession: captureSessionSnapshot,
+          resolveNonce: (pinnedRpcUrl) => resolveNextNonce(targetAddress, pinnedRpcUrl),
+          sign: async (activeNonce): Promise<HybridEnvelope> => {
+            if (mode === 'web-vault') {
+              const signed = await webVault.signTransferIntent({
+                to: params.to,
+                asset: params.asset ?? 'tZKO',
+                amount: params.amount,
+                feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
+                nonce: activeNonce,
+                ...(params.expiresAtUnix !== undefined
+                  ? { expiresAtUnix: params.expiresAtUnix }
+                  : {}),
+              });
+              return signed.envelope;
+            }
+            const ext = detectZekkoExtension();
+            if (!ext) {
+              throw new Error('Zekko Chrome Extension disconnected');
+            }
+            const feeStr = toBaseUnitString(params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK, 'feeZek');
+            if (BigInt(feeStr) < ZEKKO_MIN_TX_FEE_ZEK) {
+              throw new Error(
+                `Fee ${feeStr} zek is below minimum ${ZEKKO_MIN_TX_FEE_ZEK.toString()} zek`
+              );
+            }
+            const intent: TransferIntent = {
+              chain_id: ZEKKO_CHAIN_ID,
+              from: targetAddress,
+              to: params.to.trim(),
+              asset: params.asset ?? 'tZKO',
+              amount: toBaseUnitString(params.amount, 'amount'),
+              fee_zek: feeStr,
+              nonce: activeNonce,
+              expires_at_unix: params.expiresAtUnix ?? Math.floor(Date.now() / 1000) + 300,
+            };
+            return ext.request<HybridEnvelope>({
+              method: 'zekko_signEnvelope',
+              params: {
+                domain: ZEKKO_TX_DOMAIN,
+                payloadUtf8: JSON.stringify(intent),
+              },
+            });
+          },
+          submit: (pinnedRpcUrl, envelope) =>
+            new ZekkoRpcClient(pinnedRpcUrl).submitTransfer(envelope),
+        });
 
-        if (mode === 'web-vault') {
-          const signed = await webVault.signTransferIntent({
-            to: params.to,
-            asset: params.asset ?? 'tZKO',
-            amount: params.amount,
-            feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
-            nonce: activeNonce,
-            ...(params.expiresAtUnix !== undefined
-              ? { expiresAtUnix: params.expiresAtUnix }
-              : {}),
-          });
-          envelope = signed.envelope;
-        } else {
-          const ext = detectZekkoExtension();
-          if (!ext) {
-            throw new Error('Zekko Chrome Extension disconnected');
-          }
-          const feeStr = toBaseUnitString(params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK, 'feeZek');
-          if (BigInt(feeStr) < ZEKKO_MIN_TX_FEE_ZEK) {
-            throw new Error(`Fee ${feeStr} zek is below minimum ${ZEKKO_MIN_TX_FEE_ZEK.toString()} zek`);
-          }
-          const intent: TransferIntent = {
-            chain_id: ZEKKO_CHAIN_ID,
-            from: targetAddress,
-            to: params.to.trim(),
-            asset: params.asset ?? 'tZKO',
-            amount: toBaseUnitString(params.amount, 'amount'),
-            fee_zek: feeStr,
-            nonce: activeNonce,
-            expires_at_unix: params.expiresAtUnix ?? Math.floor(Date.now() / 1000) + 300,
-          };
-          envelope = await ext.request<HybridEnvelope>({
-            method: 'zekko_signEnvelope',
-            params: {
-              domain: ZEKKO_TX_DOMAIN,
-              payloadUtf8: JSON.stringify(intent),
-            },
-          });
-        }
-
-        const result = await rpcClient.submitTransfer(envelope);
         if (
-          targetGen === balanceGenRef.current &&
-          rpcUrlRef.current === targetRpcUrl &&
+          session.gen === balanceGenRef.current &&
+          rpcUrlRef.current === session.rpcUrl &&
           accountAddressRef.current === targetAddress
         ) {
           pendingNonceHintRef.current = activeNonce + 1;
           setNonce(activeNonce + 1);
           void trackTx(result.tx_id, 'transfer');
-          void refreshBalancesForAddress(targetAddress, targetRpcUrl);
+          void refreshBalancesForAddress(targetAddress, session.rpcUrl);
         }
         return result;
       } catch (err) {
@@ -790,7 +806,15 @@ export function ZekkoProvider({
         setIsLoading(false);
       }
     },
-    [account, mode, webVault, rpcClient, resolveNextNonce, refreshBalancesForAddress, trackTx]
+    [
+      account,
+      mode,
+      webVault,
+      captureSessionSnapshot,
+      resolveNextNonce,
+      refreshBalancesForAddress,
+      trackTx,
+    ]
   );
 
   const signAndSendSwap = useCallback(
@@ -800,66 +824,69 @@ export function ZekkoProvider({
       }
 
       const targetAddress = account.address;
-      const targetRpcUrl = rpcUrlRef.current;
-      const targetGen = balanceGenRef.current;
       setError(null);
       setIsLoading(true);
       try {
-        const activeNonce = await resolveNextNonce(targetAddress);
-        let envelope: HybridEnvelope;
+        const { result, nonce: activeNonce, session } = await runGuardedSubmission({
+          getSession: captureSessionSnapshot,
+          resolveNonce: (pinnedRpcUrl) => resolveNextNonce(targetAddress, pinnedRpcUrl),
+          sign: async (activeNonce): Promise<HybridEnvelope> => {
+            if (mode === 'web-vault') {
+              const signed = await webVault.signSwapIntent({
+                poolId: params.poolId,
+                tokenIn: params.tokenIn,
+                amountIn: params.amountIn,
+                minAmountOut: params.minAmountOut,
+                feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
+                nonce: activeNonce,
+                ...(params.expiresAtUnix !== undefined
+                  ? { expiresAtUnix: params.expiresAtUnix }
+                  : {}),
+              });
+              return signed.envelope;
+            }
+            const ext = detectZekkoExtension();
+            if (!ext) {
+              throw new Error('Zekko Chrome Extension disconnected');
+            }
+            const feeStr = toBaseUnitString(params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK, 'feeZek');
+            if (BigInt(feeStr) < ZEKKO_MIN_TX_FEE_ZEK) {
+              throw new Error(
+                `Fee ${feeStr} zek is below minimum ${ZEKKO_MIN_TX_FEE_ZEK.toString()} zek`
+              );
+            }
+            const intent: SwapIntent = {
+              chain_id: ZEKKO_CHAIN_ID,
+              from: targetAddress,
+              pool_id: params.poolId.trim(),
+              token_in: params.tokenIn,
+              amount_in: toBaseUnitString(params.amountIn, 'amountIn'),
+              min_amount_out: toBaseUnitString(params.minAmountOut, 'minAmountOut'),
+              fee_zek: feeStr,
+              nonce: activeNonce,
+              expires_at_unix: params.expiresAtUnix ?? Math.floor(Date.now() / 1000) + 300,
+            };
+            return ext.request<HybridEnvelope>({
+              method: 'zekko_signEnvelope',
+              params: {
+                domain: ZEKKO_SWAP_DOMAIN,
+                payloadUtf8: JSON.stringify(intent),
+              },
+            });
+          },
+          submit: (pinnedRpcUrl, envelope) =>
+            new ZekkoRpcClient(pinnedRpcUrl).submitSwap(envelope),
+        });
 
-        if (mode === 'web-vault') {
-          const signed = await webVault.signSwapIntent({
-            poolId: params.poolId,
-            tokenIn: params.tokenIn,
-            amountIn: params.amountIn,
-            minAmountOut: params.minAmountOut,
-            feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
-            nonce: activeNonce,
-            ...(params.expiresAtUnix !== undefined
-              ? { expiresAtUnix: params.expiresAtUnix }
-              : {}),
-          });
-          envelope = signed.envelope;
-        } else {
-          const ext = detectZekkoExtension();
-          if (!ext) {
-            throw new Error('Zekko Chrome Extension disconnected');
-          }
-          const feeStr = toBaseUnitString(params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK, 'feeZek');
-          if (BigInt(feeStr) < ZEKKO_MIN_TX_FEE_ZEK) {
-            throw new Error(`Fee ${feeStr} zek is below minimum ${ZEKKO_MIN_TX_FEE_ZEK.toString()} zek`);
-          }
-          const intent: SwapIntent = {
-            chain_id: ZEKKO_CHAIN_ID,
-            from: targetAddress,
-            pool_id: params.poolId.trim(),
-            token_in: params.tokenIn,
-            amount_in: toBaseUnitString(params.amountIn, 'amountIn'),
-            min_amount_out: toBaseUnitString(params.minAmountOut, 'minAmountOut'),
-            fee_zek: feeStr,
-            nonce: activeNonce,
-            expires_at_unix: params.expiresAtUnix ?? Math.floor(Date.now() / 1000) + 300,
-          };
-          envelope = await ext.request<HybridEnvelope>({
-            method: 'zekko_signEnvelope',
-            params: {
-              domain: ZEKKO_SWAP_DOMAIN,
-              payloadUtf8: JSON.stringify(intent),
-            },
-          });
-        }
-
-        const result = await rpcClient.submitSwap(envelope);
         if (
-          targetGen === balanceGenRef.current &&
-          rpcUrlRef.current === targetRpcUrl &&
+          session.gen === balanceGenRef.current &&
+          rpcUrlRef.current === session.rpcUrl &&
           accountAddressRef.current === targetAddress
         ) {
           pendingNonceHintRef.current = activeNonce + 1;
           setNonce(activeNonce + 1);
           void trackTx(result.tx_id, 'swap');
-          void refreshBalancesForAddress(targetAddress, targetRpcUrl);
+          void refreshBalancesForAddress(targetAddress, session.rpcUrl);
         }
         return result;
       } catch (err) {
@@ -870,7 +897,15 @@ export function ZekkoProvider({
         setIsLoading(false);
       }
     },
-    [account, mode, webVault, rpcClient, resolveNextNonce, refreshBalancesForAddress, trackTx]
+    [
+      account,
+      mode,
+      webVault,
+      captureSessionSnapshot,
+      resolveNextNonce,
+      refreshBalancesForAddress,
+      trackTx,
+    ]
   );
 
   const claimFaucet = useCallback(async (): Promise<FaucetResponse> => {
@@ -878,19 +913,20 @@ export function ZekkoProvider({
       throw new Error('Connect or create a wallet before claiming from the faucet');
     }
     const targetAddress = account.address;
-    const targetRpcUrl = rpcUrlRef.current;
-    const targetGen = balanceGenRef.current;
+    const origin = captureSessionSnapshot();
     setError(null);
     setIsLoading(true);
     try {
-      const res = await rpcClient.requestFaucet(targetAddress);
+      assertSigningSessionUnchanged(origin, captureSessionSnapshot());
+      const pinnedClient = new ZekkoRpcClient(origin.rpcUrl);
+      const res = await pinnedClient.requestFaucet(targetAddress);
       if (
-        targetGen === balanceGenRef.current &&
-        rpcUrlRef.current === targetRpcUrl &&
+        origin.gen === balanceGenRef.current &&
+        rpcUrlRef.current === origin.rpcUrl &&
         accountAddressRef.current === targetAddress
       ) {
         void trackTx(res.tx_id, 'faucet');
-        void refreshBalancesForAddress(targetAddress, targetRpcUrl);
+        void refreshBalancesForAddress(targetAddress, origin.rpcUrl);
       }
       return res;
     } catch (err) {
@@ -900,7 +936,7 @@ export function ZekkoProvider({
     } finally {
       setIsLoading(false);
     }
-  }, [account, rpcClient, refreshBalancesForAddress, trackTx]);
+  }, [account, captureSessionSnapshot, refreshBalancesForAddress, trackTx]);
 
   const rpcLatencyMs = rpcState.status === 'live' ? rpcState.latencyMs : null;
   const lastConfirmedAnnouncement = lastAnnouncement?.message ?? '';

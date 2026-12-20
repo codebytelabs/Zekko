@@ -4,9 +4,11 @@
 
 > **Rules:** Use immutable image digests and Vercel deployment IDs — never `:latest` or `/health` alone as version proof. Never mount production volumes into staging. Never run `scripts/qa/api-contract.mjs` against production (it exercises POST routes even without `--with-faucet`). Never disable CORS allowlists or faucet cooldown limits to make checks pass.
 
-**Draft PR:** `feature/scanner-preview-rc` runs GitHub CI and the read-only release preflight; `vercel.json` disables automatic Vercel deployments for that branch only. This does not protect `main`: agreeing to open the PR is not approval to trigger Vercel or publish the GHCR `:latest` image. Confirm the production triggers and rollback targets separately before merging.
-
-Vercel's last Git-triggered production build from `main` failed with `NEXT_NO_VERSION`. The project root was `.`, but Next.js is declared in `apps/web/package.json`. Verify the complete build from an isolated staging project, including SDK and provider build outputs, before changing the production project or relying on a Git-triggered deploy.
+**Pre-merge trigger verification (2026-12-20):**
+- **Vercel Git builds:** `vercel.json` sets `"git": { "deploymentEnabled": false }` across all branches (including `main`), preventing broken root-directory Git auto-deploys (`NEXT_NO_VERSION` where root `.` has no `next` dependency). Web deploys use explicit prebuilt CLI deploys from `apps/web` (`vercel build --prod && vercel deploy --prebuilt --prod`) after building `wasm-pack`, `@zekko/pq-sdk`, `@zekko/design-tokens`, and `@zekko/provider`.
+- **Railway production node:** Verified live via Railway API (`zekko-testnet-node` `99891cff-5fa7-4a6c-bdc3-83ff2eeb7f4e`, deployment `32e8c0c3-e08f-49e8-a325-66f7aef1c3ba`): source image is pinned to immutable SHA tag `ghcr.io/codebytelabs/zekko-testnet-node:0d3f753bcb7d1b5bde27a2b7f41c5edaf74bcc69` (not `:latest`, no Git auto-redeploy).
+- **GHCR publishing:** `.github/workflows/publish-testnet-node.yml` publishes only immutable commit-SHA tags (`ghcr.io/codebytelabs/zekko-testnet-node:${{ github.sha }}`) on `main` pushes — no mutable `:latest` tag overwrite.
+- **RPC-switch signing guard:** `packages/zekko-provider` (`runGuardedSubmission` + pinned-URL `ZekkoRpcClient`) now verifies `(gen, rpcUrl, address)` both before signing and immediately before submission so mid-flight RPC/account switches cancel cleanly instead of posting to a newly selected endpoint.
 
 ---
 
