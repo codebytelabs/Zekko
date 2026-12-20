@@ -113,10 +113,26 @@ jobs:
             "dist/index.js",
             "dist/index.d.ts",
             "wasm/zekko_wasm.js",
+            "wasm/zekko_wasm_bg.js",
             "wasm/zekko_wasm_bg.wasm",
+            "wasm-node/package.json",
             "wasm-node/zekko_wasm.js",
             "wasm-node/zekko_wasm_bg.wasm"
           ])' /tmp/zekko-sdk-preflight/npm-pack.json
+      - name: Load Node WASM from the packed SDK outside the monorepo
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir zekko-sdk-consumer
+          cd zekko-sdk-consumer
+          npm install --offline --ignore-scripts --no-package-lock /tmp/zekko-sdk-preflight/*.tgz
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { initPqSdk, supportedSchemes } from '@zekko/pq-sdk';
+
+          await initPqSdk();
+          assert.ok(supportedSchemes().some(({ name }) => name === 'hybrid-ed25519-mldsa65'));
+          JS
       - name: Upload read-only SDK tarball & manifest JSON
         uses: actions/upload-artifact@v4
         with:

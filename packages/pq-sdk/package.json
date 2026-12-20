@@ -19,6 +19,7 @@
   "scripts": {
     "build:wasm": "wasm-pack build ../../crates/zekko-wasm --target bundler --out-dir ../../packages/pq-sdk/wasm && wasm-pack build ../../crates/zekko-wasm --target nodejs --out-dir ../../packages/pq-sdk/wasm-node",
     "build": "tsc",
+    "prepack": "node scripts/prepare-pack.mjs",
     "test": "vitest run"
   },
   "keywords": [
