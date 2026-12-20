@@ -22,6 +22,14 @@ pub mod validation;
 #[cfg(feature = "persistent")]
 pub mod persistent;
 
+#[cfg(kani)]
+#[path = "../kani/supply_cap_kani.rs"]
+mod supply_cap_kani;
+
+#[cfg(kani)]
+#[path = "../kani/monetary_policy_kani.rs"]
+mod monetary_policy_kani;
+
 // Re-export public API surface so external imports remain unbroken.
 pub use in_memory::{InMemoryLedger, UnbondingEntry, ValidatorRegistry, UNBONDING_PERIOD_BLOCKS};
 pub use monetary::{block_reward, within_cap};

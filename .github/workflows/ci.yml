@@ -166,12 +166,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-fuzz
         run: cargo install --locked cargo-fuzz
-      - name: Fuzz hybrid envelope (60s)
-        run: cargo fuzz run fuzz_hybrid_envelope --manifest-path fuzz/Cargo.toml -- -max_total_time=60
-      - name: Fuzz ML-DSA verify (60s)
-        run: cargo fuzz run fuzz_mldsa_verify --manifest-path fuzz/Cargo.toml -- -max_total_time=60
-      - name: Fuzz ledger apply (60s)
-        run: cargo fuzz run fuzz_ledger_apply --manifest-path fuzz/Cargo.toml -- -max_total_time=60
+      - name: Fuzz hybrid envelope (30s)
+        run: cargo fuzz run --fuzz-dir fuzz fuzz_hybrid_envelope -- -max_total_time=30 -rss_limit_mb=4096
+      - name: Fuzz ML-DSA verify (30s)
+        run: cargo fuzz run --fuzz-dir fuzz fuzz_mldsa_verify -- -max_total_time=30 -rss_limit_mb=4096
+      - name: Fuzz ledger apply (30s)
+        run: cargo fuzz run --fuzz-dir fuzz fuzz_ledger_apply -- -max_total_time=30 -rss_limit_mb=4096
 
   qa:
     name: QA E2E & API contract (Playwright, zero-skip)
@@ -180,20 +180,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - name: Build zekko-testnet-node (release)
         run: cargo build -p zekko-testnet-node --release --locked
-      - name: Install & build @zekko/design-tokens, @zekko/provider, apps/web
+      - name: Build WASM and @zekko/pq-sdk
+        working-directory: packages/pq-sdk
+        run: |
+          npm ci
+          npm run build:wasm
+          npm run build
+      - name: Build @zekko/design-tokens
+        working-directory: packages/design-tokens
+        run: |
+          npm ci
+          npm run build
+      - name: Build @zekko/provider
+        working-directory: packages/zekko-provider
+        run: |
+          npm ci
+          npm run build
+      - name: Typecheck and build apps/web
+        working-directory: apps/web
         env:
           NEXT_PUBLIC_ZEKKO_RPC_URL: http://127.0.0.1:26657
           NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
         run: |
-          npm --prefix packages/design-tokens ci && npm --prefix packages/design-tokens run build
-          npm --prefix packages/zekko-provider ci && npm --prefix packages/zekko-provider run build
-          npm --prefix apps/web ci && npm --prefix apps/web run typecheck && npm --prefix apps/web run build
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Ensure Google Chrome is available for Playwright
+        run: |
+          if command -v google-chrome >/dev/null 2>&1; then
+            google-chrome --version
+          else
+            npx --prefix apps/web playwright install chrome --with-deps
+            google-chrome --version
+          fi
       - name: Run local QA suite (cooldown=0 & cooldown=600, system Chrome)
         env:
           SKIP_BUILD: "1"

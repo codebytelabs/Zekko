@@ -2,7 +2,7 @@
 //! Ed25519 user-key signing.
 //!
 //! The standard signature scheme for Zekko wallets, CLI keys, and tx inputs.
-//! Uses `ed25519-dalek` v2.
+//! Uses `ed25519-dalek` v3.
 
 use crate::CryptoError;
 use ed25519_dalek::{Signature as DalekSignature, Signer as _, SigningKey, VerifyingKey};

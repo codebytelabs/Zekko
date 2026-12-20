@@ -1,6 +1,6 @@
 # Zekko PQ (`zekko-pq`) — Implementation Status
 
-> **Last Updated:** 2026-12-19 · **Release Target:** `v1.0.0-testnet-beta` · **License:** `MIT OR Apache-2.0`  
+> **Last Updated:** 2026-12-20 · **Release Target:** `v1.0.1-testnet` · **License:** `MIT OR Apache-2.0`  
 > **External Cryptographic Audit:** **Pending** — use for evaluation, R&D, and pilot integrations until an independent third-party audit is completed.
 
 ---
@@ -37,13 +37,15 @@
 | `scanner-smoke` | `cargo run -p zekko-scan -- repo crates/zekko-crypto --format cbom` validated as CycloneDX JSON |
 | `security-supply-chain` | `cargo audit`, `cargo deny check` (`deny.toml`), `gitleaks` |
 | `ts-sdk-and-extension` | `wasm-pack` WASM build + build/test/typecheck across `packages/pq-sdk`, `packages/design-tokens`, `packages/zekko-provider`, `apps/web`, `apps/wallet-extension` (`verify`), and `apps/pq-playground` |
-| `fuzz-smoke` | Nightly `cargo fuzz run fuzz_hybrid_envelope --manifest-path fuzz/Cargo.toml -- -max_total_time=60` |
+| `fuzz-smoke` | Nightly `cargo fuzz run --fuzz-dir fuzz {fuzz_hybrid_envelope,fuzz_mldsa_verify,fuzz_ledger_apply} -- -max_total_time=30 -rss_limit_mb=4096` |
+| `qa` | Builds `zekko-testnet-node` (`--release --locked`), WASM + `@zekko/pq-sdk`, `@zekko/design-tokens`, `@zekko/provider`, `apps/web`, and runs `./scripts/qa/run-local.sh` (zero-skip Playwright, `cooldown=0` & `cooldown=600`) |
 
 ## Deployment Endpoints (LIVE)
 
 - **Web Ecosystem (`apps/web`, Vercel Production):** [`https://zekko-web-teal.vercel.app`](https://zekko-web-teal.vercel.app) — HTTP `200` verified across all 15 routes (`/`, `/explorer`, `/explorer/block/0`, `/faucet`, `/wallet`, `/swap`, `/playground`, `/docs`, `/docs/testnet-rpc`, `/contribute`, `/status`, `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/media/zekko-launch.mp4`).
 - **Testnet RPC / WebSocket (`zekko-testnet-node`, Railway Production):** [`https://zekko-testnet-node-production.up.railway.app`](https://zekko-testnet-node-production.up.railway.app) (`wss://zekko-testnet-node-production.up.railway.app/ws`) — deployed via `ghcr.io/codebytelabs/zekko-testnet-node:latest` (persistent `/data` volume, CORS allowlisted to `https://zekko-web-teal.vercel.app`). Verified HTTP `200` on `/health`, `/v1/info`, `/v1/pools`, `/v1/txs`, and live PQ-verified faucet transaction (`pq_verified_txs: 1`).
-- **Live Verification Suite:** `apps/web/e2e/testnet-journey.spec.ts` passed **3 passed, 1 skipped (desktop-only stateful flow), 0 failed (9.3s)** against local release `zekko-testnet-node` + `next start`, plus live production verification of routes, CORS, faucet drip, and on-chain confirmation.
+- **Live Verification Suite:** [`docs/QA_REPORT_LIVE.md`](docs/QA_REPORT_LIVE.md) — **10/10** live API contract checks against Railway + **10/10** Playwright zero-skip live QA (`0` failed, `0` unexpected skips across desktop `1280×800` & mobile `390×844`), including real-time wallet/explorer balance sync (`2,453 ms`), live PQ-signed transfers, AMM swaps, CORS, and `wss://` handshake.
+- **Pre-Funding Launch Checklist:** [`docs/plans/PRE_FUNDING_LAUNCH_CHECKLIST.md`](docs/plans/PRE_FUNDING_LAUNCH_CHECKLIST.md) — tracks domain acquisition (`zekko.network` RDAP-available), subdomain ecosystem cutover, custom email & social channels, and grants/pre-seed execution.
 
 ---
 

@@ -20,6 +20,6 @@ jobs:
       - uses: model-checking/kani-github-action@v1.1
         with:
           kani-version: latest
-      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml --harness supply_cap_never_exceeded
-      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml --harness verify_supply_cap
-      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml --harness verify_reward_halving
+      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml --no-default-features --harness supply_cap_never_exceeded
+      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml --no-default-features --harness verify_supply_cap
+      - run: cargo kani --manifest-path crates/zekko-ledger/Cargo.toml --no-default-features --harness verify_reward_halving
