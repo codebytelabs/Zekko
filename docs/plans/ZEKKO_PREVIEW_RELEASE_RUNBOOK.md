@@ -6,6 +6,8 @@
 
 **Draft PR:** `feature/scanner-preview-rc` runs GitHub CI and the read-only release preflight; `vercel.json` disables automatic Vercel deployments for that branch only. This does not protect `main`: agreeing to open the PR is not approval to trigger Vercel or publish the GHCR `:latest` image. Confirm the production triggers and rollback targets separately before merging.
 
+Vercel's last Git-triggered production build from `main` failed with `NEXT_NO_VERSION`. The project root was `.`, but Next.js is declared in `apps/web/package.json`. Verify the complete build from an isolated staging project, including SDK and provider build outputs, before changing the production project or relying on a Git-triggered deploy.
+
 ---
 
 ## 1. Release Evidence Sheet (L07)
