@@ -149,4 +149,101 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
 
     errors.assertClean();
   });
+
+  test('[L03-03] faucet confirmation renders immediately and shows "Balances updating" when /v1/address fails or is delayed', async ({
+    page,
+  }, testInfo) => {
+    requireDesktop(testInfo);
+    const errors = attachErrorCollector(page, { allowOfflineNetwork: true });
+    await seedLocalRpcIfNeeded(page);
+
+    const wallet = await newWallet(page);
+    const mockTxId = 'de'.repeat(32);
+
+    await page.route('**/v1/faucet', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tx_id: mockTxId,
+          height_hint: 42,
+          amounts: {
+            tZKO: '100000000000000000000',
+            tUSDC: '500000000',
+          },
+        }),
+      });
+    });
+
+    await page.route(`**/v1/tx/${mockTxId}`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tx_id: mockTxId,
+          tx_type: 'faucet',
+          status: 'confirmed',
+          block_height: 42,
+          timestamp_unix: 1_700_000_000,
+          from: wallet.address,
+          to: wallet.address,
+          asset: 'tZKO',
+          amount: '100000000000000000000',
+          fee_zek: '0',
+          nonce: 0,
+          scheme: 'hybrid-ed25519-mldsa65',
+          pq_verified: true,
+          classical_pk_bytes: 32,
+          pq_pk_bytes: 1952,
+          classical_sig_bytes: 64,
+          pq_sig_bytes: 3309,
+          envelope: {
+            version: 1,
+            scheme: 'hybrid-ed25519-mldsa65',
+            domain: 'zekko-testnet-1:faucet:v1',
+            payload: [],
+            classical_pk: [],
+            pq_pk: [],
+            classical_sig: [],
+            pq_sig: [],
+          },
+          swap_details: null,
+        }),
+      });
+    });
+
+    // Delay & fail /v1/address once to prove confirmation never blocks or shows 0 as confirmed total
+    let failAddress = true;
+    await page.route(`**/v1/address/${encodeURIComponent(wallet.address)}`, async (route) => {
+      if (failAddress) {
+        failAddress = false;
+        await route.abort('connectionrefused');
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto('/faucet', { waitUntil: 'domcontentloaded' });
+    await page.fill('#faucet-recipient-address', wallet.address);
+    await page.getByRole('button', { name: 'Request 100 tZKO + 500 tUSDC' }).click();
+
+    const receiptSection = page.locator('section[aria-label="Faucet confirmation"]');
+    await expect(receiptSection).toContainText('Testnet transaction confirmed in block #42', {
+      timeout: 15_000,
+    });
+    await expect(receiptSection).toContainText('Receipt tZKO');
+    await expect(receiptSection).toContainText('100 tZKO');
+    await expect(receiptSection).toContainText('Receipt tUSDC');
+    await expect(receiptSection).toContainText('500 tUSDC');
+
+    const balanceRead = page.locator('[data-testid="faucet-balance-read"]');
+    await expect(balanceRead).toContainText('Balances updating');
+    await expect(balanceRead).not.toContainText(/\b0\s*tZKO\b/);
+
+    expect(errors.pageErrors).toEqual([]);
+  });
 });

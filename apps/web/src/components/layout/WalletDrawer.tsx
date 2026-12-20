@@ -16,9 +16,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
+  NEW_VAULT_PASSPHRASE_GUIDANCE,
+  TESTNET_ONLY_WALLET_WARNING,
+  countCodePoints,
   formatAssetAmount,
   shortenZkAddress,
   useZekko,
+  validateNewVaultPassphrase,
   type TestnetHybridScheme,
 } from '@zekko/provider';
 import { useAppShell } from './AppProviders';
@@ -138,8 +143,9 @@ export function WalletDrawer(): React.ReactElement | null {
       ev.preventDefault();
       setLocalError(null);
       clearError();
-      if (passphrase.length < 6) {
-        setLocalError('Use a passphrase of at least 6 characters.');
+      const passphraseError = validateNewVaultPassphrase(passphrase);
+      if (passphraseError !== null) {
+        setLocalError(passphraseError);
         return;
       }
       try {
@@ -429,6 +435,13 @@ export function WalletDrawer(): React.ReactElement | null {
           ) : (
             <div className="space-y-5">
               <div
+                role="note"
+                className="rounded-sm border border-brand-signal/50 bg-brand-signal-subtle p-3 text-xs leading-relaxed text-ink-primary"
+              >
+                {TESTNET_ONLY_WALLET_WARNING}
+              </div>
+
+              <div
                 role="tablist"
                 aria-label="Wallet connection method"
                 className="grid grid-cols-2 gap-1.5 rounded-sm border border-hairline bg-void p-1"
@@ -641,10 +654,18 @@ export function WalletDrawer(): React.ReactElement | null {
                           type="password"
                           value={passphrase}
                           onChange={(ev) => setPassphrase(ev.target.value)}
-                          placeholder="Minimum 6 characters"
+                          placeholder={`Minimum ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (spaces allowed)`}
                           autoComplete="new-password"
+                          aria-describedby="zekko-new-passphrase-help"
                           className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3 py-2 text-sm text-ink-primary placeholder:text-ink-muted"
                         />
+                        <p
+                          id="zekko-new-passphrase-help"
+                          className="mt-1.5 text-xs leading-relaxed text-ink-secondary"
+                        >
+                          {NEW_VAULT_PASSPHRASE_GUIDANCE} ({countCodePoints(passphrase)}/
+                          {MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters)
+                        </p>
                       </div>
 
                       <button

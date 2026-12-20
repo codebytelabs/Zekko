@@ -12,8 +12,13 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
+  NEW_VAULT_PASSPHRASE_GUIDANCE,
+  TESTNET_ONLY_WALLET_WARNING,
+  countCodePoints,
   shortenZkAddress,
   useZekko,
+  validateNewVaultPassphrase,
   type TestnetHybridScheme,
 } from '@zekko/provider';
 import { useAppShell } from '@/components/layout/AppProviders';
@@ -88,8 +93,9 @@ export function WalletOnboardingPanel({
       ev.preventDefault();
       setLocalError(null);
       clearError();
-      if (passphrase.length < 6) {
-        setLocalError('Use a passphrase of at least 6 characters.');
+      const passphraseError = validateNewVaultPassphrase(passphrase);
+      if (passphraseError !== null) {
+        setLocalError(passphraseError);
         return;
       }
       if (passphrase !== confirmPassphrase) {
@@ -136,8 +142,9 @@ export function WalletOnboardingPanel({
         setLocalError('Enter a valid 64-character hex recovery seed (32 bytes).');
         return;
       }
-      if (passphrase.length < 6) {
-        setLocalError('Use a passphrase of at least 6 characters.');
+      const passphraseError = validateNewVaultPassphrase(passphrase);
+      if (passphraseError !== null) {
+        setLocalError(passphraseError);
         return;
       }
       if (passphrase !== confirmPassphrase) {
@@ -279,6 +286,14 @@ export function WalletOnboardingPanel({
           >
             Chrome Extension (window.zekko)
           </button>
+        </div>
+
+        <div
+          role="note"
+          className="mt-4 flex items-start gap-2.5 rounded-sm border border-brand-signal/50 bg-brand-signal-subtle p-3 text-xs leading-relaxed text-ink-primary"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-brand-signal" aria-hidden="true" />
+          <span>{TESTNET_ONLY_WALLET_WARNING}</span>
         </div>
 
         {activeError && (
@@ -498,8 +513,9 @@ export function WalletOnboardingPanel({
                         type="password"
                         value={passphrase}
                         onChange={(ev) => setPassphrase(ev.target.value)}
-                        placeholder="Minimum 6 characters"
+                        placeholder={`Minimum ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (spaces allowed)`}
                         autoComplete="new-password"
+                        aria-describedby="wallet-create-passphrase-help"
                         className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-ink-muted"
                       />
                     </div>
@@ -521,6 +537,13 @@ export function WalletOnboardingPanel({
                       />
                     </div>
                   </div>
+                  <p
+                    id="wallet-create-passphrase-help"
+                    className="text-xs leading-relaxed text-ink-secondary"
+                  >
+                    {NEW_VAULT_PASSPHRASE_GUIDANCE} ({countCodePoints(passphrase)}/
+                    {MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters)
+                  </p>
 
                   <button
                     type="submit"
@@ -597,8 +620,9 @@ export function WalletOnboardingPanel({
                         type="password"
                         value={passphrase}
                         onChange={(ev) => setPassphrase(ev.target.value)}
-                        placeholder="Minimum 6 characters"
+                        placeholder={`Minimum ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (spaces allowed)`}
                         autoComplete="new-password"
+                        aria-describedby="wallet-import-passphrase-help"
                         className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-ink-muted"
                       />
                     </div>
@@ -620,6 +644,13 @@ export function WalletOnboardingPanel({
                       />
                     </div>
                   </div>
+                  <p
+                    id="wallet-import-passphrase-help"
+                    className="text-xs leading-relaxed text-ink-secondary"
+                  >
+                    {NEW_VAULT_PASSPHRASE_GUIDANCE} ({countCodePoints(passphrase)}/
+                    {MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters)
+                  </p>
 
                   <button
                     type="submit"

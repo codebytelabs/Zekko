@@ -19,32 +19,26 @@ interface NavRoute {
 }
 
 const NAV_ROUTES: readonly NavRoute[] = [
-  { href: '/explorer', label: 'Explorer' },
-  { href: '/faucet', label: 'Faucet' },
-  { href: '/wallet', label: 'Wallet' },
-  { href: '/swap', label: 'Swap' },
+  { href: '/docs/cbom-scanner', label: 'Scanner' },
   { href: '/playground', label: 'Playground' },
   { href: '/docs', label: 'Docs' },
-  { href: '/contribute', label: 'Contribute' },
+  { href: '/#testnet', label: 'Testnet' },
+  { href: '/explorer', label: 'Explorer' },
   { href: '/status', label: 'Status' },
+  { href: '/contribute', label: 'Contribute' },
 ];
 
 export function Navbar(): React.ReactElement {
   const pathname = usePathname();
   const { theme, toggleTheme, openWalletDrawer } = useAppShell();
-  const { account, balances, pendingTxs, lastConfirmed } = useZekko();
+  const { account, balances, pendingTxs, lastConfirmedAnnouncement } = useZekko();
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const pendingCount = pendingTxs.length;
   const liveAnnouncement =
     pendingCount > 0
       ? `${pendingCount} transaction${pendingCount === 1 ? '' : 's'} confirming on testnet.`
-      : lastConfirmed
-        ? `Transaction confirmed${lastConfirmed.blockHeight !== null ? ` in block #${lastConfirmed.blockHeight}` : ''}. Balance is now ${formatAssetAmount(balances.tZKO, 'tZKO', 4)} tZKO.`
-        : '';
-
-  const lockupSrc =
-    theme === 'light' ? '/zekko-lockup-light.svg' : '/zekko-lockup-dark.svg';
+      : lastConfirmedAnnouncement;
 
   return (
     <header className="sticky top-0 z-40 border-b border-hairline bg-void">
@@ -56,11 +50,18 @@ export function Navbar(): React.ReactElement {
             className="inline-flex shrink-0 items-center rounded-xs py-1"
           >
             <img
-              src={lockupSrc}
+              src="/zekko-lockup-dark.svg"
               alt="Zekko"
-              width={140}
-              height={31}
-              className="h-7 w-auto"
+              width={144}
+              height={32}
+              className="zekko-logo-dark h-8 w-auto"
+            />
+            <img
+              src="/zekko-lockup-light.svg"
+              alt="Zekko"
+              width={144}
+              height={32}
+              className="zekko-logo-light h-8 w-auto"
             />
           </Link>
 

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Integration tests for SARIF 2.1.0 output, CI policy gates, and multi-chain key detection.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::error::Error;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -342,6 +342,289 @@ fn multichain_solana_and_cosmos_detection_preserves_btc() -> Result<(), Box<dyn 
             Some(CryptoScheme::HybridSecp256k1MlDsa65)
         );
     }
+
+    Ok(())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), Box<dyn Error>> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &dst_path)?;
+        } else {
+            fs::copy(entry.path(), dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn launch_fixture_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/launch-repo")
+}
+
+#[test]
+fn launch_repo_fixture_pinned_findings_and_no_leaks() -> Result<(), Box<dyn Error>> {
+    let fixture = launch_fixture_dir();
+    let bin = env!("CARGO_BIN_EXE_zekko-scan");
+    let tmp = TempDir::new("launch_fixture")?;
+    let copy = tmp.path.join("repo");
+    copy_dir_recursive(&fixture, &copy)?;
+
+    // Also inject ignored directories dynamically (root .gitignore excludes node_modules/ & target/).
+    fs::create_dir_all(copy.join("node_modules/ignored-pkg"))?;
+    fs::write(
+        copy.join("node_modules/ignored-pkg/index.js"),
+        "export const IGNORED_KEY = '025555555555555555555555555555555555555555555555555555555555555555';\n",
+    )?;
+    fs::create_dir_all(copy.join("target"))?;
+    fs::write(
+        copy.join("target/ignored.rs"),
+        "pub const TARGET_KEY: &str = \"027777777777777777777777777777777777777777777777777777777777777777\";\n",
+    )?;
+
+    let cbom_path = tmp.path.join("cbom.json");
+    let sarif_path = tmp.path.join("report.sarif");
+
+    let cbom_out = Command::new(bin)
+        .args(["repo"])
+        .arg(&copy)
+        .args(["--format", "cbom", "--out"])
+        .arg(&cbom_path)
+        .output()?;
+    assert_eq!(cbom_out.status.code(), Some(0));
+
+    let sarif_out = Command::new(bin)
+        .args(["repo"])
+        .arg(&copy)
+        .args(["--format", "sarif", "--out"])
+        .arg(&sarif_path)
+        .output()?;
+    assert_eq!(sarif_out.status.code(), Some(0));
+
+    let cbom_raw = fs::read_to_string(&cbom_path)?;
+    let sarif_raw = fs::read_to_string(&sarif_path)?;
+    let cbom: serde_json::Value = serde_json::from_str(&cbom_raw)?;
+    let sarif: serde_json::Value = serde_json::from_str(&sarif_raw)?;
+
+    // Pin expected findings by (rule_id, repo_relative_path:line, algorithm) regardless of order.
+    let expected: BTreeSet<(String, String, String)> = [
+        ("ZK-DEP-CLS-002", "Cargo.toml:7", "k256"),
+        ("ZK-DEP-CLS-002", "package.json:6", "@noble/secp256k1"),
+        ("ZK-EXP-SECP256K1-001", "src/auth.ts:6", "secp256k1"),
+        ("ZK-EXP-SECP256K1-001", "src/lib.rs:5", "secp256k1"),
+    ]
+    .into_iter()
+    .map(|(r, l, a)| (r.to_string(), l.to_string(), a.to_string()))
+    .collect();
+
+    let cbom_actual: BTreeSet<(String, String, String)> = cbom["components"]
+        .as_array()
+        .ok_or("cbom components missing")?
+        .iter()
+        .filter_map(|comp| {
+            let algo = comp["name"].as_str()?.to_string();
+            let props = comp["properties"].as_array()?;
+            let mut rule_id = None;
+            let mut loc = None;
+            for p in props {
+                match p["name"].as_str()? {
+                    "zekko:findingId" => rule_id = Some(p["value"].as_str()?.to_string()),
+                    "zekko:location" => loc = Some(p["value"].as_str()?.to_string()),
+                    _ => {}
+                }
+            }
+            Some((rule_id?, loc?, algo))
+        })
+        .collect();
+    assert_eq!(cbom_actual, expected);
+
+    let sarif_actual: BTreeSet<(String, String, String)> = sarif["runs"][0]["results"]
+        .as_array()
+        .ok_or("sarif results missing")?
+        .iter()
+        .filter_map(|res| {
+            let rule_id = res["ruleId"].as_str()?.to_string();
+            let phys = &res["locations"][0]["physicalLocation"];
+            let uri = phys["artifactLocation"]["uri"].as_str()?;
+            assert!(!uri.starts_with('/'), "SARIF uri must be relative: {uri}");
+            assert!(!uri.contains(".."), "SARIF uri must not traverse: {uri}");
+            assert!(
+                !uri.contains('\\'),
+                "SARIF uri must use forward slashes: {uri}"
+            );
+            let line = phys["region"]["startLine"].as_u64()?;
+            let algo = res["properties"]["algorithm"].as_str()?.to_string();
+            Some((rule_id, format!("{uri}:{line}"), algo))
+        })
+        .collect();
+    assert_eq!(sarif_actual, expected);
+
+    // Ensure no absolute machine paths or raw source contents/secrets leak into CBOM or SARIF.
+    let abs_copy = copy.display().to_string();
+    for (label, raw) in [("cbom", &cbom_raw), ("sarif", &sarif_raw)] {
+        assert!(
+            !raw.contains(&abs_copy),
+            "{label} leaked absolute repo path"
+        );
+        assert!(
+            !raw.contains("DEMO_COMPRESSED_PUBKEY"),
+            "{label} leaked raw source identifier"
+        );
+        assert!(!raw.contains("0222222222"), "{label} leaked raw pubkey hex");
+        assert!(!raw.contains("0433333333"), "{label} leaked raw pubkey hex");
+        assert!(
+            !raw.contains("recoverDisplayName"),
+            "{label} leaked non-crypto source content"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn launch_repo_reproducible_across_two_clean_copies() -> Result<(), Box<dyn Error>> {
+    let fixture = launch_fixture_dir();
+    let bin = env!("CARGO_BIN_EXE_zekko-scan");
+    let tmp = TempDir::new("repro")?;
+    let copy_a = tmp.path.join("copy-a");
+    let copy_b = tmp.path.join("copy-b");
+    copy_dir_recursive(&fixture, &copy_a)?;
+    copy_dir_recursive(&fixture, &copy_b)?;
+
+    let run_pair = |dir: &Path| -> Result<(serde_json::Value, serde_json::Value), Box<dyn Error>> {
+        let cbom_out = Command::new(bin)
+            .args(["repo"])
+            .arg(dir)
+            .args(["--format", "cbom"])
+            .output()?;
+        assert_eq!(cbom_out.status.code(), Some(0));
+        let mut cbom: serde_json::Value = serde_json::from_slice(&cbom_out.stdout)?;
+        if let Some(obj) = cbom.as_object_mut() {
+            obj.remove("serialNumber");
+        }
+        if let Some(meta) = cbom.get_mut("metadata").and_then(|m| m.as_object_mut()) {
+            meta.remove("timestamp");
+        }
+
+        let sarif_out = Command::new(bin)
+            .args(["repo"])
+            .arg(dir)
+            .args(["--format", "sarif"])
+            .output()?;
+        assert_eq!(sarif_out.status.code(), Some(0));
+        let sarif: serde_json::Value = serde_json::from_slice(&sarif_out.stdout)?;
+        Ok((cbom, sarif))
+    };
+
+    let (cbom_a, sarif_a) = run_pair(&copy_a)?;
+    let (cbom_b, sarif_b) = run_pair(&copy_b)?;
+
+    assert_eq!(cbom_a, cbom_b);
+    assert_eq!(sarif_a, sarif_b);
+    Ok(())
+}
+
+#[test]
+fn cli_exit_codes_policy_survival_and_empty_clean_repo() -> Result<(), Box<dyn Error>> {
+    let fixture = launch_fixture_dir();
+    let bin = env!("CARGO_BIN_EXE_zekko-scan");
+    let tmp = TempDir::new("exit_codes")?;
+
+    // 1. Nonexistent root -> exit code 1 (runtime/IO failure).
+    let missing_out = Command::new(bin)
+        .args(["repo"])
+        .arg(tmp.path.join("does-not-exist"))
+        .args(["--format", "cbom"])
+        .output()?;
+    assert_eq!(missing_out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing_out.stderr).contains("zekko-scan error:"));
+
+    // 2. Invalid invocation (Clap) -> distinct stderr and no report written.
+    let bad_arg_file = tmp.path.join("should-not-exist.json");
+    let bad_arg_out = Command::new(bin)
+        .args(["repo"])
+        .arg(&fixture)
+        .args(["--fail-under", "101", "--out"])
+        .arg(&bad_arg_file)
+        .output()?;
+    assert_eq!(bad_arg_out.status.code(), Some(2));
+    let bad_stderr = String::from_utf8_lossy(&bad_arg_out.stderr);
+    assert!(!bad_stderr.contains("zekko-scan policy gate failed:"));
+    assert!(bad_stderr.contains("invalid --fail-under"));
+    assert!(!bad_arg_file.exists());
+
+    // 3. Policy violation on fixture (4 High findings -> score 40) writes valid report first.
+    let policy_cbom = tmp.path.join("policy-cbom.json");
+    let policy_fail = Command::new(bin)
+        .args(["repo"])
+        .arg(&fixture)
+        .args(["--format", "cbom", "--out"])
+        .arg(&policy_cbom)
+        .args(["--fail-under", "41"])
+        .output()?;
+    assert_eq!(policy_fail.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&policy_fail.stderr).contains("zekko-scan policy gate failed:"));
+    let survived: serde_json::Value = serde_json::from_str(&fs::read_to_string(&policy_cbom)?)?;
+    assert_eq!(survived["bomFormat"], "CycloneDX");
+    assert_eq!(survived["components"].as_array().map(Vec::len), Some(4));
+
+    // 4. Exact equality passes --fail-under.
+    let eq_pass = Command::new(bin)
+        .args(["repo"])
+        .arg(&fixture)
+        .args(["--format", "sarif", "--fail-under", "40"])
+        .output()?;
+    assert_eq!(eq_pass.status.code(), Some(0));
+
+    // 5. Clean supported input produces valid empty CBOM and SARIF reports.
+    let clean = tmp.path.join("clean");
+    fs::create_dir_all(clean.join("src"))?;
+    fs::write(
+        clean.join("Cargo.toml"),
+        "[package]\nname = \"clean\"\nversion = \"0.1.0\"\n",
+    )?;
+    fs::write(
+        clean.join("src/lib.rs"),
+        "pub fn add(a: u32, b: u32) -> u32 { a + b }\n",
+    )?;
+
+    let clean_cbom = Command::new(bin)
+        .args(["repo"])
+        .arg(&clean)
+        .args([
+            "--format",
+            "cbom",
+            "--fail-on",
+            "low",
+            "--fail-under",
+            "100",
+        ])
+        .output()?;
+    assert_eq!(clean_cbom.status.code(), Some(0));
+    let cbom_doc: serde_json::Value = serde_json::from_slice(&clean_cbom.stdout)?;
+    assert_eq!(cbom_doc["components"].as_array().map(Vec::len), Some(0));
+
+    let clean_sarif = Command::new(bin)
+        .args(["repo"])
+        .arg(&clean)
+        .args([
+            "--format",
+            "sarif",
+            "--fail-on",
+            "low",
+            "--fail-under",
+            "100",
+        ])
+        .output()?;
+    assert_eq!(clean_sarif.status.code(), Some(0));
+    let sarif_doc: serde_json::Value = serde_json::from_slice(&clean_sarif.stdout)?;
+    assert_eq!(
+        sarif_doc["runs"][0]["results"].as_array().map(Vec::len),
+        Some(0)
+    );
 
     Ok(())
 }

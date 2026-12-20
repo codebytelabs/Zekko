@@ -1,0 +1,4 @@
+This unsupported .txt file contains text that resembles crypto rules:
+ecrecover(hash, v, r, s)
+024444444444444444444444444444444444444444444444444444444444444444
+It must be ignored because .txt is not in SOURCE_EXTENSIONS.

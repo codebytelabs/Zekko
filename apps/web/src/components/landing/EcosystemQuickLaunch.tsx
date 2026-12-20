@@ -13,39 +13,64 @@ import {
 
 interface LaunchCard {
   href: string;
-  step: string;
+  group: string;
   title: string;
   description: string;
   cta: string;
+  notice?: string;
   icon: React.ReactNode;
 }
 
+const TESTNET_NOTICE =
+  'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending';
+
 const LAUNCH_CARDS: readonly LaunchCard[] = [
   {
-    href: '/wallet',
-    step: '01',
-    title: 'Web Wallet & Vault',
+    href: '/docs/cbom-scanner',
+    group: 'Local / No wallet',
+    title: 'Zekko Scan Quickstart',
     description:
-      'Create an AES-256-GCM hybrid wallet in browser WASM or pair the Chrome MV3 extension via window.zekko.',
+      'Run offline cryptography inventory and emit CycloneDX 1.6 CBOM and SARIF 2.1.0 artifacts for review.',
+    cta: 'Run the scanner',
+    icon: <BookOpen className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
+  },
+  {
+    href: '/playground',
+    group: 'Local / No wallet',
+    title: 'Browser Verification Lab',
+    description:
+      'Test local WASM hybrid signature verification and tamper rejection with zero wallet or RPC connection.',
+    cta: 'Try browser verification',
+    icon: <Cpu className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
+  },
+  {
+    href: '/wallet',
+    group: 'Testnet demo',
+    title: 'Evaluation Web Wallet',
+    description:
+      'Create an encrypted browser vault for testing signatures on zekko-testnet-1. Do not use seeds holding real assets.',
     cta: 'Open Web Wallet',
+    notice: TESTNET_NOTICE,
     icon: <KeyRound className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
   },
   {
     href: '/faucet',
-    step: '02',
+    group: 'Testnet demo',
     title: 'Testnet Faucet',
     description:
-      'Request 100 tZKO and 500 tUSDC directly to your zk1 address from the rate-limited faucet dispenser.',
-    cta: 'Claim Testnet Coins',
+      'Request rate-limited 100 tZKO and 500 tUSDC test assets to exercise envelope submission and polling.',
+    cta: 'Open Faucet',
+    notice: TESTNET_NOTICE,
     icon: <Droplets className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
   },
   {
     href: '/swap',
-    step: '03',
+    group: 'Testnet demo',
     title: 'AMM Swap Sandbox',
     description:
-      'Trade tZKO, tUSDC, and tWBTC against on-chain constant-product liquidity pools with hybrid-signed SwapIntents.',
-    cta: 'Open Swap DEX',
+      'Exercise locally signed swap intents against constant-product test pools using live RPC quotes.',
+    cta: 'Open Swap Sandbox',
+    notice: TESTNET_NOTICE,
     icon: (
       <ArrowLeftRight
         className="h-4 w-4 text-brand-primary"
@@ -55,45 +80,33 @@ const LAUNCH_CARDS: readonly LaunchCard[] = [
   },
   {
     href: '/explorer',
-    step: '04',
-    title: 'Live Block Explorer',
+    group: 'Testnet demo',
+    title: 'Reference Block Explorer',
     description:
-      'Stream finalized blocks over WebSocket and re-verify any transaction HybridEnvelope locally in browser WASM.',
-    cta: 'Inspect Blocks',
+      'Inspect testnet blocks and transactions and re-verify individual signature envelopes in browser WASM.',
+    cta: 'Open Explorer',
+    notice: TESTNET_NOTICE,
     icon: <Search className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
-  },
-  {
-    href: '/playground',
-    step: '05',
-    title: 'PQ Attack & Benchmark Lab',
-    description:
-      'Run live tamper and key-swap attacks across 6 cryptographic schemes and benchmark browser WASM timings.',
-    cta: 'Launch Attack Lab',
-    icon: <Cpu className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
-  },
-  {
-    href: '/docs',
-    step: '06',
-    title: 'Protocol & SDK Docs',
-    description:
-      'Read the ZEKKO_ENV_V1 wire spec, JSON-RPC 2.0 reference, Rust zekko-crypto guide, and CBOM/SARIF CI setup.',
-    cta: 'Read Docs',
-    icon: <BookOpen className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
   },
 ];
 
 export function EcosystemQuickLaunch(): React.ReactElement {
   return (
-    <section className="border-b border-hairline bg-surface py-16 sm:py-20">
+    <section
+      id="testnet"
+      className="border-b border-hairline bg-void py-16 sm:py-20"
+    >
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
-              Use the live PQ testnet
+              Developer tools &amp; optional reference testnet
             </h2>
             <p className="mt-2 max-w-2xl text-base text-ink-secondary">
-              Every route runs against the same zekko-testnet-1 node and local
-              WebAssembly verification stack.
+              Docs and browser verification require no wallet or RPC. Live demo
+              routes connect to the optional{' '}
+              <code className="text-ink-primary">zekko-testnet-1</code>{' '}
+              reference node.
             </p>
           </div>
           <Link
@@ -101,23 +114,27 @@ export function EcosystemQuickLaunch(): React.ReactElement {
             prefetch={false}
             className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-brand-primary hover:underline"
           >
-            <span>View Network Status</span>
+            <span>Testnet status</span>
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
 
-        <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <p className="mt-5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-4 py-2.5 text-xs text-ink-primary">
+          {TESTNET_NOTICE}
+        </p>
+
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {LAUNCH_CARDS.map((card) => (
             <Link
               key={card.href}
               href={card.href}
               prefetch={false}
-              className="group flex flex-col justify-between rounded-md border border-hairline bg-void p-5 transition-colors duration-150 hover:border-brand-primary/60"
+              className="group flex flex-col justify-between rounded-md border border-hairline bg-surface p-5 transition-colors duration-150 hover:border-brand-primary/60"
             >
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs tabular-nums text-ink-secondary">
-                    Step {card.step}
+                  <span className="font-mono text-xs text-ink-secondary">
+                    {card.group}
                   </span>
                   {card.icon}
                 </div>
@@ -127,6 +144,11 @@ export function EcosystemQuickLaunch(): React.ReactElement {
                 <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
                   {card.description}
                 </p>
+                {card.notice ? (
+                  <p className="mt-3 border-t border-hairline pt-2.5 text-[11px] leading-relaxed text-ink-secondary">
+                    {card.notice}
+                  </p>
+                ) : null}
               </div>
               <div className="mt-5 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-brand-primary">
                 <span>{card.cta}</span>

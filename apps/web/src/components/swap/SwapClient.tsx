@@ -43,17 +43,23 @@ import {
   computeRateString,
   formatBpsPercent,
   formatDisplayAmount,
+  formatPriceImpactBps,
+  formatSlippagePercent,
   getPoolConfig,
   getPoolSpotRateForDirection,
+  isStaleQuoteError,
+  isSupportedPoolId,
+  normalizeRpcEndpoint,
   parseSwapInput,
+  quoteMatchesKey,
   safeParseBaseUnits,
   shortenTxId,
   toActionableSwapError,
+  type ActiveQuoteRecord,
   type SupportedPoolId,
+  type SwapQuoteKey,
+  type SwapSide,
 } from './swapMath';
-
-type SwapSide = 'buy' | 'sell';
-type QuoteSource = 'rpc' | 'offline' | null;
 
 type SwapPhase = 'submitted' | 'confirming' | 'confirmed' | 'unknown';
 
@@ -99,19 +105,23 @@ export function SwapClient(): React.ReactElement {
   const [swapsLoading, setSwapsLoading] = useState<boolean>(true);
   const [swapsError, setSwapsError] = useState<string | null>(null);
 
-  const [quote, setQuote] = useState<SwapQuoteResponse | null>(null);
-  const [quoteSource, setQuoteSource] = useState<QuoteSource>(null);
+  const [activeQuote, setActiveQuote] = useState<ActiveQuoteRecord | null>(null);
   const [quoteLoading, setQuoteLoading] = useState<boolean>(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteNonce, setQuoteNonce] = useState<number>(0);
 
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [staleQuotePrompt, setStaleQuotePrompt] = useState<boolean>(false);
   const [receipt, setReceipt] = useState<SwapReceipt | null>(null);
   const [copiedTxId, setCopiedTxId] = useState<boolean>(false);
 
   const receiptRunRef = useRef<number>(0);
   const quoteReqIdRef = useRef<number>(0);
+  const activePoolRef = useRef<AmmPoolState | undefined>(undefined);
+  const prevEndpointRef = useRef<string>(normalizeRpcEndpoint(rpcUrl));
 
+  const normalizedEndpoint = normalizeRpcEndpoint(rpcUrl);
   const poolConfig = getPoolConfig(activePoolId);
   const quoteAsset: TestnetAsset = poolConfig.tokenB;
   const tokenIn: TestnetAsset = side === 'buy' ? quoteAsset : poolConfig.tokenA;
@@ -121,6 +131,38 @@ export function SwapClient(): React.ReactElement {
     () => pools.find((p) => p.pool_id === activePoolId),
     [pools, activePoolId]
   );
+
+  useEffect(() => {
+    activePoolRef.current = activePool;
+  }, [activePool]);
+
+  const currentQuoteKey = useMemo<SwapQuoteKey>(
+    () => ({
+      endpoint: normalizedEndpoint,
+      poolId: activePoolId,
+      side,
+      amountInRaw: rawAmountIn.trim(),
+    }),
+    [normalizedEndpoint, activePoolId, side, rawAmountIn]
+  );
+
+  const invalidateQuote = useCallback((): void => {
+    quoteReqIdRef.current += 1;
+    setActiveQuote(null);
+    setQuoteError(null);
+    setQuoteLoading(false);
+    setStaleQuotePrompt(false);
+  }, []);
+
+  // Immediately clear any signable quote when the active RPC endpoint changes.
+  useEffect(() => {
+    if (prevEndpointRef.current !== normalizedEndpoint) {
+      prevEndpointRef.current = normalizedEndpoint;
+      invalidateQuote();
+      setPools([]);
+      setSubmitError(null);
+    }
+  }, [invalidateQuote, normalizedEndpoint]);
 
   const loadPools = useCallback(async (): Promise<void> => {
     setPoolsLoading(true);
@@ -187,48 +229,79 @@ export function SwapClient(): React.ReactElement {
     [rawAmountIn, tokenIn]
   );
 
-  // Debounced live quote via rpcClient.quoteSwap with pure BigInt offline fallback preview
+  // Debounced live quote via rpcClient.quoteSwap with strict key/sequence guards
+  // and pure BigInt offline preview fallback (never signable).
   useEffect(() => {
     const amountInBase = parsedInput.baseUnits;
     if (parsedInput.error || amountInBase === null || amountInBase <= 0n) {
       quoteReqIdRef.current += 1;
-      setQuote(null);
-      setQuoteSource(null);
+      setActiveQuote(null);
       setQuoteError(null);
       setQuoteLoading(false);
       return;
     }
 
     const requestId = ++quoteReqIdRef.current;
+    const requestedKey: SwapQuoteKey = {
+      endpoint: normalizedEndpoint,
+      poolId: activePoolId,
+      side,
+      amountInRaw: rawAmountIn.trim(),
+    };
+    const requestedTokenIn = tokenIn;
+    const requestedAmountInStr = amountInBase.toString();
+
+    // Clear any previous signable quote immediately on parameter change.
+    setActiveQuote(null);
     setQuoteLoading(true);
     setQuoteError(null);
 
     const timer = window.setTimeout(() => {
       void rpcClient
-        .quoteSwap(activePoolId, tokenIn, amountInBase)
+        .quoteSwap(requestedKey.poolId, requestedTokenIn, amountInBase)
         .then((res) => {
           if (quoteReqIdRef.current !== requestId) return;
-          setQuote(res);
-          setQuoteSource('rpc');
+          if (
+            res.pool_id !== requestedKey.poolId ||
+            res.token_in !== requestedTokenIn ||
+            res.amount_in !== requestedAmountInStr
+          ) {
+            setActiveQuote(null);
+            setQuoteError(
+              'Received mismatched swap quote from RPC. Refresh the quote before signing.'
+            );
+            return;
+          }
+          setActiveQuote({
+            key: requestedKey,
+            source: 'rpc',
+            quote: res,
+          });
           setQuoteError(null);
         })
         .catch((err) => {
           if (quoteReqIdRef.current !== requestId) return;
-          if (activePool) {
-            const fallback = computeOfflineSwapQuote(activePool, tokenIn, amountInBase);
+          const fallbackPool = activePoolRef.current;
+          if (fallbackPool && fallbackPool.pool_id === requestedKey.poolId) {
+            const fallback = computeOfflineSwapQuote(
+              fallbackPool,
+              requestedTokenIn,
+              amountInBase
+            );
             if (fallback.quote) {
-              setQuote(fallback.quote);
-              setQuoteSource('offline');
+              setActiveQuote({
+                key: requestedKey,
+                source: 'offline',
+                quote: fallback.quote,
+              });
               setQuoteError(null);
               return;
             }
-            setQuote(null);
-            setQuoteSource(null);
+            setActiveQuote(null);
             setQuoteError(fallback.error);
             return;
           }
-          setQuote(null);
-          setQuoteSource(null);
+          setActiveQuote(null);
           setQuoteError(toActionableSwapError(err, rpcUrl));
         })
         .finally(() => {
@@ -240,7 +313,18 @@ export function SwapClient(): React.ReactElement {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activePool, activePoolId, parsedInput.baseUnits, parsedInput.error, rpcClient, rpcUrl, tokenIn]);
+  }, [
+    activePoolId,
+    normalizedEndpoint,
+    parsedInput.baseUnits,
+    parsedInput.error,
+    quoteNonce,
+    rawAmountIn,
+    rpcClient,
+    rpcUrl,
+    side,
+    tokenIn,
+  ]);
 
   const tokenInBalance = safeParseBaseUnits(balances[tokenIn]);
   const tzkoBalance = safeParseBaseUnits(balances.tZKO);
@@ -263,6 +347,25 @@ export function SwapClient(): React.ReactElement {
     amountInBase !== null &&
     amountInBase <= tokenInBalance;
 
+  const isQuoteForCurrentParams =
+    activeQuote !== null &&
+    activeQuote.key.endpoint === currentQuoteKey.endpoint &&
+    activeQuote.key.poolId === currentQuoteKey.poolId &&
+    activeQuote.key.side === currentQuoteKey.side &&
+    activeQuote.key.amountInRaw === currentQuoteKey.amountInRaw;
+  const quote: SwapQuoteResponse | null = isQuoteForCurrentParams
+    ? activeQuote.quote
+    : null;
+  const quoteSource: 'rpc' | 'offline' | null = isQuoteForCurrentParams
+    ? activeQuote.source
+    : null;
+  const hasMatchingLiveQuote = quoteMatchesKey(
+    activeQuote,
+    currentQuoteKey,
+    tokenIn,
+    amountInBase
+  );
+
   const minAmountOutBase = useMemo(() => {
     if (!quote) return null;
     return computeMinAmountOut(quote.amount_out, slippageBps);
@@ -277,33 +380,46 @@ export function SwapClient(): React.ReactElement {
     return computeRateString(outAmt, tokenOut, inAmt, tokenIn);
   }, [quote, tokenIn, tokenOut]);
 
-  const priceImpactBps = quote?.price_impact_bps ?? 0;
+  const priceImpactBps = quote ? quote.price_impact_bps : null;
+  const formattedPriceImpact = formatPriceImpactBps(priceImpactBps);
   const impactSeverity: 'normal' | 'warning' | 'danger' =
-    priceImpactBps > 500 ? 'danger' : priceImpactBps > 200 ? 'warning' : 'normal';
+    priceImpactBps !== null && priceImpactBps > 500
+      ? 'danger'
+      : priceImpactBps !== null && priceImpactBps > 200
+        ? 'warning'
+        : 'normal';
 
-  const handleSelectPool = useCallback((nextPoolId: SupportedPoolId): void => {
-    setActivePoolId(nextPoolId);
-    setQuote(null);
-    setQuoteSource(null);
-    setQuoteError(null);
-    setSubmitError(null);
-  }, []);
+  const handleSelectPool = useCallback(
+    (nextPoolId: SupportedPoolId): void => {
+      if (nextPoolId === activePoolId) return;
+      invalidateQuote();
+      setActivePoolId(nextPoolId);
+      setSubmitError(null);
+    },
+    [activePoolId, invalidateQuote]
+  );
 
-  const handleSideChange = useCallback((nextSide: SwapSide): void => {
-    setSide(nextSide);
-    setQuote(null);
-    setQuoteSource(null);
-    setQuoteError(null);
-    setSubmitError(null);
-  }, []);
+  const handleSideChange = useCallback(
+    (nextSide: SwapSide): void => {
+      if (nextSide === side) return;
+      invalidateQuote();
+      setSide(nextSide);
+      setSubmitError(null);
+    },
+    [invalidateQuote, side]
+  );
 
   const handleFlipDirection = useCallback((): void => {
+    invalidateQuote();
     setSide((prev) => (prev === 'buy' ? 'sell' : 'buy'));
-    setQuote(null);
-    setQuoteSource(null);
-    setQuoteError(null);
     setSubmitError(null);
-  }, []);
+  }, [invalidateQuote]);
+
+  const handleRefreshQuote = useCallback((): void => {
+    invalidateQuote();
+    setSubmitError(null);
+    setQuoteNonce((n) => n + 1);
+  }, [invalidateQuote]);
 
   const handleSetPercent = useCallback(
     (pct: 50 | 100): void => {
@@ -314,10 +430,11 @@ export function SwapClient(): React.ReactElement {
         tokenIn,
         ASSET_META[tokenIn].displayMaxDecimals
       );
+      invalidateQuote();
       setRawAmountIn(formatted);
       setSubmitError(null);
     },
-    [account, maxSpendable, tokenIn]
+    [account, invalidateQuote, maxSpendable, tokenIn]
   );
 
   const handleCopyTxId = useCallback(async (): Promise<void> => {
@@ -332,13 +449,11 @@ export function SwapClient(): React.ReactElement {
   }, [receipt]);
 
   const handleResetReceipt = useCallback((): void => {
+    invalidateQuote();
     setReceipt(null);
     setRawAmountIn('');
-    setQuote(null);
-    setQuoteSource(null);
-    setQuoteError(null);
     setSubmitError(null);
-  }, []);
+  }, [invalidateQuote]);
 
   const canSubmit =
     Boolean(account) &&
@@ -347,8 +462,7 @@ export function SwapClient(): React.ReactElement {
     parsedInput.error === null &&
     amountInBase !== null &&
     amountInBase > 0n &&
-    quote !== null &&
-    quoteSource === 'rpc' &&
+    hasMatchingLiveQuote &&
     minAmountOutBase !== null &&
     minAmountOutBase > 0n &&
     !hasZeroTokenInBalance &&
@@ -420,6 +534,10 @@ export function SwapClient(): React.ReactElement {
           }
         });
       } catch (err) {
+        if (isStaleQuoteError(err)) {
+          invalidateQuote();
+          setStaleQuotePrompt(true);
+        }
         setSubmitError(toActionableSwapError(err, rpcUrl));
       } finally {
         setIsSubmitting(false);
@@ -430,6 +548,7 @@ export function SwapClient(): React.ReactElement {
       activePoolId,
       amountInBase,
       canSubmit,
+      invalidateQuote,
       loadPools,
       loadRecentSwaps,
       markOnboardingStep,
@@ -518,36 +637,63 @@ export function SwapClient(): React.ReactElement {
           </div>
 
           <form onSubmit={(e) => void handleExecuteSwap(e)} className="space-y-4 p-5" noValidate>
-            {/* Token pair selector */}
-            <div className="space-y-1.5">
-              <span className="block font-mono text-xs font-medium text-ink-secondary">
-                Pool Pair
-              </span>
-              <div
-                role="group"
-                aria-label="Select AMM token pair"
-                className="grid grid-cols-2 gap-2"
-              >
-                {SUPPORTED_POOLS.map((poolCfg) => {
-                  const isActive = activePoolId === poolCfg.poolId;
-                  return (
-                    <button
-                      key={poolCfg.poolId}
-                      type="button"
-                      onClick={() => handleSelectPool(poolCfg.poolId)}
-                      aria-pressed={isActive}
-                      className={`flex items-center justify-center gap-2 rounded-sm border px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
-                        isActive
-                          ? 'border-brand-primary bg-brand-primary-subtle text-brand-primary'
-                          : 'border-hairline bg-raised text-ink-secondary hover:border-border-strong hover:text-ink-primary'
-                      }`}
-                    >
-                      <TokenBadge asset={poolCfg.tokenB} size="sm" />
-                      <span>{poolCfg.label}</span>
-                    </button>
-                  );
-                })}
+            {/* Token pair selector (default tZKO/tUSDC; tZKO/tWBTC grouped under Experimental pools) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="swap-pool-select"
+                  className="font-mono text-xs font-medium text-ink-secondary"
+                >
+                  Pool Pair
+                </label>
+                {poolConfig.tier === 'experimental' && (
+                  <span className="rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-1.5 py-0.5 font-mono text-xs font-medium text-brand-signal">
+                    {poolConfig.badgeLabel ?? 'Experimental'}
+                  </span>
+                )}
               </div>
+              <select
+                id="swap-pool-select"
+                aria-label="Select AMM token pair"
+                value={activePoolId}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (isSupportedPoolId(next)) {
+                    handleSelectPool(next);
+                  }
+                }}
+                className="w-full rounded-sm border border-hairline bg-raised px-3 py-2.5 font-mono text-xs font-medium text-ink-primary transition-colors duration-150 hover:border-border-strong focus:border-brand-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+              >
+                {SUPPORTED_POOLS.filter((p) => p.tier === 'default').map((poolCfg) => (
+                  <option key={poolCfg.poolId} value={poolCfg.poolId}>
+                    {poolCfg.label} (Default)
+                  </option>
+                ))}
+                <optgroup label="Experimental pools">
+                  {SUPPORTED_POOLS.filter((p) => p.tier === 'experimental').map((poolCfg) => (
+                    <option key={poolCfg.poolId} value={poolCfg.poolId}>
+                      {poolCfg.label} — {poolCfg.assetNote ?? 'Experimental'}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+
+              {poolConfig.tier === 'experimental' && (
+                <div
+                  role="note"
+                  className="flex flex-col gap-1 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3 py-2 text-xs text-brand-signal"
+                >
+                  <span className="font-semibold">
+                    {poolConfig.assetNote ?? 'Test asset · not BTC-backed'}
+                  </span>
+                  <span className="font-mono tabular-nums text-ink-secondary">
+                    Current RPC reserve:{' '}
+                    {activePool
+                      ? `${formatDisplayAmount(activePool.reserve_a, activePool.token_a, 2)} ${activePool.token_a} / ${formatDisplayAmount(activePool.reserve_b, activePool.token_b, 8)} ${activePool.token_b}`
+                      : 'Unavailable (waiting for live RPC)'}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Buy / Sell Toggle */}
@@ -626,6 +772,7 @@ export function SwapClient(): React.ReactElement {
                     placeholder="0.00"
                     value={rawAmountIn}
                     onChange={(e) => {
+                      invalidateQuote();
                       setRawAmountIn(e.target.value);
                       setSubmitError(null);
                     }}
@@ -711,7 +858,7 @@ export function SwapClient(): React.ReactElement {
                 <div className="flex items-center gap-2 font-mono tabular-nums text-ink-secondary">
                   {quoteSource === 'offline' && (
                     <span className="rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-1.5 py-0.5 text-brand-signal">
-                      Offline preview
+                      Estimate only · live quote required
                     </span>
                   )}
                   <span>
@@ -761,32 +908,38 @@ export function SwapClient(): React.ReactElement {
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-3">
-                  <dt className="text-ink-secondary">Price Impact</dt>
-                  <dd
-                    className={`font-mono tabular-nums ${
-                      !quote
-                        ? 'text-ink-muted'
-                        : impactSeverity === 'danger'
-                          ? 'font-semibold text-semantic-danger'
-                          : impactSeverity === 'warning'
-                            ? 'font-semibold text-brand-signal'
-                            : 'text-semantic-ok'
-                    }`}
-                  >
-                    {quote ? (
-                      <>
-                        {formatBpsPercent(quote.price_impact_bps)}
-                        {impactSeverity === 'danger'
-                          ? ' (High)'
-                          : impactSeverity === 'warning'
-                            ? ' (Moderate)'
-                            : ''}
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </dd>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-ink-secondary">Price Impact</dt>
+                    <dd
+                      data-testid="swap-price-impact"
+                      className={`font-mono tabular-nums ${
+                        !quote
+                          ? 'text-ink-muted'
+                          : impactSeverity === 'danger'
+                            ? 'font-semibold text-semantic-danger'
+                            : impactSeverity === 'warning'
+                              ? 'font-semibold text-brand-signal'
+                              : 'text-semantic-ok'
+                      }`}
+                    >
+                      {quote ? (
+                        <>
+                          {formattedPriceImpact}
+                          {impactSeverity === 'danger'
+                            ? ' (High)'
+                            : impactSeverity === 'warning'
+                              ? ' (Moderate)'
+                              : ''}
+                        </>
+                      ) : (
+                        '—'
+                      )}
+                    </dd>
+                  </div>
+                  <p className="text-[11px] leading-snug text-ink-muted">
+                    Estimated pool price impact; excludes fees.
+                  </p>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
@@ -812,7 +965,7 @@ export function SwapClient(): React.ReactElement {
                   <dd className="flex items-center gap-1.5" role="group" aria-label="Slippage tolerance">
                     {SLIPPAGE_OPTIONS_BPS.map((bps) => {
                       const active = slippageBps === bps;
-                      const label = `${(bps / 100).toFixed(1)}%`;
+                      const label = formatSlippagePercent(bps);
                       return (
                         <button
                           key={bps}
@@ -856,8 +1009,8 @@ export function SwapClient(): React.ReactElement {
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {impactSeverity === 'danger'
-                    ? `High price impact (${formatBpsPercent(quote.price_impact_bps)}). Consider reducing the trade size before signing.`
-                    : `Moderate price impact (${formatBpsPercent(quote.price_impact_bps)}). Review minimum received before confirming.`}
+                    ? `High price impact (${formattedPriceImpact}). Consider reducing the trade size before signing.`
+                    : `Moderate price impact (${formattedPriceImpact}). Review minimum received before confirming.`}
                 </span>
               </div>
             )}
@@ -866,13 +1019,23 @@ export function SwapClient(): React.ReactElement {
             {quoteSource === 'offline' && (
               <div
                 role="status"
-                className="flex items-start gap-2 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3 py-2.5 text-xs leading-relaxed text-brand-signal"
+                className="flex flex-wrap items-start justify-between gap-2 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3 py-2.5 text-xs leading-relaxed text-brand-signal"
               >
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  Showing an offline preview calculated from cached pool reserves. Live RPC
-                  connection is required to submit a signed swap.
-                </span>
+                <div className="flex min-w-0 items-start gap-2">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Estimate only · live quote required. Calculated locally from cached pool
+                    reserves; swap confirmation stays disabled until a matching live RPC quote
+                    returns.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRefreshQuote}
+                  className="shrink-0 rounded-xs border border-brand-signal/50 bg-surface px-2 py-1 font-mono text-xs font-medium text-brand-signal transition-colors hover:bg-raised"
+                >
+                  Retry live quote
+                </button>
               </div>
             )}
 
@@ -880,10 +1043,21 @@ export function SwapClient(): React.ReactElement {
             {(quoteError || submitError) && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-sm border border-semantic-danger/40 bg-semantic-danger-subtle px-3 py-2.5 text-xs leading-relaxed text-semantic-danger"
+                className="flex flex-wrap items-start justify-between gap-2 rounded-sm border border-semantic-danger/40 bg-semantic-danger-subtle px-3 py-2.5 text-xs leading-relaxed text-semantic-danger"
               >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{submitError ?? quoteError}</span>
+                <div className="flex min-w-0 items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{submitError ?? quoteError}</span>
+                </div>
+                {(staleQuotePrompt || quoteError) && (
+                  <button
+                    type="button"
+                    onClick={handleRefreshQuote}
+                    className="shrink-0 rounded-xs border border-semantic-danger/50 bg-surface px-2 py-1 font-mono text-xs font-medium text-semantic-danger transition-colors hover:bg-raised"
+                  >
+                    Refresh quote
+                  </button>
+                )}
               </div>
             )}
 
@@ -1006,7 +1180,7 @@ export function SwapClient(): React.ReactElement {
                   <dt className="text-ink-secondary">Min. Guaranteed</dt>
                   <dd className="font-mono tabular-nums text-ink-primary">
                     {formatDisplayAmount(receipt.minAmountOutBase, receipt.tokenOut)}{' '}
-                    {receipt.tokenOut} ({(receipt.slippageBps / 100).toFixed(1)}% slip)
+                    {receipt.tokenOut} ({formatSlippagePercent(receipt.slippageBps)} slip)
                   </dd>
                 </div>
               </dl>

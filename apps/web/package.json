@@ -9,6 +9,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test:swap-math": "node --test src/components/swap/swapMath.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

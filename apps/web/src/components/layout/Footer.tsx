@@ -3,33 +3,43 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { useAppShell } from './AppProviders';
 
 export function Footer(): React.ReactElement {
-  const { theme } = useAppShell();
-  const lockupSrc =
-    theme === 'light' ? '/zekko-lockup-light.svg' : '/zekko-lockup-dark.svg';
-
   return (
     <footer className="border-t border-hairline bg-surface">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
         <div className="grid gap-10 md:grid-cols-4">
           <div className="md:col-span-2">
-            <Link href="/" className="inline-flex items-center">
+            <Link
+              href="/"
+              aria-label="Zekko home"
+              className="inline-flex items-center"
+            >
               <img
-                src={lockupSrc}
+                src="/zekko-lockup-dark.svg"
                 alt="Zekko"
-                width={136}
-                height={30}
-                className="h-7 w-auto"
+                width={144}
+                height={32}
+                className="zekko-logo-dark h-8 w-auto"
+              />
+              <img
+                src="/zekko-lockup-light.svg"
+                alt="Zekko"
+                width={144}
+                height={32}
+                className="zekko-logo-light h-8 w-auto"
               />
             </Link>
             <p className="mt-4 max-w-md text-sm leading-relaxed text-ink-secondary">
-              Post-quantum hybrid custody and reference testnet powered by
-              pure-Rust NIST FIPS 204 ML-DSA-65, dual-curve Ed25519 and
-              secp256k1 envelopes, and client-side WebAssembly verification.
+              Offline cryptography inventory CLI (CycloneDX 1.6 CBOM &amp; SARIF
+              2.1.0), browser WASM hybrid signature verification, and an
+              optional reference testnet. ML-DSA is standardized in NIST FIPS
+              204; Zekko is not represented as a FIPS-validated module.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
+              <span className="rounded-xs border border-hairline bg-void px-2 py-1 font-mono text-xs text-ink-secondary">
+                zekko-scan
+              </span>
               <span className="rounded-xs border border-hairline bg-void px-2 py-1 font-mono text-xs text-ink-secondary">
                 zekko-crypto
               </span>
@@ -39,20 +49,27 @@ export function Footer(): React.ReactElement {
               <span className="rounded-xs border border-hairline bg-void px-2 py-1 font-mono text-xs text-ink-secondary">
                 @zekko/provider
               </span>
-              <span className="rounded-xs border border-hairline bg-void px-2 py-1 font-mono text-xs text-ink-secondary">
-                zekko-scan
-              </span>
             </div>
           </div>
 
           <div>
             <h2 className="font-display text-sm font-semibold text-ink-primary">
-              Testnet Ecosystem
+              Scanner &amp; Testnet
             </h2>
             <ul className="mt-3 space-y-2 text-sm text-ink-secondary">
               <li>
+                <Link href="/docs/cbom-scanner" prefetch={false} className="hover:text-brand-primary">
+                  Zekko Scan Quickstart
+                </Link>
+              </li>
+              <li>
+                <Link href="/playground" prefetch={false} className="hover:text-brand-primary">
+                  Browser Verification Lab
+                </Link>
+              </li>
+              <li>
                 <Link href="/wallet" prefetch={false} className="hover:text-brand-primary">
-                  Web Wallet
+                  Web Wallet (testnet)
                 </Link>
               </li>
               <li>
@@ -68,11 +85,6 @@ export function Footer(): React.ReactElement {
               <li>
                 <Link href="/explorer" prefetch={false} className="hover:text-brand-primary">
                   Block Explorer
-                </Link>
-              </li>
-              <li>
-                <Link href="/playground" prefetch={false} className="hover:text-brand-primary">
-                  PQ Attack Lab
                 </Link>
               </li>
             </ul>
@@ -95,7 +107,12 @@ export function Footer(): React.ReactElement {
               </li>
               <li>
                 <Link href="/status" prefetch={false} className="hover:text-brand-primary">
-                  Network Status &amp; Supply
+                  Testnet status
+                </Link>
+              </li>
+              <li>
+                <Link href="/docs/tokenomics" prefetch={false} className="hover:text-brand-primary">
+                  Testnet issuance (not a token plan)
                 </Link>
               </li>
             </ul>
@@ -104,8 +121,16 @@ export function Footer(): React.ReactElement {
 
         <div className="mt-10 flex flex-col gap-3 border-t border-hairline pt-6 text-xs text-ink-secondary sm:flex-row sm:items-center sm:justify-between">
           <p>
-            Public reference testnet (zekko-testnet-1). Independent 3rd-party
-            cryptographic audit pending prior to mainnet.
+            Public reference testnet · test assets have no monetary value ·
+            service may reset · independent audit pending.{' '}
+            <a
+              href="https://github.com/codebytelabs/Zekko/blob/main/SECURITY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline hover:text-brand-primary"
+            >
+              SECURITY.md
+            </a>
           </p>
           <p className="font-mono">MIT OR Apache-2.0</p>
         </div>

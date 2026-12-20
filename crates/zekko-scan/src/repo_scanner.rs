@@ -74,6 +74,11 @@ fn display_path(root: &Path, path: &Path) -> String {
             return rel.to_string_lossy().replace('\\', "/");
         }
     }
+    if root == path {
+        if let Some(name) = path.file_name() {
+            return name.to_string_lossy().into_owned();
+        }
+    }
     path.to_string_lossy().replace('\\', "/")
 }
 

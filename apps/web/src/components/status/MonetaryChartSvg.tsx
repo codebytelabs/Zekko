@@ -193,10 +193,10 @@ export function MonetaryChartSvg({
           aria-labelledby="monetary-chart-title monetary-chart-desc"
         >
           <title id="monetary-chart-title">
-            Zekko 21 Trillion ZKO Geometric Halving Schedule
+            Testnet issuance curve (not a token plan) — includes idle block issuance
           </title>
           <desc id="monetary-chart-desc">
-            Step bar chart of block rewards halving every 210,000 blocks from 50,000,000 ZKO in epoch 0, overlaid with the cumulative supply curve asymptotically approaching the 21,000,000,000,000 ZKO hard cap.
+            Step bar chart of raw testnet block rewards halving every 210,000 blocks from 50,000,000 tZKO in epoch 0, overlaid with the cumulative issuance curve. Includes idle heartbeat block issuance; epoch math is arithmetic, not a calendar schedule.
           </desc>
 
           {/* Horizontal gridlines aligned with supply quartiles */}
@@ -225,7 +225,7 @@ export function MonetaryChartSvg({
             fontSize="10"
             fontFamily="var(--font-mono)"
           >
-            HARD CAP · 21,000,000,000,000 ZKO (MAX_SUPPLY_ZEK)
+            TESTNET CAP · 21,000,000,000,000 tZKO (includes idle block issuance)
           </text>
 
           {/* Epoch block reward bars */}

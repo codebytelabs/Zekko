@@ -20,6 +20,7 @@ import {
 import {
   clearFaucetCooldown,
   formatAssetAmount,
+  formatLastCheckedTime,
   getCooldownRemainingSecs,
   isValidZkAddress,
   readFaucetCooldown,
@@ -28,7 +29,6 @@ import {
   writeFaucetCooldown,
   ZekkoRpcError,
   type AddressBalances,
-  type ChainInfo,
   type FaucetResponse,
   type RateLimitScope,
 } from '@zekko/provider';
@@ -39,13 +39,16 @@ import {
 } from '@/components/wallet/walletHelpers';
 
 type FaucetReceiptPhase = 'submitted' | 'confirming' | 'confirmed' | 'unknown';
+type ReceiptBalanceState = 'idle' | 'updating' | 'ready' | 'failed';
 
 interface FaucetReceipt {
   readonly response: FaucetResponse;
   readonly recipient: string;
+  readonly rpcUrl: string;
   readonly phase: FaucetReceiptPhase;
   readonly blockHeight: number | null;
-  readonly newBalances: AddressBalances | null;
+  readonly balanceState: ReceiptBalanceState;
+  readonly refreshedBalances: AddressBalances | null;
 }
 
 function getBrowserStorage(): Storage | null {
@@ -63,6 +66,8 @@ export function FaucetClient(): React.ReactElement {
     rpcClient,
     rpcUrl,
     rpcReady,
+    rpcState,
+    retryRpcProbe,
     claimFaucet,
     refreshBalances,
     trackTx,
@@ -70,9 +75,6 @@ export function FaucetClient(): React.ReactElement {
   const { openWalletDrawer, markOnboardingStep } = useAppShell();
 
   const [recipient, setRecipient] = useState<string>('');
-  const [chainInfo, setChainInfo] = useState<ChainInfo | null>(null);
-  const [infoLoading, setInfoLoading] = useState<boolean>(true);
-  const [infoError, setInfoError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -83,26 +85,24 @@ export function FaucetClient(): React.ReactElement {
   const [receipt, setReceipt] = useState<FaucetReceipt | null>(null);
   const [copiedTxId, setCopiedTxId] = useState<boolean>(false);
   const receiptRunRef = React.useRef<number>(0);
+  const rpcUrlRef = React.useRef<string>(rpcUrl);
+  const accountAddressRef = React.useRef<string | null>(account?.address ?? null);
+  const announcedReceiptTxIdsRef = React.useRef<Set<string>>(new Set());
 
-  const loadChainInfo = useCallback(async (): Promise<void> => {
-    setInfoLoading(true);
-    setInfoError(null);
-    try {
-      const info = await rpcClient.getInfo();
-      setChainInfo(info);
-    } catch {
-      setInfoError(
-        'Unable to reach the active testnet RPC node to read live treasury reserves.'
-      );
-    } finally {
-      setInfoLoading(false);
-    }
-  }, [rpcClient]);
+  rpcUrlRef.current = rpcUrl;
+  accountAddressRef.current = account?.address ?? null;
 
+  const chainInfo = rpcState.info;
+  const infoLoading = rpcState.status === 'checking';
+  const infoUnavailable = rpcState.status === 'unavailable';
+  const infoStale = rpcState.status === 'stale';
+  const lastCheckedLabel = formatLastCheckedTime(rpcState.lastCheckedAt);
+
+  // Clear receipt & abort pending balance/receipt updates when switching RPC endpoint.
   useEffect(() => {
-    if (!rpcReady) return;
-    void loadChainInfo();
-  }, [loadChainInfo, rpcReady, rpcUrl]);
+    receiptRunRef.current += 1;
+    setReceipt((prev) => (prev && prev.rpcUrl !== rpcUrl ? null : prev));
+  }, [rpcUrl]);
 
   const trimmedRecipient = recipient.trim();
   const hasInput = trimmedRecipient.length > 0;
@@ -202,20 +202,28 @@ export function FaucetClient(): React.ReactElement {
 
       setSubmitting(true);
       const runId = ++receiptRunRef.current;
+      const targetRpcUrl = rpcUrl;
+      const targetRecipient = trimmedRecipient;
       try {
         const result =
-          account && trimmedRecipient === account.address
+          account && targetRecipient === account.address
             ? await claimFaucet()
-            : await rpcClient.requestFaucet(trimmedRecipient);
+            : await rpcClient.requestFaucet(targetRecipient);
+
+        if (receiptRunRef.current !== runId || rpcUrlRef.current !== targetRpcUrl) {
+          return;
+        }
 
         setReceipt({
           response: result,
-          recipient: trimmedRecipient,
+          recipient: targetRecipient,
+          rpcUrl: targetRpcUrl,
           phase: 'submitted',
           blockHeight: null,
-          newBalances: null,
+          balanceState: 'idle',
+          refreshedBalances: null,
         });
-        clearFaucetCooldown(getBrowserStorage(), rpcUrl, trimmedRecipient);
+        clearFaucetCooldown(getBrowserStorage(), targetRpcUrl, targetRecipient);
         setCooldownEndMs(null);
         setCooldownScope(null);
         setCooldownAddress('');
@@ -225,39 +233,94 @@ export function FaucetClient(): React.ReactElement {
         // Transition immediately to confirming while tracker polls every 1 s (or WS confirms).
         const trackPromise = trackTx(result.tx_id, 'faucet');
         setReceipt((prev) =>
-          prev && prev.response.tx_id === result.tx_id && prev.phase === 'submitted'
+          prev &&
+          prev.response.tx_id === result.tx_id &&
+          prev.rpcUrl === targetRpcUrl &&
+          prev.phase === 'submitted'
             ? { ...prev, phase: 'confirming' }
             : prev
         );
 
-        void trackPromise.then(async (outcome) => {
-          if (receiptRunRef.current !== runId) return;
+        void trackPromise.then((outcome) => {
+          if (receiptRunRef.current !== runId || rpcUrlRef.current !== targetRpcUrl) {
+            return;
+          }
           if (outcome.status === 'confirmed') {
-            let nextBalances: AddressBalances | null = null;
-            try {
-              const summary = await rpcClient.getAddress(trimmedRecipient);
-              nextBalances = summary.balances;
-            } catch {
-              // Balance banner will still update via live provider polling
+            // Render confirmation immediately regardless of balance fetch speed or failure.
+            if (!announcedReceiptTxIdsRef.current.has(result.tx_id)) {
+              announcedReceiptTxIdsRef.current.add(result.tx_id);
             }
-            if (receiptRunRef.current !== runId) return;
             setReceipt((prev) =>
-              prev && prev.response.tx_id === result.tx_id
+              prev &&
+              prev.response.tx_id === result.tx_id &&
+              prev.rpcUrl === targetRpcUrl
                 ? {
                     ...prev,
                     phase: 'confirmed',
                     blockHeight: outcome.blockHeight,
-                    newBalances: nextBalances,
+                    balanceState: 'updating',
+                    refreshedBalances: null,
                   }
                 : prev
             );
-            if (account && trimmedRecipient === account.address) {
+
+            // Independently read balances for matching recipient + endpoint.
+            if (
+              accountAddressRef.current &&
+              targetRecipient === accountAddressRef.current &&
+              rpcUrlRef.current === targetRpcUrl
+            ) {
               void refreshBalances();
             }
-            void loadChainInfo();
+            void rpcClient
+              .getAddress(targetRecipient)
+              .then((summary) => {
+                if (
+                  receiptRunRef.current !== runId ||
+                  rpcUrlRef.current !== targetRpcUrl
+                ) {
+                  return;
+                }
+                setReceipt((prev) =>
+                  prev &&
+                  prev.response.tx_id === result.tx_id &&
+                  prev.recipient === targetRecipient &&
+                  prev.rpcUrl === targetRpcUrl
+                    ? {
+                        ...prev,
+                        balanceState: 'ready',
+                        refreshedBalances: summary.balances,
+                      }
+                    : prev
+                );
+              })
+              .catch(() => {
+                if (
+                  receiptRunRef.current !== runId ||
+                  rpcUrlRef.current !== targetRpcUrl
+                ) {
+                  return;
+                }
+                // Never show 0 as a newly confirmed total after a failed refresh.
+                setReceipt((prev) =>
+                  prev &&
+                  prev.response.tx_id === result.tx_id &&
+                  prev.recipient === targetRecipient &&
+                  prev.rpcUrl === targetRpcUrl
+                    ? {
+                        ...prev,
+                        balanceState: 'failed',
+                        refreshedBalances: null,
+                      }
+                    : prev
+                );
+              });
+            retryRpcProbe();
           } else {
             setReceipt((prev) =>
-              prev && prev.response.tx_id === result.tx_id
+              prev &&
+              prev.response.tx_id === result.tx_id &&
+              prev.rpcUrl === targetRpcUrl
                 ? { ...prev, phase: 'unknown' }
                 : prev
             );
@@ -308,7 +371,7 @@ export function FaucetClient(): React.ReactElement {
       rpcUrl,
       markOnboardingStep,
       refreshBalances,
-      loadChainInfo,
+      retryRpcProbe,
       trackTx,
     ]
   );
@@ -575,7 +638,9 @@ export function FaucetClient(): React.ReactElement {
                   )}
                   <h2 className="font-display text-lg font-semibold text-ink-primary">
                     {receipt.phase === 'confirmed'
-                      ? 'Testnet Funds Confirmed'
+                      ? receipt.blockHeight !== null
+                        ? `Testnet transaction confirmed in block #${receipt.blockHeight}`
+                        : 'Testnet transaction confirmed'
                       : receipt.phase === 'unknown'
                         ? 'Drip Submitted — Status Unknown'
                         : 'Confirming Testnet Drip'}
@@ -643,25 +708,49 @@ export function FaucetClient(): React.ReactElement {
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-sm border border-hairline bg-void p-3.5">
                   <div className="font-mono text-xs text-ink-secondary">
-                    {receipt.newBalances ? 'New tZKO Balance' : 'Dispensed tZKO'}
+                    Receipt tZKO
                   </div>
                   <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                    {receipt.newBalances
-                      ? `${formatGroupedDecimal(formatAssetAmount(receipt.newBalances.tZKO, 'tZKO', 4))} tZKO`
-                      : `${dispensedTzko} tZKO`}
+                    {dispensedTzko} tZKO
                   </div>
                 </div>
                 <div className="rounded-sm border border-hairline bg-void p-3.5">
                   <div className="font-mono text-xs text-ink-secondary">
-                    {receipt.newBalances ? 'New tUSDC Balance' : 'Dispensed tUSDC'}
+                    Receipt tUSDC
                   </div>
                   <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                    {receipt.newBalances
-                      ? `${formatGroupedDecimal(formatAssetAmount(receipt.newBalances.tUSDC, 'tUSDC', 2))} tUSDC`
-                      : `${dispensedTusdc} tUSDC`}
+                    {dispensedTusdc} tUSDC
                   </div>
                 </div>
               </div>
+
+              {receipt.phase === 'confirmed' && (
+                <div
+                  data-testid="faucet-balance-read"
+                  className="mt-3 rounded-sm border border-hairline bg-void px-3.5 py-2.5 text-xs"
+                >
+                  {receipt.balanceState === 'ready' && receipt.refreshedBalances ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums text-ink-primary">
+                      <span className="text-ink-secondary">Current wallet total</span>
+                      <span>
+                        {formatGroupedDecimal(
+                          formatAssetAmount(receipt.refreshedBalances.tZKO, 'tZKO', 4)
+                        )}{' '}
+                        tZKO ·{' '}
+                        {formatGroupedDecimal(
+                          formatAssetAmount(receipt.refreshedBalances.tUSDC, 'tUSDC', 2)
+                        )}{' '}
+                        tUSDC
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 font-mono text-ink-secondary">
+                      <span>Balances updating</span>
+                      <span className="text-ink-muted">—</span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <dl className="mt-4 space-y-2.5 rounded-sm border border-hairline bg-void p-3.5 text-xs">
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -764,7 +853,7 @@ export function FaucetClient(): React.ReactElement {
               </h2>
               <button
                 type="button"
-                onClick={() => void loadChainInfo()}
+                onClick={() => retryRpcProbe()}
                 disabled={infoLoading}
                 className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2.5 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary disabled:opacity-50"
               >
@@ -772,24 +861,29 @@ export function FaucetClient(): React.ReactElement {
                   className={`h-3 w-3 ${infoLoading ? 'animate-spin motion-reduce:animate-none' : ''}`}
                   aria-hidden="true"
                 />
-                <span>Refresh</span>
+                <span>{infoUnavailable ? 'Retry' : 'Refresh'}</span>
               </button>
             </div>
 
-            {infoError ? (
+            {infoUnavailable && !chainInfo ? (
               <p className="mt-4 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle p-3 text-xs leading-relaxed text-ink-secondary">
-                {infoError}
+                RPC unavailable — unable to reach the active testnet RPC node to read live treasury reserves.
               </p>
             ) : (
               <div className="mt-4 space-y-4">
+                {(infoStale || (infoUnavailable && chainInfo)) && (
+                  <p className="rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3 py-2 font-mono text-xs text-brand-signal">
+                    {infoStale
+                      ? `Stale · last checked ${lastCheckedLabel}`
+                      : `RPC unavailable · last-known from ${lastCheckedLabel}`}
+                  </p>
+                )}
                 <div className="rounded-sm border border-hairline bg-void p-4">
                   <div className="font-mono text-xs text-ink-secondary">
                     Available tZKO Reserve
                   </div>
                   <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-ink-primary">
-                    {infoLoading && !formattedTreasury
-                      ? 'Loading...'
-                      : `${formattedTreasury ?? '0'} tZKO`}
+                    {formattedTreasury ? `${formattedTreasury} tZKO` : '—'}
                   </div>
                 </div>
 

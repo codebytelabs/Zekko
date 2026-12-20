@@ -7,7 +7,14 @@ import {
   type LocalHybridWallet,
 } from '../lib/sign';
 import { keyIdHexToZkAddress } from '../lib/testnet';
-import { saveWalletToStorage } from '../lib/wallet';
+import {
+  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
+  NEW_VAULT_PASSPHRASE_GUIDANCE,
+  TESTNET_ONLY_WALLET_WARNING,
+  countCodePoints,
+  saveWalletToStorage,
+  validateNewVaultPassphrase,
+} from '../lib/wallet';
 import { styles } from './styles';
 
 interface Props {
@@ -46,8 +53,9 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
       setError('Name must be 1–32 chars (alphanumeric/hyphen/underscore).');
       return;
     }
-    if (passphrase.length < 8) {
-      setError('Passphrase must be at least 8 characters.');
+    const passphraseError = validateNewVaultPassphrase(passphrase);
+    if (passphraseError !== null) {
+      setError(passphraseError);
       return;
     }
     if (passphrase !== confirm) {
@@ -108,6 +116,9 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
             <h3 id="create-title" style={styles.modalTitle}>
               Create PQ Hybrid Account
             </h3>
+            <div role="note" style={styles.signalBox}>
+              {TESTNET_ONLY_WALLET_WARNING}
+            </div>
             {error && (
               <div role="alert" style={styles.errorBox}>
                 {error}
@@ -157,16 +168,25 @@ export const CreateWalletModal: React.FC<Props> = ({ onClose, onCreated }) => {
               </div>
               <div style={styles.inputGroup}>
                 <label htmlFor="create-pass" style={styles.label}>
-                  Passphrase (AES-GCM 600k PBKDF2)
+                  Passphrase (AES-GCM 600k PBKDF2, min {MIN_NEW_VAULT_PASSPHRASE_LENGTH} chars)
                 </label>
                 <input
                   id="create-pass"
                   type="password"
                   autoComplete="new-password"
+                  placeholder={`Minimum ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (spaces allowed)`}
+                  aria-describedby="create-pass-help"
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
                   style={styles.input}
                 />
+                <div
+                  id="create-pass-help"
+                  style={{ fontSize: '11px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}
+                >
+                  {NEW_VAULT_PASSPHRASE_GUIDANCE} ({countCodePoints(passphrase)}/
+                  {MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters)
+                </div>
               </div>
               <div style={styles.inputGroup}>
                 <label htmlFor="create-pass2" style={styles.label}>

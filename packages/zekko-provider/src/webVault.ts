@@ -33,6 +33,37 @@ export const WEB_VAULT_STORAGE_KEY = 'zekko_web_vault_v1';
 /** Schema version for persisted Web Vault payloads. */
 export const WEB_VAULT_SCHEMA_VERSION = 1;
 
+/** Minimum passphrase length (in Unicode code points) for creating new vaults. */
+export const MIN_NEW_VAULT_PASSPHRASE_LENGTH = 15;
+
+/** Shared guidance copy for new vault passphrase entry points. */
+export const NEW_VAULT_PASSPHRASE_GUIDANCE =
+  'Minimum 15 characters (Unicode code points). Paste, spaces, and long passphrases are allowed and preserved verbatim. Use a unique, long passphrase and keep an encrypted backup; this minimum is a creation floor, not a claim about offline vault security.';
+
+/** Required warning displayed before wallet creation, seed import, and backup import. */
+export const TESTNET_ONLY_WALLET_WARNING =
+  'Testnet only. Do not use a wallet or seed that holds real assets.';
+
+/** Count Unicode code points without trimming, normalizing, or truncating. */
+export function countCodePoints(value: string): number {
+  return Array.from(value).length;
+}
+
+/**
+ * Validate a passphrase for creating a new vault or restoring from a raw seed.
+ * Returns `null` when valid, or an actionable error message when too short.
+ * Never trims, normalizes, truncates, or imposes character-class rules.
+ */
+export function validateNewVaultPassphrase(passphrase: string): string | null {
+  if (!passphrase) {
+    return 'Passphrase cannot be empty.';
+  }
+  if (countCodePoints(passphrase) < MIN_NEW_VAULT_PASSPHRASE_LENGTH) {
+    return `Use a passphrase of at least ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (Unicode code points). Spaces and pasted phrases are allowed.`;
+  }
+  return null;
+}
+
 /** PBKDF2-SHA256 iteration count matching `apps/wallet-extension` v4 security bar. */
 export const WEB_VAULT_PBKDF2_ITERATIONS = 600_000;
 export const MIN_PBKDF2_ITERATIONS = 100_000;
@@ -447,8 +478,9 @@ export class ZekkoWebVault {
     passphrase: string,
     scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
   ): Promise<ZekkoAccount> {
-    if (!passphrase) {
-      throw new Error('Passphrase cannot be empty');
+    const passphraseError = validateNewVaultPassphrase(passphrase);
+    if (passphraseError !== null) {
+      throw new Error(passphraseError);
     }
     if (!isSupportedScheme(scheme)) {
       throw new Error(`Unsupported hybrid scheme: ${String(scheme)}`);
@@ -475,8 +507,9 @@ export class ZekkoWebVault {
     passphrase: string,
     scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
   ): Promise<ZekkoAccount> {
-    if (!passphrase) {
-      throw new Error('Passphrase cannot be empty');
+    const passphraseError = validateNewVaultPassphrase(passphrase);
+    if (passphraseError !== null) {
+      throw new Error(passphraseError);
     }
     if (!isSupportedScheme(scheme)) {
       throw new Error(`Unsupported hybrid scheme: ${String(scheme)}`);

@@ -36,7 +36,7 @@ export const CORE_DOC_GUIDES: readonly DocGuide[] = [
             type: 'callout',
             tone: 'warning',
             title: 'Independent Audit Status: Pending',
-            text: 'Use Zekko PQ for evaluation, R&D, testnet interaction, and pilot integrations. External third-party cryptographic audit is pending prior to high-value production custody.',
+            text: 'ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is pending. Use Zekko for evaluation, R&D, and non-production fixtures only.',
           },
         ],
       },
@@ -115,15 +115,16 @@ console.log('keyId:', kp.keyIdHex, 'scheme:', envelope.scheme);`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Audit any repository or wallet address export completely offline and emit CycloneDX 1.6 CBOM JSON or SARIF 2.1.0 for CI pipelines.',
+            text: 'Inventory recognized cryptographic patterns offline and emit CycloneDX 1.6 CBOM JSON or SARIF 2.1.0 for CI review. `zekko-scan` is currently a source preview (not yet published on crates.io; tag `v0.1.0-scanner` is pending maintainer creation).',
           },
           {
             type: 'code',
             language: 'bash',
             filename: 'terminal',
-            code: `cargo run -p zekko-scan -- repo . --format markdown
-cargo run -p zekko-scan -- repo . --format cbom --out cbom.json
-cargo run -p zekko-scan -- repo . --format sarif --fail-on high --out zekko.sarif`,
+            code: `# Run from a repository checkout (offline, zero telemetry)
+cargo run --locked -p zekko-scan -- repo . --format markdown
+cargo run --locked -p zekko-scan -- repo . --format cbom --out cbom.json
+cargo run --locked -p zekko-scan -- repo . --format sarif --out sarif.json`,
           },
         ],
       },
@@ -133,14 +134,15 @@ cargo run -p zekko-scan -- repo . --format sarif --fail-on high --out zekko.sari
         blocks: [
           {
             type: 'paragraph',
-            text: 'Connect to the public RPC endpoint or run a local `zekko-testnet-node` on `http://127.0.0.1:26657`. Use `GET /v1/info` or JSON-RPC 2.0 `zekko_chainInfo` to confirm liveness.',
+            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Point `ZEKKO_RPC_URL` at your local node (`http://127.0.0.1:26657`) or the Railway reference endpoint (`https://zekko-testnet-node-production.up.railway.app`).',
           },
           {
             type: 'code',
             language: 'bash',
             filename: 'terminal',
-            code: `curl -s https://testnet-rpc.zekko.network/health | jq
-curl -s https://testnet-rpc.zekko.network/v1/info | jq`,
+            code: `ZEKKO_RPC_URL="\${ZEKKO_RPC_URL:-http://127.0.0.1:26657}"
+curl -s "\${ZEKKO_RPC_URL}/health" | jq
+curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq`,
           },
           {
             type: 'add-testnet-card',
@@ -491,7 +493,7 @@ assert_eq!(entries[0].seq, 0);`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Copy these canonical network parameters into the Zekko Wallet extension, `@zekko/provider`, or custom RPC clients. The minimum required transaction fee is `0.001 tZKO` (`10^15 zek`).',
+            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Copy these parameters into local scripts or custom RPC clients (minimum fee `0.001 tZKO` = `10^15 zek`).',
           },
           {
             type: 'add-testnet-card',
@@ -526,15 +528,17 @@ assert_eq!(entries[0].seq, 0);`,
             type: 'code',
             language: 'bash',
             filename: 'rest-examples.sh',
-            code: `# Chain summary & latest blocks
-curl -s https://testnet-rpc.zekko.network/v1/info | jq
-curl -s "https://testnet-rpc.zekko.network/v1/blocks?limit=5" | jq
+            code: `ZEKKO_RPC_URL="\${ZEKKO_RPC_URL:-http://127.0.0.1:26657}"
+
+# Chain summary & latest blocks
+curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq
+curl -s "\${ZEKKO_RPC_URL}/v1/blocks?limit=5" | jq
 
 # Quote a 10 tZKO -> tUSDC swap (10 * 10^18 zek)
-curl -s "https://testnet-rpc.zekko.network/v1/swap/quote?token_in=tZKO&token_out=tUSDC&amount_in=10000000000000000000" | jq
+curl -s "\${ZEKKO_RPC_URL}/v1/swap/quote?pool_id=tZKO-tUSDC&token_in=tZKO&amount_in=10000000000000000000" | jq
 
 # Request faucet drip (rate-limited per IP and address)
-curl -s -X POST https://testnet-rpc.zekko.network/v1/faucet \\
+curl -s -X POST "\${ZEKKO_RPC_URL}/v1/faucet" \\
   -H "Content-Type: application/json" \\
   -d '{"address":"zk1yourbech32maddresshere"}' | jq`,
           },
@@ -567,7 +571,8 @@ curl -s -X POST https://testnet-rpc.zekko.network/v1/faucet \\
             type: 'code',
             language: 'bash',
             filename: 'jsonrpc.sh',
-            code: `curl -s -X POST https://testnet-rpc.zekko.network/rpc \\
+            code: `ZEKKO_RPC_URL="\${ZEKKO_RPC_URL:-http://127.0.0.1:26657}"
+curl -s -X POST "\${ZEKKO_RPC_URL}/rpc" \\
   -H "Content-Type: application/json" \\
   -d '{"jsonrpc":"2.0","id":1,"method":"zekko_chainInfo","params":[]}' | jq`,
           },
@@ -579,7 +584,7 @@ curl -s -X POST https://testnet-rpc.zekko.network/v1/faucet \\
         blocks: [
           {
             type: 'paragraph',
-            text: 'Subscribe to live `block` and `tx` events with zero polling using `wss://testnet-rpc.zekko.network/ws` (or `ws://127.0.0.1:26657/ws` locally).',
+            text: 'Subscribe to live `block` and `tx` events with zero polling using `ws://127.0.0.1:26657/ws` locally (or `wss://zekko-testnet-node-production.up.railway.app/ws` for the public reference node).',
           },
           {
             type: 'code',
@@ -587,7 +592,7 @@ curl -s -X POST https://testnet-rpc.zekko.network/v1/faucet \\
             filename: 'subscribe-ws.ts',
             code: `import type { WsEvent } from '@zekko/provider';
 
-const ws = new WebSocket('wss://testnet-rpc.zekko.network/ws');
+const ws = new WebSocket('ws://127.0.0.1:26657/ws');
 
 ws.onmessage = (event) => {
   const msg = JSON.parse(String(event.data)) as WsEvent;

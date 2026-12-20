@@ -9,7 +9,7 @@
 # ---------------------------------------------------------------------------
 # Shared Rust workspace base (MSRV >= 1.87, Cargo.lock v4)
 # ---------------------------------------------------------------------------
-FROM rust:1-bookworm AS rust-base
+FROM rust:1.100.1-bookworm AS rust-base
 
 WORKDIR /build
 

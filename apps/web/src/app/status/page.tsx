@@ -7,9 +7,9 @@ import {
   buildWebApplicationSchema,
 } from '@/components/seo/JsonLd';
 
-const PAGE_TITLE = 'Network Status, Telemetry & ZKO Tokenomics';
+const PAGE_TITLE = 'Testnet status';
 const PAGE_DESCRIPTION =
-  'Inspect live zekko-testnet-1 telemetry, WebSocket health, faucet treasury runway, AMM pool reserves, and the Kani-verified 21T ZKO halving schedule.';
+  'Observed availability, last sample time, block height, confirmed demo transactions, and deployment identity for the zekko-testnet-1 public reference testnet. Audit pending.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,
@@ -19,7 +19,14 @@ export const metadata: Metadata = {
     title: `${PAGE_TITLE} | Zekko`,
     description: PAGE_DESCRIPTION,
     url: '/status',
-    images: [{ url: DEFAULT_OG_IMAGE, width: 1200, height: 630, alt: 'Zekko Network Status and Tokenomics' }],
+    images: [
+      {
+        url: DEFAULT_OG_IMAGE,
+        width: 1200,
+        height: 630,
+        alt: 'Zekko Testnet status and observed availability',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
@@ -34,7 +41,7 @@ export default function StatusPage(): React.ReactElement {
     <>
       <JsonLd
         data={buildWebApplicationSchema({
-          name: 'Zekko Network Status & Tokenomics',
+          name: 'Zekko Testnet Status',
           description: PAGE_DESCRIPTION,
           pathname: '/status',
           applicationCategory: 'UtilitiesApplication',

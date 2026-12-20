@@ -56,6 +56,37 @@ export const MIN_PBKDF2_ITERATIONS = 100_000;
 export const MAX_PBKDF2_ITERATIONS = 2_000_000;
 const LEGACY_ITERATIONS = 100_000;
 
+/** Minimum passphrase length (in Unicode code points) for creating new vaults. Mirrors `@zekko/provider`. */
+export const MIN_NEW_VAULT_PASSPHRASE_LENGTH = 15;
+
+/** Shared guidance copy for new vault passphrase entry points. Mirrors `@zekko/provider`. */
+export const NEW_VAULT_PASSPHRASE_GUIDANCE =
+  'Minimum 15 characters (Unicode code points). Paste, spaces, and long passphrases are allowed and preserved verbatim. Use a unique, long passphrase and keep an encrypted backup; this minimum is a creation floor, not a claim about offline vault security.';
+
+/** Required warning displayed before wallet creation or seed import. Mirrors `@zekko/provider`. */
+export const TESTNET_ONLY_WALLET_WARNING =
+  'Testnet only. Do not use a wallet or seed that holds real assets.';
+
+/** Count Unicode code points without trimming, normalizing, or truncating. */
+export function countCodePoints(value: string): number {
+  return Array.from(value).length;
+}
+
+/**
+ * Validate a passphrase for creating a new vault or restoring from a raw seed.
+ * Returns `null` when valid, or an error message when too short.
+ * Never trims, normalizes, truncates, or imposes character-class rules.
+ */
+export function validateNewVaultPassphrase(passphrase: string): string | null {
+  if (!passphrase) {
+    return 'Passphrase cannot be empty.';
+  }
+  if (countCodePoints(passphrase) < MIN_NEW_VAULT_PASSPHRASE_LENGTH) {
+    return `Use a passphrase of at least ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (Unicode code points). Spaces and pasted phrases are allowed.`;
+  }
+  return null;
+}
+
 export class DecryptError extends Error {
   constructor(message = 'Incorrect passphrase') {
     super(message);
@@ -312,6 +343,10 @@ export async function saveWalletToStorage(
   secrets: WalletSecrets,
   passphrase: string
 ): Promise<void> {
+  const passphraseError = validateNewVaultPassphrase(passphrase);
+  if (passphraseError !== null) {
+    throw new Error(passphraseError);
+  }
   const canonicalAddress = deriveAddressFromSecrets(secrets);
   if (address !== canonicalAddress) {
     throw new Error('Wallet address does not match derived public key.');

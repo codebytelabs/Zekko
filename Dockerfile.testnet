@@ -6,7 +6,7 @@
 # -----------------------------------------------------------------------------
 # Stage 1: Build release `zekko-testnet-node` binary from locked workspace
 # -----------------------------------------------------------------------------
-FROM rust:1-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 WORKDIR /build
 

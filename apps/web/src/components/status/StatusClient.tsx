@@ -53,7 +53,10 @@ const GENESIS_FAUCET_TUSDC_UNITS = 50_000_000n * 1_000_000n;
 const FAUCET_DRIP_TZKO_ZEK = 100n * ZEK_PER_ZKO;
 const FAUCET_DRIP_TUSDC_UNITS = 500n * 1_000_000n;
 
+const GITHUB_REPO_URL = 'https://github.com/codebytelabs/Zekko';
 const GITHUB_REPO_BASE = 'https://github.com/codebytelabs/Zekko/blob/main';
+const TESTNET_NOTICE =
+  'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending';
 
 type ServiceStatus = 'probing' | 'operational' | 'degraded' | 'unreachable';
 
@@ -529,7 +532,7 @@ function OverallBanner({
         <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-semantic-danger" aria-hidden="true" />
         <div>
           <p className="font-display text-sm font-semibold text-ink-primary">
-            Unreachable — Live Node Telemetry Offline
+            Unavailable — Live Node Telemetry Unreachable
           </p>
           <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
             Cannot reach <span className="font-mono text-ink-primary">{rpcUrl}</span> from this browser session. No fabricated, cached, or placeholder figures are substituted — all live readouts display{' '}
@@ -734,13 +737,34 @@ export function StatusClient(): React.ReactElement {
       <section className="flex flex-col gap-5 border-b border-hairline pb-8 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="font-mono text-xs text-brand-primary">
-            Network Telemetry &amp; Transparency
+            Observed Availability &amp; Diagnostics
           </p>
           <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-ink-primary sm:text-4xl">
-            Status &amp; Monetary Policy
+            Testnet status
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-secondary">
-            Real-time browser-measured health probes, WebSocket handshake latency, faucet treasury runway, AMM pool reserves, and the Kani-verified 21 trillion ZKO halving schedule.
+            {TESTNET_NOTICE}. Browser-measured probes show observed availability,
+            last sample time, block height, confirmed demo transactions, and
+            source/deployment identity.
+          </p>
+          <p className="mt-2 text-xs text-ink-secondary">
+            Source &amp; deployment identity:{' '}
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-brand-primary hover:underline"
+            >
+              github.com/codebytelabs/Zekko
+            </a>{' '}
+            ·{' '}
+            <Link
+              href="/docs/tokenomics"
+              prefetch={false}
+              className="font-mono text-brand-primary hover:underline"
+            >
+              Testnet issuance (not a token plan)
+            </Link>
           </p>
         </div>
 
@@ -831,12 +855,12 @@ export function StatusClient(): React.ReactElement {
           </div>
 
           <div className="rounded-sm border border-hairline bg-surface px-4 py-3.5">
-            <p className="text-xs text-ink-muted">PQ-Verified Transactions</p>
+            <p className="text-xs text-ink-muted">Confirmed Demo Transactions</p>
             <p className="mt-1 font-mono text-lg font-medium text-ink-primary tabular-nums">
-              {livePqTxs !== null ? formatInt(livePqTxs) : '—'}
+              {liveTotalTxs !== null ? formatInt(liveTotalTxs) : '—'}
             </p>
             <p className="mt-1 font-mono text-xs text-ink-secondary tabular-nums">
-              Total: {liveTotalTxs !== null ? formatInt(liveTotalTxs) : '—'} ({pqShareLabel})
+              Sig-verified: {livePqTxs !== null ? formatInt(livePqTxs) : '—'} ({pqShareLabel})
             </p>
           </div>
         </div>
@@ -1093,7 +1117,7 @@ export function StatusClient(): React.ReactElement {
                   Live tUSDC balance resolves from <span className="font-mono">/v1/address/:faucet</span> once a faucet transaction appears in recent <span className="font-mono">/v1/txs</span>.
                 </p>
               ) : (
-                <p>Offline — treasury balances unavailable until RPC reconnects.</p>
+                <p>RPC unavailable — treasury balances are not shown until a sample resolves.</p>
               )}
             </div>
           </div>
@@ -1176,149 +1200,155 @@ export function StatusClient(): React.ReactElement {
         </div>
       </section>
 
-      {/* Section 3: Supply Cap & Monetary Policy Transparency Panel */}
-      <section aria-labelledby="monetary-policy-heading" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-            <h2
-              id="monetary-policy-heading"
-              className="font-display text-xl font-semibold text-ink-primary"
-            >
-              Supply Cap &amp; Geometric Halving Policy
-            </h2>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-brand-primary/40 bg-brand-primary-subtle px-2.5 py-1 font-mono text-xs text-brand-primary">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Kani Verified · supply_cap_never_exceeded</span>
-          </span>
-        </div>
+      {/* Section 3: Collapsed Diagnostics — Testnet Issuance (not a token plan) */}
+      <section aria-labelledby="issuance-diagnostics-heading">
+        <details className="rounded-sm border border-hairline bg-surface">
+          <summary
+            id="issuance-diagnostics-heading"
+            className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-5 py-4 text-sm font-medium text-ink-primary hover:bg-raised/60"
+          >
+            <span className="inline-flex items-center gap-2 font-display">
+              <ShieldCheck className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+              <span>Testnet issuance diagnostics (not a token plan)</span>
+            </span>
+            <span className="rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-2 py-0.5 font-mono text-xs text-brand-signal">
+              Includes idle block issuance
+            </span>
+          </summary>
 
-        <div className="rounded-sm border border-hairline bg-surface p-5 space-y-6">
-          {/* Live Issuance Progress Bar */}
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div>
-                <p className="text-xs text-ink-muted">
-                  Live Issuance vs. Hard Cap (total_issued_zek / MAX_SUPPLY_ZEK)
-                </p>
-                <p className="mt-1 font-mono text-lg font-medium text-ink-primary tabular-nums">
-                  {issuedZekBig !== null
-                    ? formatAssetSafe(issuedZekBig.toString(), 'tZKO', 2)
-                    : '—'}{' '}
-                  <span className="text-sm text-ink-secondary">
-                    / {formatInt(MAX_SUPPLY_ZKO)} ZKO
-                  </span>
-                </p>
-              </div>
-              <p className="font-mono text-sm font-medium text-brand-primary tabular-nums">
-                {issuedPctText}
-              </p>
-            </div>
+          <div className="space-y-6 border-t border-hairline p-5">
+            <p className="max-w-3xl text-xs leading-relaxed text-ink-secondary">
+              Includes idle block issuance: the reference node emits a heartbeat block every{' '}
+              <span className="font-mono text-ink-primary">30 s</span> by default when idle (and uses the{' '}
+              <span className="font-mono text-ink-primary">2 s</span> sealer when the mempool is non-empty).
+              Raw counter values below are testnet diagnostics only — test assets have no monetary value and
+              epoch math is arithmetic, not a calendar schedule. See{' '}
+              <Link href="/docs/tokenomics" prefetch={false} className="font-mono text-brand-primary hover:underline">
+                /docs/tokenomics
+              </Link>
+              .
+            </p>
 
-            <div
-              className="h-2.5 w-full overflow-hidden rounded-xs bg-raised"
-              role="progressbar"
-              aria-label="Live ZKO issuance percentage of 21 trillion cap"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Number(issuedBarPct.toFixed(4))}
-            >
-              <div
-                className="h-full bg-brand-primary transition-colors"
-                style={{ width: `${issuedZekBig !== null && issuedZekBig > 0n ? Math.max(0.5, issuedBarPct) : 0}%` }}
-              />
-            </div>
-
-            <div className="grid gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
-                <p className="text-xs text-ink-muted">Genesis Block Reward</p>
-                <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
-                  {formatInt(GENESIS_REWARD_ZKO)} ZKO
-                </p>
-              </div>
-              <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
-                <p className="text-xs text-ink-muted">Halving Interval</p>
-                <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
-                  {formatInt(HALVING_INTERVAL)} blocks
-                </p>
-              </div>
-              <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
-                <p className="text-xs text-ink-muted">Current Epoch / Reward</p>
-                <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
-                  {liveEpoch !== null && liveBlockRewardZek !== null
-                    ? `E${liveEpoch} · ${addGrouping(formatAssetAmount(liveBlockRewardZek, 18, 2))} ZKO`
-                    : '—'}
-                </p>
-              </div>
-              <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
-                <p className="text-xs text-ink-muted">Blocks to Next Halving</p>
-                <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
-                  {blocksToNextHalving !== null
-                    ? `${formatInt(blocksToNextHalving)} (max ${MAX_HALVINGS} halvings)`
-                    : `— (max ${MAX_HALVINGS} halvings)`}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Pure SVG Chart */}
-          <MonetaryChartSvg liveHeight={liveHeight} />
-
-          {/* Formal Verification Proof Card */}
-          <div className="rounded-sm border border-hairline bg-void p-4">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-semantic-ok" aria-hidden="true" />
-                  <h3 className="font-display text-sm font-semibold text-ink-primary">
-                    Formal Verification Harness — Kani Bounded Model Checking
-                  </h3>
+            {/* Live Issuance Progress Bar */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <p className="text-xs text-ink-muted">
+                    Raw Testnet Counter (total_issued_zek / MAX_SUPPLY_ZEK — includes idle block issuance)
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-medium text-ink-primary tabular-nums">
+                    {issuedZekBig !== null
+                      ? formatAssetSafe(issuedZekBig.toString(), 'tZKO', 2)
+                      : '—'}{' '}
+                    <span className="text-sm text-ink-secondary">
+                      / {formatInt(MAX_SUPPLY_ZKO)} tZKO
+                    </span>
+                  </p>
                 </div>
-                <p className="max-w-3xl text-xs leading-relaxed text-ink-secondary">
-                  The supply cap invariant is proved symbolically in{' '}
-                  <span className="font-mono text-ink-primary">crates/zekko-ledger/kani/supply_cap_kani.rs</span>{' '}
-                  via harness <span className="font-mono text-brand-primary">supply_cap_never_exceeded</span>{' '}
-                  (<span className="font-mono">#[kani::unwind(65)]</span>): for all arbitrary{' '}
-                  <span className="font-mono">height: u64</span> and{' '}
-                  <span className="font-mono">current_supply: u128</span>, whenever{' '}
-                  <span className="font-mono">within_cap(current_supply, block_reward(height))</span> holds,{' '}
-                  <span className="font-mono">new_supply &lt;= MAX_SUPPLY_ZEK</span>.
+                <p className="font-mono text-sm font-medium text-brand-primary tabular-nums">
+                  {issuedPctText}
                 </p>
               </div>
 
-              <div className="flex shrink-0 flex-wrap gap-2">
-                <a
-                  href={`${GITHUB_REPO_BASE}/crates/zekko-ledger/kani/supply_cap_kani.rs`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5 font-mono text-xs text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
-                >
-                  <span>supply_cap_kani.rs</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-                <a
-                  href={`${GITHUB_REPO_BASE}/crates/zekko-ledger/src/monetary.rs`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5 font-mono text-xs text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
-                >
-                  <span>monetary.rs</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-                <a
-                  href={`${GITHUB_REPO_BASE}/crates/zekko-types/src/lib.rs`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5 font-mono text-xs text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
-                >
-                  <span>zekko-types</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
+              <div
+                className="h-2.5 w-full overflow-hidden rounded-xs bg-raised"
+                role="progressbar"
+                aria-label="Raw testnet tZKO issuance counter percentage"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Number(issuedBarPct.toFixed(4))}
+              >
+                <div
+                  className="h-full bg-brand-primary transition-colors"
+                  style={{ width: `${issuedZekBig !== null && issuedZekBig > 0n ? Math.max(0.5, issuedBarPct) : 0}%` }}
+                />
+              </div>
+
+              <div className="grid gap-3 pt-2 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
+                  <p className="text-xs text-ink-muted">Genesis Block Reward</p>
+                  <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
+                    {formatInt(GENESIS_REWARD_ZKO)} tZKO
+                  </p>
+                </div>
+                <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
+                  <p className="text-xs text-ink-muted">Halving Interval</p>
+                  <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
+                    {formatInt(HALVING_INTERVAL)} blocks
+                  </p>
+                </div>
+                <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
+                  <p className="text-xs text-ink-muted">Current Epoch / Reward</p>
+                  <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
+                    {liveEpoch !== null && liveBlockRewardZek !== null
+                      ? `E${liveEpoch} · ${addGrouping(formatAssetAmount(liveBlockRewardZek, 18, 2))} tZKO`
+                      : '—'}
+                  </p>
+                </div>
+                <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
+                  <p className="text-xs text-ink-muted">Blocks to Next Halving</p>
+                  <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
+                    {blocksToNextHalving !== null
+                      ? `${formatInt(blocksToNextHalving)} (max ${MAX_HALVINGS} halvings)`
+                      : `— (max ${MAX_HALVINGS} halvings)`}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Pure SVG Chart */}
+            <MonetaryChartSvg liveHeight={liveHeight} />
+
+            {/* Kani Bounded Model Checking Reference */}
+            <div className="rounded-sm border border-hairline bg-void p-4">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-semantic-ok" aria-hidden="true" />
+                    <h3 className="font-display text-sm font-semibold text-ink-primary">
+                      Bounded Model Checking Harness (Supply-Cap Helper Only)
+                    </h3>
+                  </div>
+                  <p className="max-w-3xl text-xs leading-relaxed text-ink-secondary">
+                    <span className="font-mono text-ink-primary">crates/zekko-ledger/kani/supply_cap_kani.rs</span>{' '}
+                    checks <span className="font-mono text-brand-primary">supply_cap_never_exceeded</span>{' '}
+                    (<span className="font-mono">#[kani::unwind(65)]</span>) on the arithmetic helper only — it is not a protocol or security audit.
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <a
+                    href={`${GITHUB_REPO_BASE}/crates/zekko-ledger/kani/supply_cap_kani.rs`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5 font-mono text-xs text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
+                  >
+                    <span>supply_cap_kani.rs</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                  <a
+                    href={`${GITHUB_REPO_BASE}/crates/zekko-ledger/src/monetary.rs`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5 font-mono text-xs text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
+                  >
+                    <span>monetary.rs</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                  <a
+                    href={`${GITHUB_REPO_BASE}/crates/zekko-types/src/lib.rs`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5 font-mono text-xs text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
+                  >
+                    <span>zekko-types</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </details>
       </section>
     </div>
   );

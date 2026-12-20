@@ -1,116 +1,78 @@
-# Zekko PQ (`zekko-pq`)
+# Zekko Scan Developer Preview (`zekko-pq`)
 
-> Open-source post-quantum hybrid cryptography SDK, offline CycloneDX 1.6 CBOM & SARIF 2.1.0 scanner, and public reference testnet (`zekko-testnet-1`) built in pure Rust (`#![deny(unsafe_code)]`) and browser WebAssembly.
+> Offline cryptography inventory CLI (`zekko-scan`) exporting CycloneDX 1.6 CBOM and SARIF 2.1.0, plus browser WASM hybrid signature verification and an optional resettable public reference testnet (`zekko-testnet-1`). Pure Rust (`#![deny(unsafe_code)]`).
 
 - License: `MIT OR Apache-2.0`
 - Repository: https://github.com/codebytelabs/Zekko
-- Website: https://zekko.dev
-- External Cryptographic Audit: **Pending** — suitable for evaluation, R&D, and pilot integrations until an independent third-party audit completes.
+- Canonical site origin: configured via `NEXT_PUBLIC_SITE_URL` (current Vercel deployment: `https://zekko-web-teal.vercel.app`)
+- Registry status: **Source preview only.** Neither `zekko-scan` / `zekko-types` / `zekko-crypto` / `zekko-wasm` (crates.io) nor `@zekko/pq-sdk` / `@zekko/provider` / `@zekko/design-tokens` (npm) are published yet. Tag `v0.1.0-scanner` is pending maintainer creation and fresh-environment verification.
+- Standards & Audit status: ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is **pending**. Suitable for evaluation, R&D, and non-production fixtures only.
+- Security disclosure: https://github.com/codebytelabs/Zekko/blob/main/SECURITY.md (`codebyte.devs@gmail.com` or GitHub Private Security Advisories)
 
-## Core Architecture
+## Primary Workflow: Offline Scanner (`zekko-scan`)
 
-- **Pure-Rust Cryptography (Zero C-FFI):** Built on `fips204 = "0.5.1"` (NIST FIPS 204 finalized ML-DSA-44/65/87), `ed25519-dalek = "2"`, and `k256 = "0.14.0"` (secp256k1 ECDSA with low-S normalization).
-- **Dual-Curve Hybrid Envelope (`ZEKKO_ENV_V1`):** Every signed message binds a classical leg (`Ed25519` or `secp256k1`) and a lattice leg (`ML-DSA-65` default, or `ML-DSA-44/87`) with domain separation (e.g., `zekko-testnet-1:tx:v1`, `zekko-testnet-1:swap:v1`, `zekko-testnet-1:faucet:v1`). Both legs must verify; breaking only one does not forge a signature.
-- **Safety Guarantees:** Workspace enforces `#![deny(unsafe_code)]`, `unwrap_used = "deny"`, `expect_used = "deny"`, and `panic = "deny"` in non-test code. Kani harnesses verify the 21,000,000,000,000 (21T) ZKO supply cap and checked ledger arithmetic.
-- **Client-Only Keys:** Browser Web Vault and Chrome MV3 extension generate and encrypt keys locally (`PBKDF2-600k + AES-256-GCM`); private keys are never transmitted to RPC endpoints.
-- **Packages & Crates:**
-  - Rust: `zekko-types`, `zekko-crypto`, `zekko-wasm`, `zekko-scan`, `zekko-ledger`, `zekko-testnet-node`
-  - TypeScript: `@zekko/pq-sdk` (WASM bindings), `@zekko/provider` (REST, JSON-RPC 2.0, WebSocket client & `window.zekko` standard), `@zekko/design-tokens`
+Runs offline with zero telemetry and zero uploads. Detects recognized classical cryptography patterns and dependencies in supported source files and manifests. No finding does not mean a codebase is free of cryptographic risk; the numeric score is a heuristic, not a readiness certification.
 
-## Exact NIST FIPS 204 & Hybrid Sizes
-
-| Scheme | Security / Role | Public Key (B) | Secret Key (B) | Signature (B) | Sig Overhead vs Classical |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `Ed25519` | Classical baseline | 32 | — | 64 | 1.0x |
-| `Secp256k1Ecdsa` | Classical baseline | 33 | — | 64 | 1.0x |
-| `MlDsa44` | NIST FIPS 204 Category 2 | 1,312 | 2,560 | 2,420 | 37.8x |
-| `MlDsa65` *(default)* | NIST FIPS 204 Category 3 | 1,952 | 4,032 | 3,309 | 51.7x |
-| `MlDsa87` | NIST FIPS 204 Category 5 | 2,592 | 4,896 | 4,627 | 72.3x |
-| `HybridEd25519MlDsa65` | Ed25519 + ML-DSA-65 | 1,984 | — | 3,373 | 52.7x |
-| `HybridSecp256k1MlDsa65` | secp256k1 + ML-DSA-65 | 1,985 | — | 3,373 | 52.7x |
-
-## Reproducible Benchmarks (`docs/BENCHMARKS_PQ.md`)
-
-- Hardware & Toolchain: Apple M3 Pro (11 cores), 18 GiB RAM, macOS 15.6.1, `rustc 1.100.1 (20ddd0171 2026-11-25)`
-- Harness: `cargo bench -p zekko-crypto --bench pq_bench -- --quick` (`criterion = "0.5"`, 32-byte BLAKE3 hash + `"zekko-custody-v1"`)
-- Native median latency:
-  - `Ed25519`: keygen `9.87 µs`, sign `9.75 µs`, verify `26.89 µs`
-  - `Secp256k1Ecdsa`: keygen `16.55 µs`, sign `20.47 µs`, verify `39.26 µs`
-  - `MlDsa44`: keygen `66.61 µs`, sign `179.92 µs`, verify `54.26 µs`
-  - `MlDsa65`: keygen `116.82 µs`, sign `302.48 µs`, verify `88.01 µs`
-  - `MlDsa87`: keygen `161.64 µs`, sign `337.80 µs`, verify `141.79 µs`
-  - `HybridEd25519MlDsa65`: keygen `125.88 µs`, sign `314.34 µs`, verify `114.63 µs`
-  - `HybridSecp256k1MlDsa65`: keygen `133.99 µs`, sign `312.59 µs`, verify `126.95 µs`
-- Sequential single-thread batch verify (`N = 100` envelopes):
-  - `HybridEd25519MlDsa65`: `11.492 ms` total (`8,701.7 envelopes/sec`)
-  - `HybridSecp256k1MlDsa65`: `12.789 ms` total (`7,819.1 envelopes/sec`)
-- WASM (`wasm32-unknown-unknown`, Node.js `v22.20.0`, Apple M3 Pro):
-  - Binary (`zekko_wasm_bg.wasm`): `805,711 B` raw (`786.83 KiB`), `252,275 B` gzipped (`246.36 KiB`)
-  - `HybridEd25519MlDsa65`: keygen `212.00 µs` (1.68x), sign `484.00 µs` (1.54x), verify `162.00 µs` (1.41x)
-  - `HybridSecp256k1MlDsa65`: keygen `258.00 µs` (1.93x), sign `612.00 µs` (1.96x), verify `304.00 µs` (2.39x)
-- Trade-off note: Raw ML-DSA-65 signatures add ~3.3 KB (51.7x–52.7x vs 64-byte classical signatures), making them best suited for off-chain custody/intent authorization, ERC-4337/EIP-7702 account abstraction, L2 blobspace (EIP-4844), or ZK/STARK batch aggregation.
-
-## Offline CBOM & SARIF Scanner (`zekko-scan`)
-
-Offline-first CLI (zero telemetry, zero uploads) that detects classical cryptography, exposed public keys, Round-3 Dilithium drafts, and quantum-vulnerable dependencies:
+```bash
+# Source checkout preview (v0.1.0-scanner tag pending maintainer creation)
+cargo run --locked -p zekko-scan -- repo ./my-repo --format cbom --out cbom.json
+cargo run --locked -p zekko-scan -- repo ./my-repo --format sarif --out sarif.json
+```
 
 - Subcommands:
   - `zekko-scan repo <path> --format <markdown|json|cbom|sarif> [--out <file>] [--fail-on <critical|high|medium|low>] [--fail-under <0..=100>]`
   - `zekko-scan keys <file> --format <markdown|json|cbom|sarif> [--out <file>] [--fail-on <critical|high|medium|low>] [--fail-under <0..=100>]`
-- Output standards:
-  - `cbom`: CycloneDX `1.6`-compatible Cryptographic Bill of Materials JSON
-  - `sarif`: SARIF `2.1.0` JSON (`https://json.schemastore.org/sarif-2.1.0.json`) for GitHub Code Scanning
-  - `markdown` (default) & `json`
-- Scoring & exit codes: `0..=100` Quantum Readiness Score deducts `25` per `CRITICAL`, `15` per `HIGH`, `5` per `MEDIUM`. Exit code `0` pass, `1` error, `2` policy gate failure.
+- Formats: `cbom` (CycloneDX 1.6 JSON), `sarif` (SARIF 2.1.0 JSON), `markdown` (default), `json`.
+- Exit codes: `0` pass, `2` policy gate failure (written after output file/stdout), `1` runtime/IO error.
 
-## Public Testnet (`zekko-testnet-1`) Endpoints
+## Secondary Path: Browser Signature Verification (`@zekko/pq-sdk`)
 
-- Chain ID: `zekko-testnet-1` (zero financial value; native asset `tZKO`, 18 decimals; also `tUSDC` 6 decimals, `tWBTC` 8 decimals; min fee `0.001 tZKO` = `10^15 zek`)
-- Default public RPC: `https://testnet-rpc.zekko.network`
-- Default WebSocket: `wss://testnet-rpc.zekko.network/ws`
-- Local node RPC / WS: `http://127.0.0.1:26657` / `ws://127.0.0.1:26657/ws`
-- REST API routes:
-  - `GET /health`
-  - `GET /v1/info`
-  - `GET /v1/blocks?limit=&cursor=`
-  - `GET /v1/blocks/:height`
-  - `GET /v1/txs?limit=`
-  - `GET /v1/tx/:txid`
-  - `GET /v1/address/:addr`
-  - `POST /v1/faucet`
-  - `POST /v1/tx/submit`
-  - `GET /v1/pools`
-  - `GET /v1/swap/quote?pool=&token_in=&amount_in=`
-  - `POST /v1/swap/submit`
-- JSON-RPC 2.0 (`POST /rpc`):
-  - `zekko_chainInfo`
-  - `zekko_getLatestBlocks`
-  - `zekko_getBlockByHeight`
-  - `zekko_getTx`
-  - `zekko_getLatestTxs`
-  - `zekko_getAddressSummary`
-  - `zekko_sendRawHybridTx`
-  - `zekko_requestFaucet`
-  - `zekko_getPools`
-  - `zekko_sendRawSwapTx`
-- Prometheus metrics: `zekko_chain_height`, `zekko_uptime_seconds`, `zekko_mempool_depth`, `zekko_total_txs`, `zekko_pq_verified_txs`, `zekko_faucet_treasury_tzko`, `zekko_pool_reserve`
+- No wallet, account, or live RPC is required for `/docs` or `/playground`.
+- Verification exercises standalone signature verification (`ZEKKO_ENV_V1` hybrid envelopes: `Ed25519` or `secp256k1` + `ML-DSA-65/87`) — not consensus, finality, or audit evidence.
+- Core crates: `zekko-types`, `zekko-crypto`, `zekko-wasm`, `zekko-scan`, `zekko-ledger`, `zekko-testnet-node` (`#![deny(unsafe_code)]`, `unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"` in non-test code).
+- TypeScript packages (source previews, not yet on npm): `@zekko/pq-sdk`, `@zekko/provider`, `@zekko/design-tokens` (internal).
+
+## Exact ML-DSA & Hybrid Sizes
+
+| Scheme | Role | Public Key (B) | Secret Key (B) | Signature (B) |
+| --- | --- | ---: | ---: | ---: |
+| `Ed25519` | Classical baseline | 32 | — | 64 |
+| `Secp256k1Ecdsa` | Classical baseline (low-S) | 33 | — | 64 |
+| `MlDsa44` | NIST FIPS 204 Cat 2 parameter set | 1,312 | 2,560 | 2,420 |
+| `MlDsa65` | NIST FIPS 204 Cat 3 parameter set | 1,952 | 4,032 | 3,309 |
+| `MlDsa87` | NIST FIPS 204 Cat 5 parameter set | 2,592 | 4,896 | 4,627 |
+| `HybridEd25519MlDsa65` | Ed25519 + ML-DSA-65 envelope | 1,984 | — | 3,373 |
+| `HybridSecp256k1MlDsa65` | secp256k1 + ML-DSA-65 envelope | 1,985 | — | 3,373 |
+
+## Measured Signature Benchmarks (`docs/BENCHMARKS_PQ.md`)
+
+- Device & runtime: **Apple M3 Pro (11 cores), 18 GiB RAM, macOS 15.6.1, `rustc 1.100.1 (20ddd0171 2026-11-25)`**, Node.js `v22.20.0` (WASM)
+- Scope: Standalone signature verification / keygen / sign only — not consensus, finality, or audit evidence.
+- Native median latency (`criterion = "0.5"`):
+  - `HybridEd25519MlDsa65`: keygen `125.88 µs`, sign `314.34 µs`, verify `114.63 µs` (`8,701.7 envelopes/sec` single-thread batch, `N = 100`)
+  - `HybridSecp256k1MlDsa65`: keygen `133.99 µs`, sign `312.59 µs`, verify `126.95 µs` (`7,819.1 envelopes/sec` single-thread batch, `N = 100`)
+- WASM (`zekko_wasm_bg.wasm`: `805,711 B` raw, `252,275 B` / `246.36 KiB` gzipped):
+  - `HybridEd25519MlDsa65`: keygen `212.00 µs`, sign `484.00 µs`, verify `162.00 µs`
+  - `HybridSecp256k1MlDsa65`: keygen `258.00 µs`, sign `612.00 µs`, verify `304.00 µs`
+
+## Optional Public Reference Testnet (`zekko-testnet-1`)
+
+> Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
+
+- Local RPC / WS: `http://127.0.0.1:26657` / `ws://127.0.0.1:26657/ws`
+- Reference Railway RPC / WS: `https://zekko-testnet-node-production.up.railway.app` / `wss://zekko-testnet-node-production.up.railway.app/ws`
+- Block cadence: `30 s` default idle heartbeat (`ZEKKO_HEARTBEAT_SECS`); non-empty mempools use the `2 s` sealer. Raw issuance counters include idle block issuance and are not a token plan or calendar schedule.
+- Test assets: `tZKO` (18 decimals), `tUSDC` (6 decimals), `tWBTC` (8 decimals; test asset, not BTC-backed).
+- REST routes: `/health`, `/metrics`, `/v1/metrics`, `/v1/info`, `/v1/blocks`, `/v1/blocks/:height`, `/v1/txs`, `/v1/tx/:txid`, `/v1/address/:addr`, `/v1/faucet`, `/v1/tx/submit`, `/v1/pools`, `/v1/swap/quote`, `/v1/swap/submit`.
+- JSON-RPC 2.0 (`POST /rpc`): `zekko_chainInfo`, `zekko_getLatestBlocks`, `zekko_getBlockByHeight`, `zekko_getTx`, `zekko_getLatestTxs`, `zekko_getAddressSummary`, `zekko_sendRawHybridTx`, `zekko_requestFaucet`, `zekko_getPools`, `zekko_sendRawSwapTx`.
 
 ## Web Routes
 
-- `/` — Overview, dual-curve interactive demo, benchmark comparison, and security guarantees
-- `/wallet` — Client-side PQ hybrid web wallet and key vault
-- `/faucet` — Claim `100 tZKO` and `500 tUSDC` on `zekko-testnet-1`
-- `/swap` — Constant-product AMM swap sandbox (`x * y = k`) with dual-signed intents
-- `/explorer` — Live block, transaction, and address explorer with browser WASM signature re-verification
-- `/playground` — Interactive 6-scheme PQ playground, attack lab (bit-flip, downgrade, key-swap), and WASM bench
-- `/status` — Operational telemetry, WebSocket health, pool reserves, faucet runway, and 21T ZKO halving curve
-- `/docs` — Technical documentation index
-  - `/docs/quickstart` — 5-Minute Developer Quickstart
-  - `/docs/architecture` — Protocol & Cryptographic Architecture
-  - `/docs/sdk-reference` — SDK & Provider API Reference
-  - `/docs/testnet-rpc` — Testnet RPC, REST & WebSocket Reference
-  - `/docs/cbom-scanner` — CBOM & Quantum-Exposure Scanner (`zekko-scan`)
-  - `/docs/benchmarks-and-kat` — Benchmarks & Cross-Language Test Vectors
-  - `/docs/tokenomics` — Monetary Policy, Supply Cap & Kani Proofs
-  - `/docs/security-and-audit` — Security Model, Hardening & Audit Status
-- `/contribute` — Open-source contribution tracks, crate matrix, verification gates, and security disclosure
+- `/` — Zekko Scan developer preview landing page, runnable source example, and browser signature verification widget
+- `/docs/cbom-scanner` — Scanner quickstart, output formats, exit codes, and CI workflow
+- `/playground` — Standalone browser WASM signature verification and tamper lab (no wallet or RPC required)
+- `/status` — Testnet status (observed availability, last sample, height, confirmed demo transactions, collapsed issuance diagnostics)
+- `/wallet`, `/faucet`, `/swap`, `/explorer` — Optional `zekko-testnet-1` demo pages
+- `/docs/tokenomics` — Testnet issuance (not a token plan)
+- `/docs/security-and-audit` — Engineering controls, threat model, and pending audit status
+- `/contribute` — Workspace matrix, local gates, security disclosure, and proposed funding scopes (awards not confirmed)

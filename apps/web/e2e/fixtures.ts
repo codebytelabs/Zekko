@@ -214,7 +214,7 @@ export async function newWallet(
     captureSeed?: boolean;
   } = {}
 ): Promise<CreatedWallet> {
-  const passphrase = options.passphrase ?? 'zekko-e2e-pass';
+  const passphrase = options.passphrase ?? 'zekko-e2e-passphrase';
   const scheme = options.scheme ?? 'hybrid-ed25519-mldsa65';
 
   await page.goto('/wallet', { waitUntil: 'domcontentloaded' });
@@ -268,12 +268,14 @@ export async function claimFaucet(
   options: { address?: string; useConnectedWallet?: boolean } = {}
 ): Promise<FaucetClaimResult> {
   const preserveSession = options.useConnectedWallet !== false && !options.address;
-  const navFaucetLink = page
-    .getByRole('navigation', { name: 'Primary navigation' })
-    .getByRole('link', { name: 'Faucet' });
+  const inAppFaucetLink = page
+    .locator(
+      'section[aria-label="Try Zekko PQ in 60 Seconds"] a[href="/faucet"], nav[aria-label="Primary navigation"] a[href="/faucet"], footer a[href="/faucet"]'
+    )
+    .first();
 
-  if (preserveSession && (await navFaucetLink.isVisible().catch(() => false))) {
-    await navFaucetLink.click();
+  if (preserveSession && (await inAppFaucetLink.isVisible().catch(() => false))) {
+    await inAppFaucetLink.click();
     await expect(page).toHaveURL(/\/faucet$/);
   } else {
     await page.goto('/faucet', { waitUntil: 'domcontentloaded' });
