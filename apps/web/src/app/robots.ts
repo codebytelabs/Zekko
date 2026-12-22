@@ -6,9 +6,12 @@ const ALLOWED_AGENTS = [
   'Googlebot',
   'Bingbot',
   'GPTBot',
+  'OAI-SearchBot',
+  'ChatGPT-User',
   'ClaudeBot',
   'PerplexityBot',
-  'OAI-SearchBot',
+  'Google-Extended',
+  'Applebot-Extended',
 ] as const;
 
 export default function robots(): MetadataRoute.Robots {

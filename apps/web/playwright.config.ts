@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 const QA_MODE = process.env['QA_MODE'] === 'live' ? 'live' : 'local';
 const DEFAULT_BASE_URL =
-  QA_MODE === 'live' ? 'https://zekko-web-teal.vercel.app' : 'http://127.0.0.1:3000';
+  QA_MODE === 'live' ? 'https://zekko.network' : 'http://127.0.0.1:3000';
 const DEFAULT_RPC_URL =
   QA_MODE === 'live'
     ? 'https://zekko-testnet-node-production.up.railway.app'

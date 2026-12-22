@@ -12,7 +12,7 @@ export type HybridSchemeOption =
 
 export const DEFAULT_LOCAL_BASE_URL = 'http://127.0.0.1:3000';
 export const DEFAULT_LOCAL_RPC_URL = 'http://127.0.0.1:26657';
-export const DEFAULT_LIVE_BASE_URL = 'https://zekko-web-teal.vercel.app';
+export const DEFAULT_LIVE_BASE_URL = 'https://zekko.network';
 export const DEFAULT_LIVE_RPC_URL = 'https://zekko-testnet-node-production.up.railway.app';
 
 export const QA_MODE: QaMode = process.env['QA_MODE'] === 'live' ? 'live' : 'local';

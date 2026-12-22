@@ -3,7 +3,7 @@ import React from 'react';
 
 /** Canonical origin for metadata, robots.txt, sitemap.xml, and JSON-LD. */
 export const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL || 'https://zekko-web-teal.vercel.app'
+  process.env.NEXT_PUBLIC_SITE_URL || 'https://zekko.network'
 ).replace(/\/+$/, '');
 
 /** Canonical GitHub repository URL. */
@@ -65,6 +65,11 @@ export function buildOrganizationSchema(): JsonLdData {
     },
     description:
       'Open-source offline cryptography inventory CLI (CycloneDX 1.6 CBOM & SARIF 2.1.0), browser WASM hybrid signature verification, and an optional public reference testnet built on pure-Rust NIST FIPS 204 ML-DSA.',
+    parentOrganization: {
+      '@type': 'Organization',
+      name: 'Codebyte Labs',
+      url: 'https://codebytelabs.com',
+    },
     sameAs: [GITHUB_REPO_URL],
   };
 }

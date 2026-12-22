@@ -4,7 +4,7 @@
 
 - License: `MIT OR Apache-2.0`
 - Repository: https://github.com/codebytelabs/Zekko
-- Canonical site origin: configured via `NEXT_PUBLIC_SITE_URL` (current Vercel deployment: `https://zekko-web-teal.vercel.app`)
+- Canonical site origin: https://zekko.network (configured via `NEXT_PUBLIC_SITE_URL`)
 - Registry status: **Not yet on crates.io or npm.** Neither `zekko-scan` / `zekko-types` / `zekko-crypto` / `zekko-wasm` (crates.io) nor `@zekko/pq-sdk` / `@zekko/provider` / `@zekko/design-tokens` (npm) are published yet. `zekko-scan` is live and externally verified via immutable Git tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`, https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner).
 - Standards & Audit status: ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is **pending**. Suitable for evaluation, R&D, and non-production fixtures only.
 - Security disclosure: https://github.com/codebytelabs/Zekko/blob/main/SECURITY.md (`codebyte.devs@gmail.com` or GitHub Private Security Advisories)

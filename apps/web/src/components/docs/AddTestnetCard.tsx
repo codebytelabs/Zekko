@@ -27,7 +27,7 @@ import {
 const EVM_CHAIN_ID_DEC = 8_022_785;
 const EVM_CHAIN_ID_HEX = '0x7a6b01';
 const LOCAL_RPC_URL = 'http://127.0.0.1:26657';
-const DEFAULT_EXPLORER_URL = 'https://zekko-web-teal.vercel.app/explorer';
+const DEFAULT_EXPLORER_URL = 'https://zekko.network/explorer';
 
 interface Eip1193Provider {
   isMetaMask?: boolean;
