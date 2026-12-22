@@ -60,7 +60,7 @@ const HOME_FAQS: readonly FaqItem[] = [
   {
     question: 'Are zekko-scan or @zekko/pq-sdk published on crates.io or npm yet?',
     answer:
-      'Not yet — zekko-scan, zekko-types, zekko-crypto, and zekko-wasm are not published on crates.io, and @zekko/pq-sdk, @zekko/provider, and @zekko/design-tokens are not published on npm. However, zekko-scan installs today via the verified immutable Git tag v0.1.0-scanner: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan.',
+      'Not yet — zekko-scan, zekko-types, zekko-crypto, and zekko-wasm are not published on crates.io, and @zekko/pq-sdk, @zekko/provider, and @zekko/design-tokens are not published on npm. However, zekko-scan ships prebuilt binaries (no Rust required) and verified Git tag v0.1.1-scanner (Rust 1.85+): cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan.',
   },
   {
     question: 'Is Zekko FIPS-validated or independently audited?',

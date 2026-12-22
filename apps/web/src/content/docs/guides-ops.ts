@@ -123,8 +123,8 @@ zekko-scan repo . --format sarif --out results.sarif`,
           {
             type: 'callout',
             tone: 'info',
-            title: 'Verified immutable release tag (v0.1.0-scanner)',
-            text: 'The pinned installer command below references the live immutable Git tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`), published at `https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner` and externally verified via `cargo install --locked`. `zekko-scan` is not yet published on crates.io. Do not rely on moving branch refs in production CI.',
+            title: 'Verified release binaries & immutable tag (v0.1.1-scanner)',
+            text: 'Download prebuilt binaries with `SHA256SUMS.txt` at `https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner` (zero Rust required), or build from verified Git tag `v0.1.1-scanner` (`352b3f729a1dca23fc0049530f319ff3d12ef5f7`, Rust **1.85+**). `zekko-scan` is not yet published on crates.io.',
           },
           {
             type: 'paragraph',
@@ -151,9 +151,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
 
-      # Verified immutable Git tag v0.1.0-scanner (https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner)
+      # Verified immutable Git tag v0.1.1-scanner (Rust 1.85+; https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner)
       - name: Install pinned zekko-scan
-        run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+        run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
 
       - name: Generate CycloneDX 1.6 CBOM (no policy gate)
         run: zekko-scan repo . --format cbom --out cbom.json

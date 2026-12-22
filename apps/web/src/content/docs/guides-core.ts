@@ -115,14 +115,14 @@ console.log('keyId:', kp.keyIdHex, 'scheme:', envelope.scheme);`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Inventory recognized cryptographic patterns offline and emit CycloneDX 1.6 CBOM JSON or SARIF 2.1.0 for CI review. Requires **Rust 1.89+** (`cargo install --git` does not read `rust-toolchain.toml`; CI pins `1.100.1`). `zekko-scan` is not yet published on crates.io; install today via the verified immutable Git tag [`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner) (`52635819`).',
+            text: 'Inventory recognized cryptographic patterns offline and emit CycloneDX 1.6 CBOM JSON or SARIF 2.1.0 for CI review. Download prebuilt binaries (zero Rust required) or install from source with **Rust 1.85+** (verified on `1.85.0`, `1.87.0`, and `1.100.1`) via [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (`352b3f72`; not yet on crates.io).',
           },
           {
             type: 'code',
             language: 'bash',
             filename: 'terminal',
-            code: `# Requires Rust 1.89+ (run: rustc --version; upgrade with: rustup update stable)
-cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+            code: `# Install from verified tag v0.1.1-scanner (Rust 1.85+) — or download prebuilt binaries
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
 zekko-scan repo . --format markdown
 zekko-scan repo . --format cbom --out cbom.json
 zekko-scan repo . --format sarif --out sarif.json`,

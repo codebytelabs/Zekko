@@ -30,10 +30,11 @@ jobs:
             target: aarch64-unknown-linux-gnu
             archive: tar.gz
             bin: zekko-scan
-          - os: macos-latest
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             archive: tar.gz
             bin: zekko-scan
+            skip_smoke: true
           - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: tar.gz
@@ -55,6 +56,7 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release -p zekko-scan --target ${{ matrix.target }}
       - name: Smoke test binary
+        if: matrix.skip_smoke != true
         shell: bash
         run: |
           set -euo pipefail

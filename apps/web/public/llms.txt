@@ -5,7 +5,7 @@
 - License: `MIT OR Apache-2.0`
 - Repository: https://github.com/codebytelabs/Zekko
 - Canonical site origin: https://zekko.network (configured via `NEXT_PUBLIC_SITE_URL`)
-- Registry status: **Not yet on crates.io or npm.** Neither `zekko-scan` / `zekko-types` / `zekko-crypto` / `zekko-wasm` (crates.io) nor `@zekko/pq-sdk` / `@zekko/provider` / `@zekko/design-tokens` (npm) are published yet. `zekko-scan` is live and externally verified via immutable Git tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`, https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner).
+- Registry status: **Not yet on crates.io or npm.** Neither `zekko-scan` / `zekko-types` / `zekko-crypto` / `zekko-wasm` (crates.io) nor `@zekko/pq-sdk` / `@zekko/provider` / `@zekko/design-tokens` (npm) are published yet. `zekko-scan` ships prebuilt binaries (`SHA256SUMS.txt`, zero Rust required) and verified Git tag `v0.1.1-scanner` (`352b3f729a1dca23fc0049530f319ff3d12ef5f7`, Rust 1.85+, https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner).
 - Standards & Audit status: ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is **pending**. Suitable for evaluation, R&D, and non-production fixtures only.
 - Security disclosure: https://github.com/codebytelabs/Zekko/blob/main/SECURITY.md (`codebyte.devs@gmail.com` or GitHub Private Security Advisories)
 
@@ -14,8 +14,8 @@
 Runs offline with zero telemetry and zero uploads. Detects recognized classical cryptography patterns and dependencies in supported source files and manifests. No finding does not mean a codebase is free of cryptographic risk; the numeric score is a heuristic, not a readiness certification.
 
 ```bash
-# Install from verified immutable Git tag v0.1.0-scanner (not yet on crates.io)
-cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+# Install from verified Git tag v0.1.1-scanner (Rust 1.85+; or download prebuilt binaries)
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
 zekko-scan repo ./my-repo --format cbom --out cbom.json
 zekko-scan repo ./my-repo --format sarif --out sarif.json
 ```

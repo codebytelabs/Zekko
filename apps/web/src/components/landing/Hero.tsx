@@ -56,22 +56,32 @@ export function Hero(): React.ReactElement {
                   className="h-3.5 w-3.5 text-brand-primary"
                   aria-hidden="true"
                 />
-                <span>Install &amp; run offline (v0.1.0-scanner)</span>
+                <span>Install &amp; run offline (v0.1.1-scanner)</span>
               </span>
-              <span>Rust 1.89+ · offline</span>
+              <span>Rust 1.85+ · or prebuilt</span>
             </div>
             <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-ink-primary">
-              <code>{`# Requires Rust 1.89+ (run rustup update stable if needed)
-cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+              <code>{`# Source install (Rust 1.85+; zero warnings) — or download prebuilt binaries below
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
 zekko-scan repo ./my-repo --format cbom --out cbom.json
 zekko-scan repo ./my-repo --format sarif --out sarif.json`}</code>
             </pre>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-hairline bg-void px-4 py-2.5 font-mono text-xs text-ink-secondary">
-              <span>Expected artifacts:</span>
-              <span className="text-brand-primary">cbom.json</span>
-              <span>(CycloneDX 1.6)</span>
-              <span className="text-brand-primary">sarif.json</span>
-              <span>(SARIF 2.1.0)</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-hairline bg-void px-4 py-2.5 font-mono text-xs text-ink-secondary">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>Outputs:</span>
+                <span className="text-brand-primary">cbom.json</span>
+                <span>(CycloneDX 1.6)</span>
+                <span className="text-brand-primary">sarif.json</span>
+                <span>(SARIF 2.1.0)</span>
+              </div>
+              <a
+                href="https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-brand-primary underline decoration-brand-primary/40 underline-offset-2 hover:decoration-brand-primary"
+              >
+                Prebuilt binaries (no Rust) →
+              </a>
             </div>
           </div>
 
