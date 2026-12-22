@@ -92,7 +92,7 @@ export function SwapClient(): React.ReactElement {
   } = useZekko();
   const { openWalletDrawer, markOnboardingStep } = useAppShell();
 
-  const [activePoolId, setActivePoolId] = useState<SupportedPoolId>('tZKO-tUSDC');
+  const [activePoolId, setActivePoolId] = useState<SupportedPoolId>('ZKO-USDC');
   const [side, setSide] = useState<SwapSide>('buy');
   const [rawAmountIn, setRawAmountIn] = useState<string>('');
   const [slippageBps, setSlippageBps] = useState<number>(100);
@@ -327,15 +327,15 @@ export function SwapClient(): React.ReactElement {
   ]);
 
   const tokenInBalance = safeParseBaseUnits(balances[tokenIn]);
-  const tzkoBalance = safeParseBaseUnits(balances.tZKO);
+  const zkoBalance = safeParseBaseUnits(balances.ZKO);
   const maxSpendable = computeMaxSpendable(tokenInBalance, tokenIn);
   const amountInBase = parsedInput.baseUnits;
 
   const hasZeroTokenInBalance = Boolean(account) && tokenInBalance === 0n;
   const insufficientGasForSwap =
     Boolean(account) &&
-    tokenIn !== 'tZKO' &&
-    tzkoBalance < ZEKKO_MIN_TX_FEE_ZEK;
+    tokenIn !== 'ZKO' &&
+    zkoBalance < ZEKKO_MIN_TX_FEE_ZEK;
   const insufficientForAmountAndGas =
     Boolean(account) &&
     amountInBase !== null &&
@@ -343,7 +343,7 @@ export function SwapClient(): React.ReactElement {
     amountInBase > maxSpendable;
   const shortOnlyBecauseOfGas =
     insufficientForAmountAndGas &&
-    tokenIn === 'tZKO' &&
+    tokenIn === 'ZKO' &&
     amountInBase !== null &&
     amountInBase <= tokenInBalance;
 
@@ -585,9 +585,9 @@ export function SwapClient(): React.ReactElement {
             Testnet DEX Swap
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-ink-secondary">
-            Trade testnet <span className="font-mono text-ink-primary">tZKO</span>,{' '}
-            <span className="font-mono text-ink-primary">tUSDC</span>, and{' '}
-            <span className="font-mono text-ink-primary">tWBTC</span> against live
+            Trade testnet <span className="font-mono text-ink-primary">ZKO</span>,{' '}
+            <span className="font-mono text-ink-primary">USDC</span>, and{' '}
+            <span className="font-mono text-ink-primary">WBTC</span> against live
             constant-product AMM pools (<span className="font-mono">x * y = k</span>). Every swap
             is signed locally with NIST FIPS 204 hybrid signatures under{' '}
             <code className="text-ink-primary">{ZEKKO_SWAP_DOMAIN}</code>.
@@ -637,7 +637,7 @@ export function SwapClient(): React.ReactElement {
           </div>
 
           <form onSubmit={(e) => void handleExecuteSwap(e)} className="space-y-4 p-5" noValidate>
-            {/* Token pair selector (default tZKO/tUSDC; tZKO/tWBTC grouped under Experimental pools) */}
+            {/* Token pair selector (default ZKO/USDC; ZKO/WBTC grouped under Experimental pools) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -802,7 +802,7 @@ export function SwapClient(): React.ReactElement {
                     href="/faucet"
                     className="inline-flex items-center gap-1 font-medium underline hover:text-ink-primary"
                   >
-                    <span>Need test tokens? Claim 100 tZKO + 500 tUSDC</span>
+                    <span>Need test tokens? Claim 100 ZKO + 500 USDC</span>
                     <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                   </Link>
                 </div>
@@ -815,7 +815,7 @@ export function SwapClient(): React.ReactElement {
                 >
                   <span>
                     {shortOnlyBecauseOfGas
-                      ? 'Leave at least 0.001 tZKO to cover the network gas fee.'
+                      ? 'Leave at least 0.001 ZKO to cover the network gas fee.'
                       : `Insufficient ${tokenIn} balance for this swap amount.`}
                   </span>
                   <Link href="/faucet" className="font-medium underline">
@@ -829,7 +829,7 @@ export function SwapClient(): React.ReactElement {
                   role="alert"
                   className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3 py-2 text-xs text-brand-signal"
                 >
-                  <span>At least 0.001 tZKO is required for network gas fees.</span>
+                  <span>At least 0.001 ZKO is required for network gas fees.</span>
                   <Link href="/faucet" className="font-medium underline">
                     Claim at /faucet
                   </Link>
@@ -956,7 +956,7 @@ export function SwapClient(): React.ReactElement {
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-ink-secondary">Network Gas Fee</dt>
                   <dd className="font-mono tabular-nums text-ink-primary">
-                    {formatDisplayAmount(ZEKKO_MIN_TX_FEE_ZEK, 'tZKO')} tZKO
+                    {formatDisplayAmount(ZEKKO_MIN_TX_FEE_ZEK, 'ZKO')} ZKO
                   </dd>
                 </div>
 

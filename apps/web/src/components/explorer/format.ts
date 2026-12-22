@@ -9,7 +9,7 @@ import {
   type TxRecord,
 } from '@zekko/provider';
 
-const KNOWN_ASSETS = new Set<string>(['tZKO', 'tUSDC', 'tWBTC']);
+const KNOWN_ASSETS = new Set<string>(['ZKO', 'USDC', 'WBTC']);
 
 export type SearchDetection =
   | { kind: 'block'; value: string; href: string; label: string }
@@ -171,7 +171,7 @@ export function formatSupplyCapSummary(
       trillions > 0n
         ? `${trillions.toString()}T ZKO`
         : `${addGrouping(maxWhole.toString())} ZKO`;
-    return { issuedLabel: `${issued} tZKO`, capLabel };
+    return { issuedLabel: `${issued} ZKO`, capLabel };
   } catch {
     return { issuedLabel: 'Unavailable', capLabel: '21T ZKO' };
   }

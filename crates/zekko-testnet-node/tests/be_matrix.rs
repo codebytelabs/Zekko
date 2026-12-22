@@ -28,7 +28,7 @@ use zekko_testnet_node::{
     HealthResponse, NodeMetrics, NodeState, PoolsResponse, SubmitSwapResponse, SwapIntent,
     SwapQuoteResponse, TransferIntent, TxRecord, TxsPage, CHAIN_ID, DEFAULT_FAUCET_COOLDOWN_SECS,
     DEFAULT_FAUCET_IP_MAX_PER_HOUR, DEFAULT_HEARTBEAT_SECS, DEFAULT_TRUST_PROXY_HOPS,
-    FAUCET_DOMAIN, FAUCET_DRIP_TUSDC, FAUCET_DRIP_TZKO, MAX_HTTP_BODY_BYTES, MIN_HEARTBEAT_SECS,
+    FAUCET_DOMAIN, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO, MAX_HTTP_BODY_BYTES, MIN_HEARTBEAT_SECS,
     MIN_TX_FEE_ZEK, SWAP_DOMAIN, TX_DOMAIN,
 };
 use zekko_types::{Address, CryptoScheme, HybridEnvelope, ZEK_PER_ZKO};
@@ -351,7 +351,7 @@ async fn be_01_health_info_metrics_schema() {
     assert!(prom_ct.contains("text/plain"));
     let prom_body = prom_resp.text().await.unwrap();
     assert!(prom_body.contains("zekko_chain_height 0"));
-    assert!(prom_body.contains("zekko_faucet_treasury_tzko "));
+    assert!(prom_body.contains("zekko_faucet_treasury_zko "));
 
     let metrics: NodeMetrics = client
         .get(format!("{}/v1/metrics", node.base_url))
@@ -400,9 +400,9 @@ async fn be_02_be_03_address_unseen_and_invalid() {
         .unwrap();
     assert_eq!(summary.address, unseen);
     assert_eq!(summary.nonce, 0);
-    assert_eq!(summary.balances.tzko, "0");
-    assert_eq!(summary.balances.tusdc, "0");
-    assert_eq!(summary.balances.twbtc, "0");
+    assert_eq!(summary.balances.zko, "0");
+    assert_eq!(summary.balances.usdc, "0");
+    assert_eq!(summary.balances.wbtc, "0");
     assert_eq!(summary.tx_count, 0);
     assert!(summary.txs.is_empty());
     assert_eq!(summary.pending_count, 0);
@@ -448,8 +448,8 @@ async fn be_04_be_05_faucet_pending_then_confirms_within_3s() {
         .json()
         .await
         .unwrap();
-    assert_eq!(drip.amounts.tzko, FAUCET_DRIP_TZKO.to_string());
-    assert_eq!(drip.amounts.tusdc, FAUCET_DRIP_TUSDC.to_string());
+    assert_eq!(drip.amounts.zko, FAUCET_DRIP_ZKO.to_string());
+    assert_eq!(drip.amounts.usdc, FAUCET_DRIP_USDC.to_string());
     assert!(drip.next_allowed_unix >= now_unix() + 590);
 
     // Immediately visible as pending in /v1/tx/:id
@@ -505,8 +505,8 @@ async fn be_04_be_05_faucet_pending_then_confirms_within_3s() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
 
-    assert_eq!(confirmed.balances.tzko, FAUCET_DRIP_TZKO.to_string());
-    assert_eq!(confirmed.balances.tusdc, FAUCET_DRIP_TUSDC.to_string());
+    assert_eq!(confirmed.balances.zko, FAUCET_DRIP_ZKO.to_string());
+    assert_eq!(confirmed.balances.usdc, FAUCET_DRIP_USDC.to_string());
     assert_eq!(confirmed.txs.len(), 1);
     assert_eq!(confirmed.txs[0].tx_id, drip.tx_id);
     assert_eq!(confirmed.txs[0].status, "confirmed");
@@ -822,8 +822,8 @@ async fn be_10_faucet_treasury_accounting_and_concurrent_50_drips() {
 
     let treasury_addr = faucet_treasury_address().to_bech32m();
     let before = state.address_summary(&treasury_addr).unwrap();
-    let before_tzko: u128 = before.balances.tzko.parse().unwrap();
-    let before_tusdc: u128 = before.balances.tusdc.parse().unwrap();
+    let before_zko: u128 = before.balances.zko.parse().unwrap();
+    let before_usdc: u128 = before.balances.usdc.parse().unwrap();
 
     let mut handles = Vec::with_capacity(50);
     for i in 0..50u8 {
@@ -845,17 +845,17 @@ async fn be_10_faucet_treasury_accounting_and_concurrent_50_drips() {
     state.seal_block(false).unwrap().expect("block sealed");
 
     let after = state.address_summary(&treasury_addr).unwrap();
-    let after_tzko: u128 = after.balances.tzko.parse().unwrap();
-    let after_tusdc: u128 = after.balances.tusdc.parse().unwrap();
+    let after_zko: u128 = after.balances.zko.parse().unwrap();
+    let after_usdc: u128 = after.balances.usdc.parse().unwrap();
 
-    assert_eq!(before_tzko - after_tzko, 50 * FAUCET_DRIP_TZKO);
-    assert_eq!(before_tusdc - after_tusdc, 50 * FAUCET_DRIP_TUSDC);
+    assert_eq!(before_zko - after_zko, 50 * FAUCET_DRIP_ZKO);
+    assert_eq!(before_usdc - after_usdc, 50 * FAUCET_DRIP_USDC);
 
     for i in 0..50u8 {
         let recipient = Address([0x90 ^ i; 32]).to_bech32m();
         let acct = state.address_summary(&recipient).unwrap();
-        assert_eq!(acct.balances.tzko, FAUCET_DRIP_TZKO.to_string());
-        assert_eq!(acct.balances.tusdc, FAUCET_DRIP_TUSDC.to_string());
+        assert_eq!(acct.balances.zko, FAUCET_DRIP_ZKO.to_string());
+        assert_eq!(acct.balances.usdc, FAUCET_DRIP_USDC.to_string());
     }
 }
 
@@ -876,7 +876,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
     let alice_b = alice_addr.to_bech32m();
     let bob_b = bob_addr.to_bech32m();
 
-    // Fund Alice (100 tZKO + 500 tUSDC)
+    // Fund Alice (100 ZKO + 500 USDC)
     let _ = client
         .post(format!("{}/v1/faucet", node.base_url))
         .json(&json!({ "address": alice_b }))
@@ -897,7 +897,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         10 * ZEK_PER_ZKO,
         fee,
         0,
@@ -932,14 +932,14 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
     let bob_after = node.state.address_summary(&bob_b).unwrap();
     assert_eq!(alice_after.nonce, 1);
     assert_eq!(
-        alice_after.balances.tzko,
-        (FAUCET_DRIP_TZKO - 10 * ZEK_PER_ZKO - fee).to_string()
+        alice_after.balances.zko,
+        (FAUCET_DRIP_ZKO - 10 * ZEK_PER_ZKO - fee).to_string()
     );
-    assert_eq!(bob_after.balances.tzko, (10 * ZEK_PER_ZKO).to_string());
+    assert_eq!(bob_after.balances.zko, (10 * ZEK_PER_ZKO).to_string());
     assert_eq!(alice_after.txs[0].tx_id, valid_tx_id);
 
     // BE-12: reject matrix
-    let alice_bal_before = alice_after.balances.tzko.clone();
+    let alice_bal_before = alice_after.balances.zko.clone();
 
     // 1. Bad signature
     let mut bad_sig = sign_transfer_raw(
@@ -948,7 +948,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         1,
@@ -963,7 +963,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         1,
@@ -978,7 +978,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         1,
@@ -992,7 +992,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         "zekko-other",
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         1,
@@ -1006,7 +1006,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         1,
@@ -1020,7 +1020,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee - 1,
         1,
@@ -1034,7 +1034,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         0,
         fee,
         1,
@@ -1048,7 +1048,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         1_000 * ZEK_PER_ZKO,
         fee,
         1,
@@ -1062,7 +1062,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         0,
@@ -1076,7 +1076,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &bob_b,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         fee,
         5,
@@ -1116,7 +1116,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
 
     // No state change after all rejections
     let check = node.state.address_summary(&alice_b).unwrap();
-    assert_eq!(check.balances.tzko, alice_bal_before);
+    assert_eq!(check.balances.zko, alice_bal_before);
     assert_eq!(check.nonce, 1);
 
     // Self-send policy: allowed, pays fee only, nonce+1, appears once in tx history
@@ -1126,7 +1126,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         CHAIN_ID,
         &alice_b,
         &alice_b,
-        "tZKO",
+        "ZKO",
         5 * ZEK_PER_ZKO,
         fee,
         1,
@@ -1153,8 +1153,8 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
     let self_after = node.state.address_summary(&alice_b).unwrap();
     assert_eq!(self_after.nonce, 2);
     assert_eq!(
-        self_after.balances.tzko,
-        (FAUCET_DRIP_TZKO - 10 * ZEK_PER_ZKO - 2 * fee).to_string()
+        self_after.balances.zko,
+        (FAUCET_DRIP_ZKO - 10 * ZEK_PER_ZKO - 2 * fee).to_string()
     );
     assert_eq!(
         self_after
@@ -1279,7 +1279,7 @@ async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
     assert_eq!(
         client
             .get(format!(
-                "{}/v1/swap/quote?pool=NO-SUCH&token_in=tZKO&amount_in=1000",
+                "{}/v1/swap/quote?pool=NO-SUCH&token_in=ZKO&amount_in=1000",
                 node.base_url
             ))
             .send()
@@ -1291,7 +1291,7 @@ async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
     assert_eq!(
         client
             .get(format!(
-                "{}/v1/swap/quote?pool=tZKO-tUSDC&token_in=tZKO&amount_in=0",
+                "{}/v1/swap/quote?pool=ZKO-USDC&token_in=ZKO&amount_in=0",
                 node.base_url
             ))
             .send()
@@ -1303,8 +1303,8 @@ async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
 
     let mut nonce = 0u64;
     for (pool_id, dir_a, dir_b, amount_a) in [
-        ("tZKO-tUSDC", "tZKO", "tUSDC", 10 * ZEK_PER_ZKO),
-        ("tZKO-tWBTC", "tZKO", "tWBTC", 10 * ZEK_PER_ZKO),
+        ("ZKO-USDC", "ZKO", "USDC", 10 * ZEK_PER_ZKO),
+        ("ZKO-WBTC", "ZKO", "WBTC", 10 * ZEK_PER_ZKO),
     ] {
         // Direction A -> B
         let pools_before: PoolsResponse = client
@@ -1606,7 +1606,7 @@ async fn be_18_restart_persistence_redb() {
             CHAIN_ID,
             &alice_b,
             &bob_b,
-            "tZKO",
+            "ZKO",
             2 * ZEK_PER_ZKO,
             MIN_TX_FEE_ZEK,
             0,
@@ -1624,15 +1624,7 @@ async fn be_18_restart_persistence_redb() {
         let tx_id = sub["tx_id"].as_str().unwrap().to_owned();
         node.state.seal_block(false).unwrap().unwrap();
 
-        let swap_env = sign_swap(
-            &alice,
-            "tZKO-tUSDC",
-            "tZKO",
-            ZEK_PER_ZKO,
-            1,
-            MIN_TX_FEE_ZEK,
-            1,
-        );
+        let swap_env = sign_swap(&alice, "ZKO-USDC", "ZKO", ZEK_PER_ZKO, 1, MIN_TX_FEE_ZEK, 1);
         let _ = client
             .post(format!("{}/v1/swap/submit", node.base_url))
             .json(&json!({ "envelope": swap_env }))
@@ -1643,7 +1635,7 @@ async fn be_18_restart_persistence_redb() {
             .unwrap();
         node.state.seal_block(false).unwrap().unwrap();
 
-        let pool = node.state.get_pool("tZKO-tUSDC").unwrap();
+        let pool = node.state.get_pool("ZKO-USDC").unwrap();
         let a = node.state.address_summary(&alice_b).unwrap();
         let b = node.state.address_summary(&bob_b).unwrap();
         node.stop().await;
@@ -1664,7 +1656,7 @@ async fn be_18_restart_persistence_redb() {
         node2.state.get_tx(&faucet_tx_id).unwrap().status,
         "confirmed"
     );
-    assert_eq!(node2.state.get_pool("tZKO-tUSDC").unwrap(), pool_before);
+    assert_eq!(node2.state.get_pool("ZKO-USDC").unwrap(), pool_before);
 
     // RC6: new boot regenerates ephemeral faucet signer pq_pk (still verifies)
     let drip2: FaucetDripResponse = client
@@ -1718,7 +1710,7 @@ async fn be_19_heartbeat_cadence_and_nonempty_mempool_seals_within_2s() {
     let env = signer.sign_envelope(FAUCET_DOMAIN, b"hb-test").unwrap();
     let _ = node
         .state
-        .submit_faucet_drip(addr_of(&kp(0xA5)), FAUCET_DRIP_TZKO, FAUCET_DRIP_TUSDC, env)
+        .submit_faucet_drip(addr_of(&kp(0xA5)), FAUCET_DRIP_ZKO, FAUCET_DRIP_USDC, env)
         .unwrap();
     assert_eq!(
         node.state.should_seal_on_tick(Duration::from_secs(30)),

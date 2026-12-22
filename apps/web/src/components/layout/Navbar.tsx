@@ -131,8 +131,8 @@ export function Navbar(): React.ReactElement {
                 {shortenZkAddress(account.address, 6, 4)}{' '}
                 <span className="hidden md:inline">
                   (
-                  <span data-testid="nav-balance-tzko">
-                    {formatAssetAmount(balances.tZKO, 'tZKO', 2)} tZKO
+                  <span data-testid="nav-balance-zko">
+                    {formatAssetAmount(balances.ZKO, 'ZKO', 2)} ZKO
                   </span>
                   )
                 </span>

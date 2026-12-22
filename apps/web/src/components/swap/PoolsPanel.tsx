@@ -100,13 +100,13 @@ export function PoolsPanel({
             <div className="min-w-0">
               <dt className="text-ink-secondary">Reserve {tokenA}</dt>
               <dd className="mt-0.5 truncate font-mono font-medium tabular-nums text-ink-primary">
-                {formatDisplayAmount(live.reserve_a, tokenA, tokenA === 'tWBTC' ? 8 : 2)}
+                {formatDisplayAmount(live.reserve_a, tokenA, tokenA === 'WBTC' ? 8 : 2)}
               </dd>
             </div>
             <div className="min-w-0">
               <dt className="text-ink-secondary">Reserve {tokenB}</dt>
               <dd className="mt-0.5 truncate font-mono font-medium tabular-nums text-ink-primary">
-                {formatDisplayAmount(live.reserve_b, tokenB, tokenB === 'tWBTC' ? 8 : 2)}
+                {formatDisplayAmount(live.reserve_b, tokenB, tokenB === 'WBTC' ? 8 : 2)}
               </dd>
             </div>
             <div className="min-w-0">

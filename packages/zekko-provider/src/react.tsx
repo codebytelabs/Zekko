@@ -65,9 +65,9 @@ import {
 import { ZekkoWebVault } from './webVault.js';
 
 const ZERO_BALANCES: AddressBalances = {
-  tZKO: '0',
-  tUSDC: '0',
-  tWBTC: '0',
+  ZKO: '0',
+  USDC: '0',
+  WBTC: '0',
 };
 
 const RPC_STORAGE_KEY = 'zekko_active_rpc_url_v1';
@@ -745,7 +745,7 @@ export function ZekkoProvider({
             if (mode === 'web-vault') {
               const signed = await webVault.signTransferIntent({
                 to: params.to,
-                asset: params.asset ?? 'tZKO',
+                asset: params.asset ?? 'ZKO',
                 amount: params.amount,
                 feeZek: params.feeZek ?? ZEKKO_MIN_TX_FEE_ZEK,
                 nonce: activeNonce,
@@ -769,7 +769,7 @@ export function ZekkoProvider({
               chain_id: ZEKKO_CHAIN_ID,
               from: targetAddress,
               to: params.to.trim(),
-              asset: params.asset ?? 'tZKO',
+              asset: params.asset ?? 'ZKO',
               amount: toBaseUnitString(params.amount, 'amount'),
               fee_zek: feeStr,
               nonce: activeNonce,

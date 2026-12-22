@@ -57,7 +57,7 @@ function flattenBlockText(guide: DocGuide, sectionIndex: number): string {
       parts.push(block.filename ?? '');
       parts.push(block.code);
     } else if (block.type === 'add-testnet-card') {
-      parts.push('zekko-testnet-1 RPC URL WebSocket chain id tZKO');
+      parts.push('zekko-testnet-1 RPC URL WebSocket chain id ZKO');
     }
   }
   return parts.join(' ');

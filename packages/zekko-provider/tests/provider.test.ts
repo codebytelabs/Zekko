@@ -9,6 +9,12 @@ import {
   formatAssetAmount,
   isValidZkAddress,
   keyIdHexToZkAddress,
+  normalizeAssetSymbol,
+  normalizeBalances,
+  normalizeFaucetAmounts,
+  normalizePoolId,
+  normalizePoolState,
+  normalizeTxRecord,
   parseAssetAmount,
   shortenZkAddress,
   VaultDecryptError,
@@ -84,25 +90,25 @@ describe('Bech32m zk1... address derivation & validation', () => {
 });
 
 describe('BigInt asset formatting and parsing', () => {
-  it('formats and parses tZKO (18 decimals) without floating-point rounding', () => {
-    expect(formatAssetAmount(1_000_000_000_000_000_000n, 'tZKO')).toBe('1');
-    expect(formatAssetAmount(ZEKKO_MIN_TX_FEE_ZEK, 'tZKO')).toBe('0.001');
-    expect(formatAssetAmount('123456789012345678901', 'tZKO')).toBe('123.456789012345678901');
-    expect(formatAssetAmount(21_000_000_000_000n * 10n ** 18n, 'tZKO')).toBe('21000000000000');
+  it('formats and parses ZKO (18 decimals) without floating-point rounding', () => {
+    expect(formatAssetAmount(1_000_000_000_000_000_000n, 'ZKO')).toBe('1');
+    expect(formatAssetAmount(ZEKKO_MIN_TX_FEE_ZEK, 'ZKO')).toBe('0.001');
+    expect(formatAssetAmount('123456789012345678901', 'ZKO')).toBe('123.456789012345678901');
+    expect(formatAssetAmount(21_000_000_000_000n * 10n ** 18n, 'ZKO')).toBe('21000000000000');
 
-    expect(parseAssetAmount('0.001', 'tZKO')).toBe(ZEKKO_MIN_TX_FEE_ZEK);
-    expect(parseAssetAmount('123.456789012345678901', 'tZKO')).toBe(123456789012345678901n);
+    expect(parseAssetAmount('0.001', 'ZKO')).toBe(ZEKKO_MIN_TX_FEE_ZEK);
+    expect(parseAssetAmount('123.456789012345678901', 'ZKO')).toBe(123456789012345678901n);
   });
 
-  it('formats and parses tUSDC (6 decimals) and tWBTC (8 decimals)', () => {
-    expect(formatAssetAmount(500_000_000n, 'tUSDC')).toBe('500');
-    expect(formatAssetAmount(1_234_567n, 'tUSDC')).toBe('1.234567');
-    expect(parseAssetAmount('12.34', 'tUSDC')).toBe(12_340_000n);
-    expect(() => parseAssetAmount('1.1234567', 'tUSDC')).toThrow();
+  it('formats and parses USDC (6 decimals) and WBTC (8 decimals)', () => {
+    expect(formatAssetAmount(500_000_000n, 'USDC')).toBe('500');
+    expect(formatAssetAmount(1_234_567n, 'USDC')).toBe('1.234567');
+    expect(parseAssetAmount('12.34', 'USDC')).toBe(12_340_000n);
+    expect(() => parseAssetAmount('1.1234567', 'USDC')).toThrow();
 
-    expect(formatAssetAmount(100_000_000n, 'tWBTC')).toBe('1');
-    expect(formatAssetAmount(1n, 'tWBTC')).toBe('0.00000001');
-    expect(parseAssetAmount('0.00000001', 'tWBTC')).toBe(1n);
+    expect(formatAssetAmount(100_000_000n, 'WBTC')).toBe('1');
+    expect(formatAssetAmount(1n, 'WBTC')).toBe('0.00000001');
+    expect(parseAssetAmount('0.00000001', 'WBTC')).toBe(1n);
   });
 });
 
@@ -185,8 +191,8 @@ describe('ZekkoWebVault encryption, AAD binding & WASM HybridEnvelope signing', 
     const recipient = keyIdHexToZkAddress('11'.repeat(32));
     const { intent: txIntent, envelope: txEnv } = await vaultA.signTransferIntent({
       to: recipient,
-      asset: 'tZKO',
-      amount: parseAssetAmount('5', 'tZKO'),
+      asset: 'ZKO',
+      amount: parseAssetAmount('5', 'ZKO'),
       nonce: 0,
     });
 
@@ -201,10 +207,10 @@ describe('ZekkoWebVault encryption, AAD binding & WASM HybridEnvelope signing', 
     expect(decodedTx.to).toBe(recipient);
 
     const { intent: swapIntent, envelope: swapEnv } = await vaultA.signSwapIntent({
-      poolId: 'tZKO-tUSDC',
-      tokenIn: 'tZKO',
-      amountIn: parseAssetAmount('10', 'tZKO'),
-      minAmountOut: parseAssetAmount('1.95', 'tUSDC'),
+      poolId: 'ZKO-USDC',
+      tokenIn: 'ZKO',
+      amountIn: parseAssetAmount('10', 'ZKO'),
+      minAmountOut: parseAssetAmount('1.95', 'USDC'),
       nonce: 1,
     });
 
@@ -214,7 +220,7 @@ describe('ZekkoWebVault encryption, AAD binding & WASM HybridEnvelope signing', 
       new TextDecoder().decode(Uint8Array.from(swapEnv.payload))
     ) as SwapIntent;
     expect(decodedSwap).toEqual(swapIntent);
-    expect(decodedSwap.pool_id).toBe('tZKO-tUSDC');
+    expect(decodedSwap.pool_id).toBe('ZKO-USDC');
 
     vaultA.lock();
     await expect(
@@ -278,8 +284,8 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
             tx_id: 'cc'.repeat(32),
             height_hint: 43,
             amounts: {
-              tZKO: '100000000000000000000',
-              tUSDC: '500000000',
+              ZKO: '100000000000000000000',
+              USDC: '500000000',
             },
           }),
           { status: 200 }
@@ -296,9 +302,9 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
       if (url.includes('/v1/swap/quote')) {
         return new Response(
           JSON.stringify({
-            pool_id: 'tZKO-tUSDC',
-            token_in: 'tZKO',
-            token_out: 'tUSDC',
+            pool_id: 'ZKO-USDC',
+            token_in: 'ZKO',
+            token_out: 'USDC',
             amount_in: '10000000000000000000',
             amount_out: '1993000',
             price_impact_bps: 20,
@@ -336,7 +342,7 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
     expect((caughtRateLimit as ZekkoRpcError).status).toBe(429);
     expect((caughtRateLimit as ZekkoRpcError).retryAfterSecs).toBe(580);
 
-    const quote = await client.quoteSwap('tZKO-tUSDC', 'tZKO', '10000000000000000000');
+    const quote = await client.quoteSwap('ZKO-USDC', 'ZKO', '10000000000000000000');
     expect(quote.amount_out).toBe('1993000');
 
     const dummyEnvelope = {
@@ -376,7 +382,7 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
               avg_block_time_ms: 2000,
               total_issued_zek: '5000',
               max_supply_zek: '21000000000000000000000000000000',
-              faucet_treasury_tzko: '9999900',
+              faucet_treasury_zko: '9999900',
             }),
             { status: 200 }
           );
@@ -397,9 +403,9 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
         return new Response(
           JSON.stringify([
             {
-              pool_id: 'tZKO-tUSDC',
-              token_a: 'tZKO',
-              token_b: 'tUSDC',
+              pool_id: 'ZKO-USDC',
+              token_a: 'ZKO',
+              token_b: 'USDC',
               reserve_a: '500000',
               reserve_b: '100000',
               fee_bps: 30,
@@ -415,9 +421,9 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
       if (url.includes('/v1/swap/quote')) {
         return new Response(
           JSON.stringify({
-            pool_id: 'tZKO-tUSDC',
-            token_in: 'tZKO',
-            token_out: 'tUSDC',
+            pool_id: 'ZKO-USDC',
+            token_in: 'ZKO',
+            token_out: 'USDC',
             amount_in: '1000',
             amount_out: '199',
             price_impact_bps: 10,
@@ -445,7 +451,7 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
     expect(jsonMetrics.height).toBe(77);
     expect(jsonMetrics.uptime_secs).toBe(912);
     expect(jsonMetrics.uptime_seconds).toBe(912);
-    expect(jsonMetrics.faucet_treasury_tzko).toBe('9999900');
+    expect(jsonMetrics.faucet_treasury_zko).toBe('9999900');
 
     mode = 'prom';
     const promMetrics = await client.getMetrics();
@@ -458,7 +464,7 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
     expect(pools[0]?.spot_price_b_per_a).toBe('0.20');
     expect(pools[0]?.spot_price_a_per_b).toBe('5.00');
 
-    const quote = await client.quoteSwap('tZKO-tUSDC', 'tZKO', '1000');
+    const quote = await client.quoteSwap('ZKO-USDC', 'ZKO', '1000');
     expect(quote.fee_bps).toBe(30);
     expect(quote.reserve_in).toBe('500000');
 
@@ -533,5 +539,160 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
     unsubscribe();
     expect(createdSocket!.closed).toBe(true);
     expect(statuses[statuses.length - 1]).toBe('disconnected');
+  });
+
+  it('normalizes legacy t-prefixed asset symbols, pool IDs, balances, faucet amounts, metrics, and tx records', async () => {
+    expect(normalizeAssetSymbol('tZKO')).toBe('ZKO');
+    expect(normalizeAssetSymbol('tUSDC')).toBe('USDC');
+    expect(normalizeAssetSymbol('tWBTC')).toBe('WBTC');
+    expect(normalizeAssetSymbol('ZKO')).toBe('ZKO');
+
+    expect(normalizePoolId('tZKO-tUSDC')).toBe('ZKO-USDC');
+    expect(normalizePoolId('tZKO-tWBTC')).toBe('ZKO-WBTC');
+    expect(normalizePoolId('ZKO-USDC')).toBe('ZKO-USDC');
+
+    expect(
+      normalizeBalances({ tZKO: '100', tUSDC: '200', tWBTC: '300' })
+    ).toEqual({ ZKO: '100', USDC: '200', WBTC: '300' });
+
+    expect(
+      normalizeFaucetAmounts({ tZKO: '100', tUSDC: '500' })
+    ).toEqual({ ZKO: '100', USDC: '500' });
+
+    const normalizedPool = normalizePoolState({
+      pool_id: 'tZKO-tWBTC',
+      token_a: 'tZKO',
+      token_b: 'tWBTC',
+      reserve_a: '1',
+      reserve_b: '2',
+      fee_bps: 30,
+      volume_a: '0',
+      swap_count: 0,
+    });
+    expect(normalizedPool.pool_id).toBe('ZKO-WBTC');
+    expect(normalizedPool.token_a).toBe('ZKO');
+    expect(normalizedPool.token_b).toBe('WBTC');
+
+    const legacyTx = {
+      tx_id: 'ff'.repeat(32),
+      tx_type: 'swap',
+      status: 'confirmed',
+      block_height: 9,
+      timestamp_unix: 1_700_000_000,
+      from: 'zk1a',
+      to: 'zk1b',
+      asset: 'tZKO',
+      amount: '10',
+      fee_zek: '1000',
+      nonce: 1,
+      scheme: 'hybrid-ed25519-mldsa65',
+      pq_verified: true,
+      classical_pk_bytes: 32,
+      pq_pk_bytes: 1952,
+      classical_sig_bytes: 64,
+      pq_sig_bytes: 3309,
+      envelope: {
+        version: 1,
+        scheme: 'hybrid-ed25519-mldsa65',
+        domain: ZEKKO_SWAP_DOMAIN,
+        payload: [1],
+        classical_pk: [1],
+        pq_pk: [2],
+        classical_sig: [3],
+        pq_sig: [4],
+      },
+      swap_details: {
+        pool_id: 'tZKO-tUSDC',
+        token_in: 'tZKO',
+        amount_in: '10',
+        token_out: 'tUSDC',
+        amount_out: '2',
+        fee_amount: '1',
+      },
+    };
+    const normalizedTx = normalizeTxRecord(legacyTx);
+    expect(normalizedTx.asset).toBe('ZKO');
+    expect(normalizedTx.swap_details?.pool_id).toBe('ZKO-USDC');
+    expect(normalizedTx.swap_details?.token_in).toBe('ZKO');
+    expect(normalizedTx.swap_details?.token_out).toBe('USDC');
+
+    const mockFetch: typeof fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/v1/address/')) {
+        return new Response(
+          JSON.stringify({
+            address: 'zk1addr',
+            nonce: 1,
+            balances: { tZKO: '111', tUSDC: '222', tWBTC: '333' },
+            tx_count: 1,
+            txs: [legacyTx],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/v1/faucet')) {
+        return new Response(
+          JSON.stringify({
+            tx_id: 'aa'.repeat(32),
+            amounts: { tZKO: '100', tUSDC: '500' },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/v1/pools')) {
+        return new Response(JSON.stringify([normalizedPool]), { status: 200 });
+      }
+      if (url.includes('/v1/swap/quote')) {
+        return new Response(
+          JSON.stringify({
+            pool_id: 'tZKO-tUSDC',
+            token_in: 'tZKO',
+            token_out: 'tUSDC',
+            amount_in: '10',
+            amount_out: '2',
+            price_impact_bps: 10,
+            fee_amount: '1',
+            min_amount_out_1pct: '1',
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/metrics')) {
+        return new Response(
+          JSON.stringify({
+            height: 10,
+            uptime_secs: 50,
+            mempool_depth: 0,
+            total_txs: 1,
+            pq_verified_txs: 1,
+            faucet_treasury_tzko: '999',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify(legacyTx), { status: 200 });
+    });
+
+    const client = new ZekkoRpcClient('http://127.0.0.1:26657', { fetchImpl: mockFetch });
+    const addr = await client.getAddress('zk1addr');
+    expect(addr.balances).toEqual({ ZKO: '111', USDC: '222', WBTC: '333' });
+    expect(addr.txs[0]?.asset).toBe('ZKO');
+    expect(addr.txs[0]?.swap_details?.pool_id).toBe('ZKO-USDC');
+
+    const faucet = await client.requestFaucet('zk1addr');
+    expect(faucet.amounts).toEqual({ ZKO: '100', USDC: '500' });
+
+    const quote = await client.quoteSwap('tZKO-tUSDC', 'tZKO', '10');
+    expect(quote.pool_id).toBe('ZKO-USDC');
+    expect(quote.token_in).toBe('ZKO');
+    expect(quote.token_out).toBe('USDC');
+
+    const metrics = await client.getMetrics();
+    expect(metrics.faucet_treasury_zko).toBe('999');
+    expect('faucet_treasury_tzko' in metrics).toBe(false);
+
+    const tx = await client.getTx(legacyTx.tx_id);
+    expect(tx.asset).toBe('ZKO');
+    expect(tx.swap_details?.pool_id).toBe('ZKO-USDC');
   });
 });

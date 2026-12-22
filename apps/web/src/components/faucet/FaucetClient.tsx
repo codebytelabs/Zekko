@@ -378,16 +378,16 @@ export function FaucetClient(): React.ReactElement {
 
   const formattedTreasury = chainInfo
     ? formatGroupedDecimal(
-        formatAssetAmount(chainInfo.faucet_treasury_zek, 'tZKO', 2)
+        formatAssetAmount(chainInfo.faucet_treasury_zek, 'ZKO', 2)
       )
     : null;
 
-  const dispensedTzko = receipt
-    ? formatGroupedDecimal(formatAssetAmount(receipt.response.amounts.tZKO, 'tZKO', 4))
+  const dispensedZko = receipt
+    ? formatGroupedDecimal(formatAssetAmount(receipt.response.amounts.ZKO, 'ZKO', 4))
     : '100';
-  const dispensedTusdc = receipt
+  const dispensedUsdc = receipt
     ? formatGroupedDecimal(
-        formatAssetAmount(receipt.response.amounts.tUSDC, 'tUSDC', 2)
+        formatAssetAmount(receipt.response.amounts.USDC, 'USDC', 2)
       )
     : '500';
 
@@ -436,7 +436,7 @@ export function FaucetClient(): React.ReactElement {
                 Request Testnet Drip
               </h2>
               <span className="rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs tabular-nums text-ink-secondary">
-                100 tZKO + 500 tUSDC
+                100 ZKO + 500 USDC
               </span>
             </div>
 
@@ -602,7 +602,7 @@ export function FaucetClient(): React.ReactElement {
                     ? 'Submitting Dual-Signed Drip...'
                     : cooldownRemainingSecs > 0
                       ? `Available in ${formatCooldownTimer(cooldownRemainingSecs)}`
-                      : 'Request 100 tZKO + 500 tUSDC'}
+                      : 'Request 100 ZKO + 500 USDC'}
                 </span>
               </button>
             </form>
@@ -708,18 +708,18 @@ export function FaucetClient(): React.ReactElement {
               <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-sm border border-hairline bg-void p-3.5">
                   <div className="font-mono text-xs text-ink-secondary">
-                    Receipt tZKO
+                    Receipt ZKO
                   </div>
                   <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                    {dispensedTzko} tZKO
+                    {dispensedZko} ZKO
                   </div>
                 </div>
                 <div className="rounded-sm border border-hairline bg-void p-3.5">
                   <div className="font-mono text-xs text-ink-secondary">
-                    Receipt tUSDC
+                    Receipt USDC
                   </div>
                   <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                    {dispensedTusdc} tUSDC
+                    {dispensedUsdc} USDC
                   </div>
                 </div>
               </div>
@@ -734,13 +734,13 @@ export function FaucetClient(): React.ReactElement {
                       <span className="text-ink-secondary">Current wallet total</span>
                       <span>
                         {formatGroupedDecimal(
-                          formatAssetAmount(receipt.refreshedBalances.tZKO, 'tZKO', 4)
+                          formatAssetAmount(receipt.refreshedBalances.ZKO, 'ZKO', 4)
                         )}{' '}
-                        tZKO ·{' '}
+                        ZKO ·{' '}
                         {formatGroupedDecimal(
-                          formatAssetAmount(receipt.refreshedBalances.tUSDC, 'tUSDC', 2)
+                          formatAssetAmount(receipt.refreshedBalances.USDC, 'USDC', 2)
                         )}{' '}
-                        tUSDC
+                        USDC
                       </span>
                     </div>
                   ) : (
@@ -880,10 +880,10 @@ export function FaucetClient(): React.ReactElement {
                 )}
                 <div className="rounded-sm border border-hairline bg-void p-4">
                   <div className="font-mono text-xs text-ink-secondary">
-                    Available tZKO Reserve
+                    Available ZKO Reserve
                   </div>
                   <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-ink-primary">
-                    {formattedTreasury ? `${formattedTreasury} tZKO` : '—'}
+                    {formattedTreasury ? `${formattedTreasury} ZKO` : '—'}
                   </div>
                 </div>
 
@@ -952,11 +952,11 @@ export function FaucetClient(): React.ReactElement {
                 <span>
                   Fixed allocation of{' '}
                   <span className="font-mono tabular-nums text-ink-primary">
-                    100 tZKO
+                    100 ZKO
                   </span>{' '}
                   (for fees, transfers, and pools) plus{' '}
                   <span className="font-mono tabular-nums text-ink-primary">
-                    500 tUSDC
+                    500 USDC
                   </span>{' '}
                   for AMM swaps.
                 </span>

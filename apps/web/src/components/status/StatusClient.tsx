@@ -48,10 +48,10 @@ const WS_TIMEOUT_MS = 6_000;
 const DEGRADED_RTT_MS = 1_500;
 const LOCALHOST_RPC_URL = 'http://127.0.0.1:26657';
 
-const GENESIS_FAUCET_TZKO_ZEK = 10_000_000n * ZEK_PER_ZKO;
-const GENESIS_FAUCET_TUSDC_UNITS = 50_000_000n * 1_000_000n;
-const FAUCET_DRIP_TZKO_ZEK = 100n * ZEK_PER_ZKO;
-const FAUCET_DRIP_TUSDC_UNITS = 500n * 1_000_000n;
+const GENESIS_FAUCET_ZKO_ZEK = 10_000_000n * ZEK_PER_ZKO;
+const GENESIS_FAUCET_USDC_UNITS = 50_000_000n * 1_000_000n;
+const FAUCET_DRIP_ZKO_ZEK = 100n * ZEK_PER_ZKO;
+const FAUCET_DRIP_USDC_UNITS = 500n * 1_000_000n;
 
 const GITHUB_REPO_URL = 'https://github.com/codebytelabs/Zekko';
 const GITHUB_REPO_BASE = 'https://github.com/codebytelabs/Zekko/blob/main';
@@ -323,9 +323,11 @@ async function runFullEndpointProbe(rawRpcUrl: string): Promise<EndpointSnapshot
           ...(res.data.max_supply_zek !== undefined
             ? { max_supply_zek: res.data.max_supply_zek }
             : {}),
-          ...(res.data.faucet_treasury_tzko !== undefined
-            ? { faucet_treasury_tzko: res.data.faucet_treasury_tzko }
-            : {}),
+          ...(res.data.faucet_treasury_zko !== undefined
+            ? { faucet_treasury_zko: res.data.faucet_treasury_zko }
+            : res.data.faucet_treasury_zek !== undefined
+              ? { faucet_treasury_zek: res.data.faucet_treasury_zek }
+              : {}),
           ...(res.data.pools !== undefined ? { pools: res.data.pools } : {}),
         };
         return {
@@ -699,19 +701,19 @@ export function StatusClient(): React.ReactElement {
   }, [livePqTxs, liveTotalTxs]);
 
   // Faucet treasury live reserves
-  const faucetTzkoRaw =
+  const treasuryZkoRaw =
+    metricsData?.faucet_treasury_zko ??
     infoData?.faucet_treasury_zek ??
-    metricsData?.faucet_treasury_tzko ??
-    snapshot?.faucetAccount?.balances.tZKO ??
+    snapshot?.faucetAccount?.balances.ZKO ??
     undefined;
-  const faucetTzkoBig = safeParseBigInt(faucetTzkoRaw);
-  const faucetTzkoDripsLeft =
-    faucetTzkoBig !== null ? faucetTzkoBig / FAUCET_DRIP_TZKO_ZEK : null;
+  const treasuryZkoBig = safeParseBigInt(treasuryZkoRaw);
+  const treasuryZkoDripsLeft =
+    treasuryZkoBig !== null ? treasuryZkoBig / FAUCET_DRIP_ZKO_ZEK : null;
 
-  const faucetTusdcRaw = snapshot?.faucetAccount?.balances.tUSDC;
-  const faucetTusdcBig = safeParseBigInt(faucetTusdcRaw);
-  const faucetTusdcDripsLeft =
-    faucetTusdcBig !== null ? faucetTusdcBig / FAUCET_DRIP_TUSDC_UNITS : null;
+  const treasuryUsdcRaw = snapshot?.faucetAccount?.balances.USDC;
+  const treasuryUsdcBig = safeParseBigInt(treasuryUsdcRaw);
+  const treasuryUsdcDripsLeft =
+    treasuryUsdcBig !== null ? treasuryUsdcBig / FAUCET_DRIP_USDC_UNITS : null;
 
   // Monetary supply issuance math (strict BigInt)
   const totalIssuedRaw = infoData?.total_issued_zek ?? metricsData?.total_issued_zek;
@@ -1045,60 +1047,60 @@ export function StatusClient(): React.ReactElement {
                 <h3 className="font-display text-base font-semibold text-ink-primary">
                   Faucet Treasury Runway
                 </h3>
-                <StatusBadge status={isNodeOnline ? (faucetTzkoBig !== null ? 'operational' : 'degraded') : overallStatus} />
+                <StatusBadge status={isNodeOnline ? (treasuryZkoBig !== null ? 'operational' : 'degraded') : overallStatus} />
               </div>
 
-              {/* tZKO reserve */}
+              {/* ZKO reserve */}
               <div className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs text-ink-secondary">tZKO Reserve</span>
+                  <span className="text-xs text-ink-secondary">ZKO Reserve</span>
                   <span className="font-mono text-xs text-ink-muted tabular-nums">
-                    {faucetTzkoDripsLeft !== null
-                      ? `~${formatInt(faucetTzkoDripsLeft)} drips left`
+                    {treasuryZkoDripsLeft !== null
+                      ? `~${formatInt(treasuryZkoDripsLeft)} drips left`
                       : '—'}
                   </span>
                 </div>
                 <p className="font-mono text-xl font-medium text-ink-primary tabular-nums">
-                  {faucetTzkoRaw ? formatAssetSafe(faucetTzkoRaw, 'tZKO', 2) : '—'}
+                  {treasuryZkoRaw ? formatAssetSafe(treasuryZkoRaw, 'ZKO', 2) : '—'}
                 </p>
                 <div className="h-2 w-full overflow-hidden rounded-xs bg-raised">
                   <div
                     className="h-full bg-brand-primary transition-colors"
                     style={{
-                      width: `${faucetTzkoBig !== null ? computeBarPercent(faucetTzkoBig, GENESIS_FAUCET_TZKO_ZEK) : 0}%`,
+                      width: `${treasuryZkoBig !== null ? computeBarPercent(treasuryZkoBig, GENESIS_FAUCET_ZKO_ZEK) : 0}%`,
                     }}
                   />
                 </div>
                 <p className="font-mono text-xs text-ink-muted tabular-nums">
-                  Genesis cap: 10,000,000 tZKO · Drip: 100 tZKO
+                  Genesis cap: 10,000,000 ZKO · Drip: 100 ZKO
                 </p>
               </div>
 
-              {/* tUSDC reserve */}
+              {/* USDC reserve */}
               <div className="space-y-1.5 border-t border-hairline pt-4">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs text-ink-secondary">tUSDC Reserve</span>
+                  <span className="text-xs text-ink-secondary">USDC Reserve</span>
                   <span className="font-mono text-xs text-ink-muted tabular-nums">
-                    {faucetTusdcDripsLeft !== null
-                      ? `~${formatInt(faucetTusdcDripsLeft)} drips left`
+                    {treasuryUsdcDripsLeft !== null
+                      ? `~${formatInt(treasuryUsdcDripsLeft)} drips left`
                       : isNodeOnline
                         ? 'Awaiting drip tx'
                         : '—'}
                   </span>
                 </div>
                 <p className="font-mono text-xl font-medium text-ink-primary tabular-nums">
-                  {faucetTusdcRaw ? formatAssetSafe(faucetTusdcRaw, 'tUSDC', 2) : '—'}
+                  {treasuryUsdcRaw ? formatAssetSafe(treasuryUsdcRaw, 'USDC', 2) : '—'}
                 </p>
                 <div className="h-2 w-full overflow-hidden rounded-xs bg-raised">
                   <div
                     className="h-full bg-brand-signal transition-colors"
                     style={{
-                      width: `${faucetTusdcBig !== null ? computeBarPercent(faucetTusdcBig, GENESIS_FAUCET_TUSDC_UNITS) : 0}%`,
+                      width: `${treasuryUsdcBig !== null ? computeBarPercent(treasuryUsdcBig, GENESIS_FAUCET_USDC_UNITS) : 0}%`,
                     }}
                   />
                 </div>
                 <p className="font-mono text-xs text-ink-muted tabular-nums">
-                  Genesis cap: 50,000,000 tUSDC · Drip: 500 tUSDC
+                  Genesis cap: 50,000,000 USDC · Drip: 500 USDC
                 </p>
               </div>
             </div>
@@ -1117,7 +1119,7 @@ export function StatusClient(): React.ReactElement {
                 </p>
               ) : isNodeOnline ? (
                 <p>
-                  Live tUSDC balance resolves from <span className="font-mono">/v1/address/:faucet</span> once a faucet transaction appears in recent <span className="font-mono">/v1/txs</span>.
+                  Live USDC balance resolves from <span className="font-mono">/v1/address/:faucet</span> once a faucet transaction appears in recent <span className="font-mono">/v1/txs</span>.
                 </p>
               ) : (
                 <p>RPC unavailable — treasury balances are not shown until a sample resolves.</p>
@@ -1185,7 +1187,7 @@ export function StatusClient(): React.ReactElement {
                         className="px-4 py-8 text-center font-mono text-xs text-ink-muted"
                       >
                         {snapshot?.pools.status === 'unreachable'
-                          ? 'Unreachable — connect to a live zekko-testnet-node to inspect tZKO-tUSDC and tZKO-tWBTC pool reserves.'
+                          ? 'Unreachable — connect to a live zekko-testnet-node to inspect ZKO-USDC and ZKO-WBTC pool reserves.'
                           : snapshot === null
                             ? 'Probing /v1/pools...'
                             : 'No AMM pools returned by node.'}
@@ -1241,10 +1243,10 @@ export function StatusClient(): React.ReactElement {
                   </p>
                   <p className="mt-1 font-mono text-lg font-medium text-ink-primary tabular-nums">
                     {issuedZekBig !== null
-                      ? formatAssetSafe(issuedZekBig.toString(), 'tZKO', 2)
+                      ? formatAssetSafe(issuedZekBig.toString(), 'ZKO', 2)
                       : '—'}{' '}
                     <span className="text-sm text-ink-secondary">
-                      / {formatInt(MAX_SUPPLY_ZKO)} tZKO
+                      / {formatInt(MAX_SUPPLY_ZKO)} ZKO
                     </span>
                   </p>
                 </div>
@@ -1256,7 +1258,7 @@ export function StatusClient(): React.ReactElement {
               <div
                 className="h-2.5 w-full overflow-hidden rounded-xs bg-raised"
                 role="progressbar"
-                aria-label="Raw testnet tZKO issuance counter percentage"
+                aria-label="Raw testnet ZKO issuance counter percentage"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Number(issuedBarPct.toFixed(4))}
@@ -1271,7 +1273,7 @@ export function StatusClient(): React.ReactElement {
                 <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
                   <p className="text-xs text-ink-muted">Genesis Block Reward</p>
                   <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
-                    {formatInt(GENESIS_REWARD_ZKO)} tZKO
+                    {formatInt(GENESIS_REWARD_ZKO)} ZKO
                   </p>
                 </div>
                 <div className="rounded-sm border border-hairline bg-void px-3.5 py-2.5">
@@ -1284,7 +1286,7 @@ export function StatusClient(): React.ReactElement {
                   <p className="text-xs text-ink-muted">Current Epoch / Reward</p>
                   <p className="mt-0.5 font-mono text-sm font-medium text-ink-primary tabular-nums">
                     {liveEpoch !== null && liveBlockRewardZek !== null
-                      ? `E${liveEpoch} · ${addGrouping(formatAssetAmount(liveBlockRewardZek, 18, 2))} tZKO`
+                      ? `E${liveEpoch} · ${addGrouping(formatAssetAmount(liveBlockRewardZek, 18, 2))} ZKO`
                       : '—'}
                   </p>
                 </div>

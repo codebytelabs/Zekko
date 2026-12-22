@@ -40,7 +40,7 @@ function makeConfirmedTx(txId: string, blockHeight: number | null = 42): TxRecor
     timestamp_unix: 1_700_000_000,
     from: 'zk1faucet0000000000000000000000000000000000000000000000000000',
     to: 'zk1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    asset: 'tZKO',
+    asset: 'ZKO',
     amount: '100000000000000000000',
     fee_zek: '1000000000000000',
     nonce: 0,
@@ -325,7 +325,7 @@ describe('Honest transaction confirmations (L03)', () => {
     expect(formatConfirmedTxAnnouncement({ blockHeight: 77 })).toBe(
       'Testnet transaction confirmed in block #77'
     );
-    expect(formatConfirmedTxAnnouncement({ blockHeight: 77 })).not.toMatch(/tZKO|balance/i);
+    expect(formatConfirmedTxAnnouncement({ blockHeight: 77 })).not.toMatch(/ZKO|balance/i);
   });
 
   it('deduplicates confirmation callbacks across duplicate WS and poll events', async () => {

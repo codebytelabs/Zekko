@@ -39,14 +39,14 @@ void test('formatBpsPercent and formatSlippagePercent use exact integer arithmet
 void test('quoteMatchesKey allows only matching live RPC quotes and rejects offline or mismatched records', () => {
   const key: SwapQuoteKey = {
     endpoint: normalizeRpcEndpoint('http://127.0.0.1:26657/'),
-    poolId: 'tZKO-tUSDC',
+    poolId: 'ZKO-USDC',
     side: 'sell',
     amountInRaw: '10',
   };
   const baseQuote = {
-    pool_id: 'tZKO-tUSDC',
-    token_in: 'tZKO',
-    token_out: 'tUSDC',
+    pool_id: 'ZKO-USDC',
+    token_in: 'ZKO',
+    token_out: 'USDC',
     amount_in: '10000000000000000000',
     amount_out: '49800000',
     fee_amount: '30000000000000000',
@@ -67,38 +67,38 @@ void test('quoteMatchesKey allows only matching live RPC quotes and rejects offl
     quote: baseQuote,
   };
 
-  assert.equal(quoteMatchesKey(liveRecord, key, 'tZKO', 10000000000000000000n), true);
-  assert.equal(quoteMatchesKey(offlineRecord, key, 'tZKO', 10000000000000000000n), false);
-  assert.equal(quoteMatchesKey(null, key, 'tZKO', 10000000000000000000n), false);
+  assert.equal(quoteMatchesKey(liveRecord, key, 'ZKO', 10000000000000000000n), true);
+  assert.equal(quoteMatchesKey(offlineRecord, key, 'ZKO', 10000000000000000000n), false);
+  assert.equal(quoteMatchesKey(null, key, 'ZKO', 10000000000000000000n), false);
   assert.equal(
     quoteMatchesKey(
       liveRecord,
       { ...key, endpoint: 'https://other.example' },
-      'tZKO',
+      'ZKO',
       10000000000000000000n
     ),
     false
   );
   assert.equal(
-    quoteMatchesKey(liveRecord, { ...key, poolId: 'tZKO-tWBTC' }, 'tZKO', 10000000000000000000n),
+    quoteMatchesKey(liveRecord, { ...key, poolId: 'ZKO-WBTC' }, 'ZKO', 10000000000000000000n),
     false
   );
   assert.equal(
-    quoteMatchesKey(liveRecord, { ...key, side: 'buy' }, 'tUSDC', 10000000000000000000n),
+    quoteMatchesKey(liveRecord, { ...key, side: 'buy' }, 'USDC', 10000000000000000000n),
     false
   );
   assert.equal(
-    quoteMatchesKey(liveRecord, { ...key, amountInRaw: '20' }, 'tZKO', 20000000000000000000n),
+    quoteMatchesKey(liveRecord, { ...key, amountInRaw: '20' }, 'ZKO', 20000000000000000000n),
     false
   );
-  assert.equal(quoteMatchesKey(liveRecord, key, 'tZKO', 0n), false);
+  assert.equal(quoteMatchesKey(liveRecord, key, 'ZKO', 0n), false);
 });
 
 void test('computeOfflineSwapQuote floors sub-bps impact to 0 and keeps BigInt minOut exact', () => {
   const pool = {
-    pool_id: 'tZKO-tUSDC',
-    token_a: 'tZKO',
-    token_b: 'tUSDC',
+    pool_id: 'ZKO-USDC',
+    token_a: 'ZKO',
+    token_b: 'USDC',
     reserve_a: '100000000000000000000000000',
     reserve_b: '500000000000000',
     fee_bps: 30,
@@ -106,7 +106,7 @@ void test('computeOfflineSwapQuote floors sub-bps impact to 0 and keeps BigInt m
     volume_a: '0',
     volume_b: '0',
   };
-  const res = computeOfflineSwapQuote(pool, 'tZKO', 1000000000000000000n);
+  const res = computeOfflineSwapQuote(pool, 'ZKO', 1000000000000000000n);
   assert.equal(res.error, null);
   assert.ok(res.quote);
   assert.equal(res.quote.price_impact_bps, 0);
@@ -114,10 +114,10 @@ void test('computeOfflineSwapQuote floors sub-bps impact to 0 and keeps BigInt m
   assert.equal(computeMinAmountOut(res.quote.amount_out, 100), (BigInt(res.quote.amount_out) * 9900n) / 10000n);
 });
 
-void test('SUPPORTED_POOLS defaults to tZKO/tUSDC and marks tZKO/tWBTC experimental', () => {
-  assert.equal(SUPPORTED_POOLS[0]?.poolId, 'tZKO-tUSDC');
+void test('SUPPORTED_POOLS defaults to ZKO/USDC and marks ZKO/WBTC experimental', () => {
+  assert.equal(SUPPORTED_POOLS[0]?.poolId, 'ZKO-USDC');
   assert.equal(SUPPORTED_POOLS[0]?.tier, 'default');
-  assert.equal(SUPPORTED_POOLS[1]?.poolId, 'tZKO-tWBTC');
+  assert.equal(SUPPORTED_POOLS[1]?.poolId, 'ZKO-WBTC');
   assert.equal(SUPPORTED_POOLS[1]?.tier, 'experimental');
   assert.equal(SUPPORTED_POOLS[1]?.assetNote, 'Test asset · not BTC-backed');
 });

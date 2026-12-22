@@ -6,9 +6,10 @@
 //! initial AMM liquidity pool reserves inside a single `redb` database file.
 
 use crate::tx::{
-    build_tx_record, compute_tx_id, verify_and_parse_transfer_tx, verify_post_quantum_envelope,
-    AssetId, SwapSummary, TxRecord, TxValidationError, CHAIN_ID, CHAIN_NAME, FAUCET_DOMAIN,
-    TUSDC_UNITS_PER_TOKEN, TWBTC_UNITS_PER_TOKEN,
+    build_tx_record, compute_tx_id, normalize_asset_symbol, normalize_pool_id, normalize_tx_record,
+    verify_and_parse_transfer_tx, verify_post_quantum_envelope, AssetId, SwapSummary, TxRecord,
+    TxValidationError, CHAIN_ID, CHAIN_NAME, FAUCET_DOMAIN, USDC_UNITS_PER_TOKEN,
+    WBTC_UNITS_PER_TOKEN,
 };
 use parking_lot::Mutex;
 use redb::{Database, ReadableTable, TableDefinition};
@@ -37,26 +38,26 @@ const POOLS_TABLE: TableDefinition<'static, &str, &[u8]> = TableDefinition::new(
 
 const META_KEY: &str = "chain_meta";
 
-/// Genesis Faucet Treasury allocation: `10,000,000 tZKO`.
-pub const GENESIS_FAUCET_TZKO: u128 = 10_000_000 * ZEK_PER_ZKO;
+/// Genesis Faucet Treasury allocation: `10,000,000 ZKO`.
+pub const GENESIS_FAUCET_ZKO: u128 = 10_000_000 * ZEK_PER_ZKO;
 
-/// Genesis Faucet Treasury allocation: `50,000,000 tUSDC`.
-pub const GENESIS_FAUCET_TUSDC: u128 = 50_000_000 * TUSDC_UNITS_PER_TOKEN;
+/// Genesis Faucet Treasury allocation: `50,000,000 USDC`.
+pub const GENESIS_FAUCET_USDC: u128 = 50_000_000 * USDC_UNITS_PER_TOKEN;
 
-/// Genesis Faucet Treasury allocation: `1,000 tWBTC`.
-pub const GENESIS_FAUCET_TWBTC: u128 = 1_000 * TWBTC_UNITS_PER_TOKEN;
+/// Genesis Faucet Treasury allocation: `1,000 WBTC`.
+pub const GENESIS_FAUCET_WBTC: u128 = 1_000 * WBTC_UNITS_PER_TOKEN;
 
-/// Genesis AMM `tZKO-tUSDC` pool initial `tZKO` reserve (`500,000 tZKO`).
-pub const GENESIS_POOL_USDC_TZKO: u128 = 500_000 * ZEK_PER_ZKO;
+/// Genesis AMM `ZKO-USDC` pool initial `ZKO` reserve (`500,000 ZKO`).
+pub const GENESIS_POOL_USDC_ZKO: u128 = 500_000 * ZEK_PER_ZKO;
 
-/// Genesis AMM `tZKO-tUSDC` pool initial `tUSDC` reserve (`100,000 tUSDC`).
-pub const GENESIS_POOL_USDC_TUSDC: u128 = 100_000 * TUSDC_UNITS_PER_TOKEN;
+/// Genesis AMM `ZKO-USDC` pool initial `USDC` reserve (`100,000 USDC`).
+pub const GENESIS_POOL_USDC_USDC: u128 = 100_000 * USDC_UNITS_PER_TOKEN;
 
-/// Genesis AMM `tZKO-tWBTC` pool initial `tZKO` reserve (`500,000 tZKO`).
-pub const GENESIS_POOL_WBTC_TZKO: u128 = 500_000 * ZEK_PER_ZKO;
+/// Genesis AMM `ZKO-WBTC` pool initial `ZKO` reserve (`500,000 ZKO`).
+pub const GENESIS_POOL_WBTC_ZKO: u128 = 500_000 * ZEK_PER_ZKO;
 
-/// Genesis AMM `tZKO-tWBTC` pool initial `tWBTC` reserve (`1.0 tWBTC`).
-pub const GENESIS_POOL_WBTC_TWBTC: u128 = TWBTC_UNITS_PER_TOKEN;
+/// Genesis AMM `ZKO-WBTC` pool initial `WBTC` reserve (`1.0 WBTC`).
+pub const GENESIS_POOL_WBTC_WBTC: u128 = WBTC_UNITS_PER_TOKEN;
 
 /// Environment variable overriding the idle heartbeat block interval in seconds.
 pub const ENV_HEARTBEAT_SECS: &str = "ZEKKO_HEARTBEAT_SECS";
@@ -158,12 +159,15 @@ pub struct ChainMeta {
 pub struct AccountState {
     /// Monotonic account nonce (incremented by 1 on each confirmed user transaction).
     pub nonce: u64,
-    /// Balance of `tZKO` in `zek` (`10^-18 tZKO`) as decimal string.
-    pub tzko: String,
-    /// Balance of `tUSDC` in base units (`10^-6 tUSDC`) as decimal string.
-    pub tusdc: String,
-    /// Balance of `tWBTC` in base units (`10^-8 tWBTC`) as decimal string.
-    pub twbtc: String,
+    /// Balance of `ZKO` in `zek` (`10^-18 ZKO`) as decimal string.
+    #[serde(alias = "tzko")]
+    pub zko: String,
+    /// Balance of `USDC` in base units (`10^-6 USDC`) as decimal string.
+    #[serde(alias = "tusdc")]
+    pub usdc: String,
+    /// Balance of `WBTC` in base units (`10^-8 WBTC`) as decimal string.
+    #[serde(alias = "twbtc")]
+    pub wbtc: String,
     /// Chronological list of transaction IDs involving this address.
     pub tx_ids: Vec<String>,
 }
@@ -171,9 +175,9 @@ pub struct AccountState {
 impl AccountState {
     fn get_asset(&self, asset: AssetId) -> u128 {
         let s = match asset {
-            AssetId::TZko => &self.tzko,
-            AssetId::TUsdc => &self.tusdc,
-            AssetId::TWbtc => &self.twbtc,
+            AssetId::Zko => &self.zko,
+            AssetId::Usdc => &self.usdc,
+            AssetId::Wbtc => &self.wbtc,
         };
         s.parse::<u128>().unwrap_or(0)
     }
@@ -181,9 +185,9 @@ impl AccountState {
     fn set_asset(&mut self, asset: AssetId, val: u128) {
         let s = val.to_string();
         match asset {
-            AssetId::TZko => self.tzko = s,
-            AssetId::TUsdc => self.tusdc = s,
-            AssetId::TWbtc => self.twbtc = s,
+            AssetId::Zko => self.zko = s,
+            AssetId::Usdc => self.usdc = s,
+            AssetId::Wbtc => self.wbtc = s,
         }
     }
 }
@@ -191,11 +195,11 @@ impl AccountState {
 /// Persisted constant-product AMM liquidity pool state (`x * y = k`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AmmPoolState {
-    /// Canonical pool identifier (e.g. `"tZKO-tUSDC"`).
+    /// Canonical pool identifier (e.g. `"ZKO-USDC"`).
     pub pool_id: String,
-    /// Base token symbol (`"tZKO"`).
+    /// Base token symbol (`"ZKO"`).
     pub token_a: String,
-    /// Quote token symbol (`"tUSDC"` or `"tWBTC"`).
+    /// Quote token symbol (`"USDC"` or `"WBTC"`).
     pub token_b: String,
     /// Reserve of `token_a` in base units (decimal string).
     pub reserve_a: String,
@@ -272,22 +276,22 @@ pub struct ChainInfo {
     pub avg_block_time_ms: u64,
     /// Number of pending transactions in the mempool.
     pub mempool_depth: usize,
-    /// Remaining `tZKO` in the Faucet Treasury (in `zek`, decimal string).
+    /// Remaining `ZKO` in the Faucet Treasury (in `zek`, decimal string).
     pub faucet_treasury_zek: String,
 }
 
 /// Per-asset account balance map returned in [`AddressSummary`].
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AddressBalances {
-    /// `tZKO` balance in `zek` (`10^-18 tZKO`, decimal string).
-    #[serde(rename = "tZKO")]
-    pub tzko: String,
-    /// `tUSDC` balance in base units (`10^-6 tUSDC`, decimal string).
-    #[serde(rename = "tUSDC")]
-    pub tusdc: String,
-    /// `tWBTC` balance in base units (`10^-8 tWBTC`, decimal string).
-    #[serde(rename = "tWBTC")]
-    pub twbtc: String,
+    /// `ZKO` balance in `zek` (`10^-18 ZKO`, decimal string).
+    #[serde(rename = "ZKO", alias = "tZKO")]
+    pub zko: String,
+    /// `USDC` balance in base units (`10^-6 USDC`, decimal string).
+    #[serde(rename = "USDC", alias = "tUSDC")]
+    pub usdc: String,
+    /// `WBTC` balance in base units (`10^-8 WBTC`, decimal string).
+    #[serde(rename = "WBTC", alias = "tWBTC")]
+    pub wbtc: String,
 }
 
 /// Account portfolio and transaction history returned by `GET /v1/address/:addr`.
@@ -365,16 +369,16 @@ pub enum PendingAction {
     Faucet {
         /// Recipient address string.
         to: String,
-        /// `tZKO` amount in `zek`.
-        tzko_amount: u128,
-        /// `tUSDC` amount in base units.
-        tusdc_amount: u128,
+        /// `ZKO` amount in `zek`.
+        zko_amount: u128,
+        /// `USDC` amount in base units.
+        usdc_amount: u128,
     },
     /// Client-signed AMM swap against an on-chain constant-product pool.
     Swap {
         /// Trader address string.
         trader: String,
-        /// Pool identifier (e.g. `"tZKO-tUSDC"`).
+        /// Pool identifier (e.g. `"ZKO-USDC"`).
         pool_id: String,
         /// Input asset.
         token_in: AssetId,
@@ -548,44 +552,44 @@ impl NodeState {
 
             let faucet_account = AccountState {
                 nonce: 0,
-                tzko: GENESIS_FAUCET_TZKO.to_string(),
-                tusdc: GENESIS_FAUCET_TUSDC.to_string(),
-                twbtc: GENESIS_FAUCET_TWBTC.to_string(),
+                zko: GENESIS_FAUCET_ZKO.to_string(),
+                usdc: GENESIS_FAUCET_USDC.to_string(),
+                wbtc: GENESIS_FAUCET_WBTC.to_string(),
                 tx_ids: Vec::new(),
             };
 
-            let pool_tzko_total = GENESIS_POOL_USDC_TZKO
-                .checked_add(GENESIS_POOL_WBTC_TZKO)
+            let pool_zko_total = GENESIS_POOL_USDC_ZKO
+                .checked_add(GENESIS_POOL_WBTC_ZKO)
                 .unwrap_or(0);
-            let protocol_tzko = GENESIS_REWARD_ZEK
-                .saturating_sub(GENESIS_FAUCET_TZKO)
-                .saturating_sub(pool_tzko_total);
+            let protocol_zko = GENESIS_REWARD_ZEK
+                .saturating_sub(GENESIS_FAUCET_ZKO)
+                .saturating_sub(pool_zko_total);
 
             let protocol_account = AccountState {
                 nonce: 0,
-                tzko: protocol_tzko.to_string(),
-                tusdc: "0".to_owned(),
-                twbtc: "0".to_owned(),
+                zko: protocol_zko.to_string(),
+                usdc: "0".to_owned(),
+                wbtc: "0".to_owned(),
                 tx_ids: Vec::new(),
             };
 
             let pool_usdc = AmmPoolState {
-                pool_id: "tZKO-tUSDC".to_owned(),
-                token_a: "tZKO".to_owned(),
-                token_b: "tUSDC".to_owned(),
-                reserve_a: GENESIS_POOL_USDC_TZKO.to_string(),
-                reserve_b: GENESIS_POOL_USDC_TUSDC.to_string(),
+                pool_id: "ZKO-USDC".to_owned(),
+                token_a: "ZKO".to_owned(),
+                token_b: "USDC".to_owned(),
+                reserve_a: GENESIS_POOL_USDC_ZKO.to_string(),
+                reserve_b: GENESIS_POOL_USDC_USDC.to_string(),
                 fee_bps: AMM_FEE_BPS,
                 volume_a: "0".to_owned(),
                 swap_count: 0,
             };
 
             let pool_wbtc = AmmPoolState {
-                pool_id: "tZKO-tWBTC".to_owned(),
-                token_a: "tZKO".to_owned(),
-                token_b: "tWBTC".to_owned(),
-                reserve_a: GENESIS_POOL_WBTC_TZKO.to_string(),
-                reserve_b: GENESIS_POOL_WBTC_TWBTC.to_string(),
+                pool_id: "ZKO-WBTC".to_owned(),
+                token_a: "ZKO".to_owned(),
+                token_b: "WBTC".to_owned(),
+                reserve_a: GENESIS_POOL_WBTC_ZKO.to_string(),
+                reserve_b: GENESIS_POOL_WBTC_WBTC.to_string(),
                 fee_bps: AMM_FEE_BPS,
                 volume_a: "0".to_owned(),
                 swap_count: 0,
@@ -648,6 +652,8 @@ impl NodeState {
                 put_bincode(&mut pools_tbl, pool_usdc.pool_id.as_str(), &pool_usdc)?;
                 put_bincode(&mut pools_tbl, pool_wbtc.pool_id.as_str(), &pool_wbtc)?;
             }
+        } else {
+            migrate_legacy_pools(&write_txn)?;
         }
 
         write_txn
@@ -695,7 +701,7 @@ impl NodeState {
             pq_verified_txs: meta.pq_verified_txs,
             avg_block_time_ms: meta.avg_block_time_ms,
             mempool_depth: guard.mempool.len(),
-            faucet_treasury_zek: faucet_acct.tzko,
+            faucet_treasury_zek: faucet_acct.zko,
         })
     }
 
@@ -769,7 +775,7 @@ impl NodeState {
                 .get(tx_id.as_str())
                 .map_err(|e| NodeError::Storage(format!("read tx {tx_id}: {e}")))?
             {
-                txs.push(decode_bincode(tx_raw.value())?);
+                txs.push(normalize_tx_record(decode_bincode(tx_raw.value())?));
             }
         }
 
@@ -808,7 +814,7 @@ impl NodeState {
                         .get(tx_id)
                         .map_err(|e| NodeError::Storage(format!("read tx {tx_id}: {e}")))?
                     {
-                        txs.push(decode_bincode(tx_raw.value())?);
+                        txs.push(normalize_tx_record(decode_bincode(tx_raw.value())?));
                     }
                 }
                 if seq == 0 {
@@ -843,7 +849,7 @@ impl NodeState {
             .get(normalized.as_str())
             .map_err(|e| NodeError::Storage(format!("read tx {normalized}: {e}")))?
             .ok_or_else(|| NodeError::NotFound(format!("tx {normalized}")))?;
-        decode_bincode(raw.value())
+        Ok(normalize_tx_record(decode_bincode(raw.value())?))
     }
 
     /// Return balances, nonce, and transaction history for a Bech32m `zk1...` address.
@@ -868,7 +874,7 @@ impl NodeState {
                 .get(tx_id.as_str())
                 .map_err(|e| NodeError::Storage(format!("read tx {tx_id}: {e}")))?
             {
-                txs.push(decode_bincode(raw.value())?);
+                txs.push(normalize_tx_record(decode_bincode(raw.value())?));
             }
         }
 
@@ -889,9 +895,9 @@ impl NodeState {
             address: canonical,
             nonce: acct.nonce,
             balances: AddressBalances {
-                tzko: acct.tzko,
-                tusdc: acct.tusdc,
-                twbtc: acct.twbtc,
+                zko: acct.zko,
+                usdc: acct.usdc,
+                wbtc: acct.wbtc,
             },
             tx_count: acct.tx_ids.len(),
             txs,
@@ -922,7 +928,9 @@ impl NodeState {
     }
 
     /// Return a single persisted AMM pool by `pool_id` (hook consumed by `T03`).
+    /// Accepts legacy `t`-prefixed pool IDs (`"tZKO-tUSDC"`, `"tZKO-tWBTC"`).
     pub fn get_pool(&self, pool_id: &str) -> Result<AmmPoolState, NodeError> {
+        let canonical = normalize_pool_id(pool_id);
         let guard = self.inner.lock();
         let read_txn = guard
             .db
@@ -932,9 +940,9 @@ impl NodeState {
             .open_table(POOLS_TABLE)
             .map_err(|e| NodeError::Storage(format!("open pools read: {e}")))?;
         let raw = pools_tbl
-            .get(pool_id)
-            .map_err(|e| NodeError::Storage(format!("read pool {pool_id}: {e}")))?
-            .ok_or_else(|| NodeError::NotFound(format!("pool {pool_id}")))?;
+            .get(canonical)
+            .map_err(|e| NodeError::Storage(format!("read pool {canonical}: {e}")))?
+            .ok_or_else(|| NodeError::NotFound(format!("pool {canonical}")))?;
         decode_bincode(raw.value())
     }
 
@@ -976,32 +984,32 @@ impl NodeState {
                     });
                 }
 
-                let (avail_tzko, avail_asset) = available_balances(
+                let (avail_zko, avail_asset) = available_balances(
                     &acct,
                     &guard.mempool,
                     &verified.from_bech32,
                     verified.asset,
                 );
 
-                if verified.asset == AssetId::TZko {
-                    let total_tzko_needed = verified
+                if verified.asset == AssetId::Zko {
+                    let total_zko_needed = verified
                         .amount
                         .checked_add(verified.fee_zek)
                         .ok_or(NodeError::BadRequest("amount + fee overflow".to_owned()))?;
-                    if avail_tzko < total_tzko_needed {
+                    if avail_zko < total_zko_needed {
                         return Err(NodeError::InsufficientBalance {
                             address: verified.from_bech32,
-                            asset: "tZKO",
-                            available: avail_tzko,
-                            required: total_tzko_needed,
+                            asset: "ZKO",
+                            available: avail_zko,
+                            required: total_zko_needed,
                         });
                     }
                 } else {
-                    if avail_tzko < verified.fee_zek {
+                    if avail_zko < verified.fee_zek {
                         return Err(NodeError::InsufficientBalance {
                             address: verified.from_bech32,
-                            asset: "tZKO",
-                            available: avail_tzko,
+                            asset: "ZKO",
+                            available: avail_zko,
                             required: verified.fee_zek,
                         });
                     }
@@ -1057,8 +1065,8 @@ impl NodeState {
     pub fn submit_faucet_drip(
         &self,
         to_addr: Address,
-        tzko_amount: u128,
-        tusdc_amount: u128,
+        zko_amount: u128,
+        usdc_amount: u128,
         attestation_envelope: HybridEnvelope,
     ) -> Result<TxRecord, NodeError> {
         let _signer = verify_post_quantum_envelope(&attestation_envelope, FAUCET_DOMAIN)?;
@@ -1078,22 +1086,22 @@ impl NodeState {
                     .begin_read()
                     .map_err(|e| NodeError::Storage(format!("begin read: {e}")))?;
                 let treasury = read_account_or_default(&read_txn, &from_bech32)?;
-                let (avail_tzko, avail_tusdc) =
-                    available_balances(&treasury, &guard.mempool, &from_bech32, AssetId::TUsdc);
-                if avail_tzko < tzko_amount {
+                let (avail_zko, avail_usdc) =
+                    available_balances(&treasury, &guard.mempool, &from_bech32, AssetId::Usdc);
+                if avail_zko < zko_amount {
                     return Err(NodeError::InsufficientBalance {
                         address: from_bech32,
-                        asset: "tZKO",
-                        available: avail_tzko,
-                        required: tzko_amount,
+                        asset: "ZKO",
+                        available: avail_zko,
+                        required: zko_amount,
                     });
                 }
-                if avail_tusdc < tusdc_amount {
+                if avail_usdc < usdc_amount {
                     return Err(NodeError::InsufficientBalance {
                         address: from_bech32,
-                        asset: "tUSDC",
-                        available: avail_tusdc,
-                        required: tusdc_amount,
+                        asset: "USDC",
+                        available: avail_usdc,
+                        required: usdc_amount,
                     });
                 }
             }
@@ -1106,8 +1114,8 @@ impl NodeState {
                 ts,
                 from_bech32,
                 to_bech32.clone(),
-                AssetId::TZko,
-                tzko_amount,
+                AssetId::Zko,
+                zko_amount,
                 0,
                 0,
                 attestation_envelope,
@@ -1118,8 +1126,8 @@ impl NodeState {
                 record: record.clone(),
                 action: PendingAction::Faucet {
                     to: to_bech32,
-                    tzko_amount,
-                    tusdc_amount,
+                    zko_amount,
+                    usdc_amount,
                 },
             });
             record
@@ -1170,26 +1178,26 @@ impl NodeState {
                     });
                 }
 
-                let (avail_tzko, avail_in) =
+                let (avail_zko, avail_in) =
                     available_balances(&acct, &guard.mempool, &trader_bech32, token_in);
-                if token_in == AssetId::TZko {
+                if token_in == AssetId::Zko {
                     let needed = amount_in
                         .checked_add(fee_zek)
                         .ok_or(NodeError::BadRequest("amount_in + fee overflow".to_owned()))?;
-                    if avail_tzko < needed {
+                    if avail_zko < needed {
                         return Err(NodeError::InsufficientBalance {
                             address: trader_bech32,
-                            asset: "tZKO",
-                            available: avail_tzko,
+                            asset: "ZKO",
+                            available: avail_zko,
                             required: needed,
                         });
                     }
                 } else {
-                    if avail_tzko < fee_zek {
+                    if avail_zko < fee_zek {
                         return Err(NodeError::InsufficientBalance {
                             address: trader_bech32,
-                            asset: "tZKO",
-                            available: avail_tzko,
+                            asset: "ZKO",
+                            available: avail_zko,
                             required: fee_zek,
                         });
                     }
@@ -1320,16 +1328,16 @@ impl NodeState {
                     }
                     PendingAction::Faucet {
                         to,
-                        tzko_amount,
-                        tusdc_amount,
+                        zko_amount,
+                        usdc_amount,
                     } => {
                         let ok = apply_faucet_action(
                             &write_txn,
                             &mut accounts_cache,
                             &faucet_addr,
                             &to,
-                            tzko_amount,
-                            tusdc_amount,
+                            zko_amount,
+                            usdc_amount,
                             &rec.tx_id,
                         )?;
                         if !ok {
@@ -1386,8 +1394,8 @@ impl NodeState {
             if block_reward > 0 {
                 let mut proto =
                     load_account_cached(&write_txn, &mut accounts_cache, &protocol_addr)?;
-                let bal = proto.get_asset(AssetId::TZko).saturating_add(block_reward);
-                proto.set_asset(AssetId::TZko, bal);
+                let bal = proto.get_asset(AssetId::Zko).saturating_add(block_reward);
+                proto.set_asset(AssetId::Zko, bal);
                 accounts_cache.insert(protocol_addr.clone(), proto);
             }
 
@@ -1608,9 +1616,9 @@ fn read_account_or_default(
         Some(raw) => decode_bincode(raw.value()),
         None => Ok(AccountState {
             nonce: 0,
-            tzko: "0".to_owned(),
-            tusdc: "0".to_owned(),
-            twbtc: "0".to_owned(),
+            zko: "0".to_owned(),
+            usdc: "0".to_owned(),
+            wbtc: "0".to_owned(),
             tx_ids: Vec::new(),
         }),
     }
@@ -1634,9 +1642,9 @@ fn load_account_cached(
         Some(raw) => decode_bincode(raw.value())?,
         None => AccountState {
             nonce: 0,
-            tzko: "0".to_owned(),
-            tusdc: "0".to_owned(),
-            twbtc: "0".to_owned(),
+            zko: "0".to_owned(),
+            usdc: "0".to_owned(),
+            wbtc: "0".to_owned(),
             tx_ids: Vec::new(),
         },
     };
@@ -1644,24 +1652,76 @@ fn load_account_cached(
     Ok(acct)
 }
 
+/// Idempotent startup migration rewriting legacy `t`-prefixed pool IDs and token
+/// symbols (`tZKO-tUSDC` -> `ZKO-USDC`, `tZKO-tWBTC` -> `ZKO-WBTC`) in `POOLS_TABLE`.
+fn migrate_legacy_pools(write_txn: &redb::WriteTransaction) -> Result<(), NodeError> {
+    let mut pools_tbl = write_txn
+        .open_table(POOLS_TABLE)
+        .map_err(|e| NodeError::Storage(format!("open pools migrate: {e}")))?;
+
+    let mut rewrites: Vec<(String, String, AmmPoolState)> = Vec::new();
+    let iter = pools_tbl
+        .iter()
+        .map_err(|e| NodeError::Storage(format!("iter pools migrate: {e}")))?;
+    for item in iter {
+        let (key, val) = item.map_err(|e| NodeError::Storage(format!("pool migrate item: {e}")))?;
+        let old_key = key.value().to_owned();
+        let mut pool: AmmPoolState = decode_bincode(val.value())?;
+        let new_key = normalize_pool_id(&old_key).to_owned();
+        let new_pool_id = normalize_pool_id(&pool.pool_id).to_owned();
+        let new_token_a = normalize_asset_symbol(&pool.token_a).to_owned();
+        let new_token_b = normalize_asset_symbol(&pool.token_b).to_owned();
+        if new_key != old_key
+            || new_pool_id != pool.pool_id
+            || new_token_a != pool.token_a
+            || new_token_b != pool.token_b
+        {
+            pool.pool_id = new_pool_id;
+            pool.token_a = new_token_a;
+            pool.token_b = new_token_b;
+            rewrites.push((old_key, new_key, pool));
+        }
+    }
+
+    for (old_key, new_key, pool) in rewrites {
+        if new_key != old_key {
+            let already_exists = pools_tbl
+                .get(new_key.as_str())
+                .map_err(|e| NodeError::Storage(format!("check migrated pool {new_key}: {e}")))?
+                .is_some();
+            if !already_exists {
+                put_bincode(&mut pools_tbl, new_key.as_str(), &pool)?;
+            }
+            pools_tbl
+                .remove(old_key.as_str())
+                .map_err(|e| NodeError::Storage(format!("remove legacy pool {old_key}: {e}")))?;
+        } else {
+            put_bincode(&mut pools_tbl, new_key.as_str(), &pool)?;
+        }
+    }
+
+    Ok(())
+}
+
 fn load_pool_cached(
     write_txn: &redb::WriteTransaction,
     cache: &mut HashMap<String, AmmPoolState>,
     pool_id: &str,
 ) -> Result<Option<AmmPoolState>, NodeError> {
-    if let Some(existing) = cache.get(pool_id) {
+    let canonical = normalize_pool_id(pool_id);
+    if let Some(existing) = cache.get(canonical) {
         return Ok(Some(existing.clone()));
     }
     let tbl = write_txn
         .open_table(POOLS_TABLE)
         .map_err(|e| NodeError::Storage(format!("open pools in write txn: {e}")))?;
     let res = match tbl
-        .get(pool_id)
-        .map_err(|e| NodeError::Storage(format!("read pool {pool_id}: {e}")))?
+        .get(canonical)
+        .map_err(|e| NodeError::Storage(format!("read pool {canonical}: {e}")))?
     {
         Some(raw) => {
             let pool: AmmPoolState = decode_bincode(raw.value())?;
-            cache.insert(pool_id.to_owned(), pool.clone());
+            cache.insert(canonical.to_owned(), pool.clone());
             Ok(Some(pool))
         }
         None => Ok(None),
@@ -1687,7 +1747,7 @@ fn available_balances(
     addr: &str,
     asset: AssetId,
 ) -> (u128, u128) {
-    let mut tzko_avail = acct.get_asset(AssetId::TZko);
+    let mut zko_avail = acct.get_asset(AssetId::Zko);
     let mut asset_avail = acct.get_asset(asset);
 
     for entry in mempool {
@@ -1699,22 +1759,22 @@ fn available_balances(
                 fee_zek,
                 ..
             } if from == addr => {
-                tzko_avail = tzko_avail.saturating_sub(*fee_zek);
-                if *tx_asset == AssetId::TZko {
-                    tzko_avail = tzko_avail.saturating_sub(*amount);
+                zko_avail = zko_avail.saturating_sub(*fee_zek);
+                if *tx_asset == AssetId::Zko {
+                    zko_avail = zko_avail.saturating_sub(*amount);
                 }
                 if *tx_asset == asset {
                     asset_avail = asset_avail.saturating_sub(*amount);
                 }
             }
             PendingAction::Faucet {
-                tzko_amount,
-                tusdc_amount,
+                zko_amount,
+                usdc_amount,
                 ..
             } if addr == faucet_treasury_address().to_bech32m() => {
-                tzko_avail = tzko_avail.saturating_sub(*tzko_amount);
-                if asset == AssetId::TUsdc {
-                    asset_avail = asset_avail.saturating_sub(*tusdc_amount);
+                zko_avail = zko_avail.saturating_sub(*zko_amount);
+                if asset == AssetId::Usdc {
+                    asset_avail = asset_avail.saturating_sub(*usdc_amount);
                 }
             }
             PendingAction::Swap {
@@ -1724,9 +1784,9 @@ fn available_balances(
                 fee_zek,
                 ..
             } if trader == addr => {
-                tzko_avail = tzko_avail.saturating_sub(*fee_zek);
-                if *token_in == AssetId::TZko {
-                    tzko_avail = tzko_avail.saturating_sub(*amount_in);
+                zko_avail = zko_avail.saturating_sub(*fee_zek);
+                if *token_in == AssetId::Zko {
+                    zko_avail = zko_avail.saturating_sub(*amount_in);
                 }
                 if *token_in == asset {
                     asset_avail = asset_avail.saturating_sub(*amount_in);
@@ -1736,7 +1796,7 @@ fn available_balances(
         }
     }
 
-    (tzko_avail, asset_avail)
+    (zko_avail, asset_avail)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1752,21 +1812,21 @@ fn apply_transfer_action(
     tx_id: &str,
 ) -> Result<bool, NodeError> {
     let mut from_acct = load_account_cached(write_txn, accounts, from)?;
-    let tzko_bal = from_acct.get_asset(AssetId::TZko);
-    if asset == AssetId::TZko {
+    let zko_bal = from_acct.get_asset(AssetId::Zko);
+    if asset == AssetId::Zko {
         let Some(total) = amount.checked_add(fee_zek) else {
             return Ok(false);
         };
-        if tzko_bal < total {
+        if zko_bal < total {
             return Ok(false);
         }
-        from_acct.set_asset(AssetId::TZko, tzko_bal - total);
+        from_acct.set_asset(AssetId::Zko, zko_bal - total);
     } else {
         let asset_bal = from_acct.get_asset(asset);
-        if tzko_bal < fee_zek || asset_bal < amount {
+        if zko_bal < fee_zek || asset_bal < amount {
             return Ok(false);
         }
-        from_acct.set_asset(AssetId::TZko, tzko_bal - fee_zek);
+        from_acct.set_asset(AssetId::Zko, zko_bal - fee_zek);
         from_acct.set_asset(asset, asset_bal - amount);
     }
     from_acct.nonce = from_acct.nonce.saturating_add(1);
@@ -1783,8 +1843,8 @@ fn apply_transfer_action(
 
     if fee_zek > 0 {
         let mut proto = load_account_cached(write_txn, accounts, protocol_addr)?;
-        let proto_new = proto.get_asset(AssetId::TZko).saturating_add(fee_zek);
-        proto.set_asset(AssetId::TZko, proto_new);
+        let proto_new = proto.get_asset(AssetId::Zko).saturating_add(fee_zek);
+        proto.set_asset(AssetId::Zko, proto_new);
         accounts.insert(protocol_addr.to_owned(), proto);
     }
 
@@ -1796,31 +1856,29 @@ fn apply_faucet_action(
     accounts: &mut HashMap<String, AccountState>,
     faucet_addr: &str,
     to: &str,
-    tzko_amount: u128,
-    tusdc_amount: u128,
+    zko_amount: u128,
+    usdc_amount: u128,
     tx_id: &str,
 ) -> Result<bool, NodeError> {
     let mut faucet = load_account_cached(write_txn, accounts, faucet_addr)?;
-    let f_tzko = faucet.get_asset(AssetId::TZko);
-    let f_tusdc = faucet.get_asset(AssetId::TUsdc);
-    if f_tzko < tzko_amount || f_tusdc < tusdc_amount {
+    let f_zko = faucet.get_asset(AssetId::Zko);
+    let f_usdc = faucet.get_asset(AssetId::Usdc);
+    if f_zko < zko_amount || f_usdc < usdc_amount {
         return Ok(false);
     }
-    faucet.set_asset(AssetId::TZko, f_tzko - tzko_amount);
-    faucet.set_asset(AssetId::TUsdc, f_tusdc - tusdc_amount);
+    faucet.set_asset(AssetId::Zko, f_zko - zko_amount);
+    faucet.set_asset(AssetId::Usdc, f_usdc - usdc_amount);
     faucet.tx_ids.push(tx_id.to_owned());
     accounts.insert(faucet_addr.to_owned(), faucet);
 
     let mut to_acct = load_account_cached(write_txn, accounts, to)?;
     to_acct.set_asset(
-        AssetId::TZko,
-        to_acct.get_asset(AssetId::TZko).saturating_add(tzko_amount),
+        AssetId::Zko,
+        to_acct.get_asset(AssetId::Zko).saturating_add(zko_amount),
     );
     to_acct.set_asset(
-        AssetId::TUsdc,
-        to_acct
-            .get_asset(AssetId::TUsdc)
-            .saturating_add(tusdc_amount),
+        AssetId::Usdc,
+        to_acct.get_asset(AssetId::Usdc).saturating_add(usdc_amount),
     );
     to_acct.tx_ids.push(tx_id.to_owned());
     accounts.insert(to.to_owned(), to_acct);
@@ -1890,21 +1948,21 @@ fn apply_swap_action(
     }
 
     let mut acct = load_account_cached(write_txn, accounts, trader)?;
-    let tzko_bal = acct.get_asset(AssetId::TZko);
-    if token_in == AssetId::TZko {
+    let zko_bal = acct.get_asset(AssetId::Zko);
+    if token_in == AssetId::Zko {
         let Some(total) = amount_in.checked_add(fee_zek) else {
             return Ok(None);
         };
-        if tzko_bal < total {
+        if zko_bal < total {
             return Ok(None);
         }
-        acct.set_asset(AssetId::TZko, tzko_bal - total);
+        acct.set_asset(AssetId::Zko, zko_bal - total);
     } else {
         let in_bal = acct.get_asset(token_in);
-        if tzko_bal < fee_zek || in_bal < amount_in {
+        if zko_bal < fee_zek || in_bal < amount_in {
             return Ok(None);
         }
-        acct.set_asset(AssetId::TZko, tzko_bal - fee_zek);
+        acct.set_asset(AssetId::Zko, zko_bal - fee_zek);
         acct.set_asset(token_in, in_bal - amount_in);
     }
 
@@ -1935,8 +1993,8 @@ fn apply_swap_action(
     if fee_zek > 0 {
         let mut proto = load_account_cached(write_txn, accounts, protocol_addr)?;
         proto.set_asset(
-            AssetId::TZko,
-            proto.get_asset(AssetId::TZko).saturating_add(fee_zek),
+            AssetId::Zko,
+            proto.get_asset(AssetId::Zko).saturating_add(fee_zek),
         );
         accounts.insert(protocol_addr.to_owned(), proto);
     }
@@ -1986,4 +2044,197 @@ fn compute_block_hash(
     hasher.update(&ts_unix.to_le_bytes());
     hasher.update(&(tx_count as u64).to_le_bytes());
     Hash(*hasher.finalize().as_bytes()).to_hex()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::faucet::FaucetAmounts;
+    use tempfile::tempdir;
+    use zekko_types::CryptoScheme;
+
+    #[test]
+    fn legacy_symbols_and_serde_aliases_remain_compatible() {
+        assert_eq!(AssetId::parse("ZKO").unwrap(), AssetId::Zko);
+        assert_eq!(AssetId::parse("tZKO").unwrap(), AssetId::Zko);
+        assert_eq!(AssetId::parse("tzko").unwrap(), AssetId::Zko);
+        assert_eq!(AssetId::parse("USDC").unwrap(), AssetId::Usdc);
+        assert_eq!(AssetId::parse("tUSDC").unwrap(), AssetId::Usdc);
+        assert_eq!(AssetId::parse("WBTC").unwrap(), AssetId::Wbtc);
+        assert_eq!(AssetId::parse("tWBTC").unwrap(), AssetId::Wbtc);
+        assert_eq!(AssetId::Zko.symbol(), "ZKO");
+        assert_eq!(AssetId::Usdc.symbol(), "USDC");
+        assert_eq!(AssetId::Wbtc.symbol(), "WBTC");
+
+        assert_eq!(serde_json::to_string(&AssetId::Zko).unwrap(), "\"ZKO\"");
+        assert_eq!(
+            serde_json::from_str::<AssetId>("\"tZKO\"").unwrap(),
+            AssetId::Zko
+        );
+        assert_eq!(
+            serde_json::from_str::<AssetId>("\"tUSDC\"").unwrap(),
+            AssetId::Usdc
+        );
+        assert_eq!(
+            serde_json::from_str::<AssetId>("\"tWBTC\"").unwrap(),
+            AssetId::Wbtc
+        );
+
+        let balances: AddressBalances =
+            serde_json::from_str(r#"{"tZKO":"10","tUSDC":"20","tWBTC":"30"}"#).unwrap();
+        assert_eq!(balances.zko, "10");
+        assert_eq!(balances.usdc, "20");
+        assert_eq!(balances.wbtc, "30");
+        let reencoded = serde_json::to_value(&balances).unwrap();
+        assert_eq!(reencoded["ZKO"], "10");
+        assert_eq!(reencoded["USDC"], "20");
+        assert_eq!(reencoded["WBTC"], "30");
+        assert!(reencoded.get("tZKO").is_none());
+
+        let amounts: FaucetAmounts =
+            serde_json::from_str(r#"{"tZKO":"100","tUSDC":"500"}"#).unwrap();
+        assert_eq!(amounts.zko, "100");
+        assert_eq!(amounts.usdc, "500");
+        let reencoded_amt = serde_json::to_value(&amounts).unwrap();
+        assert_eq!(reencoded_amt["ZKO"], "100");
+        assert_eq!(reencoded_amt["USDC"], "500");
+        assert!(reencoded_amt.get("tZKO").is_none());
+
+        let acct: AccountState =
+            serde_json::from_str(r#"{"nonce":1,"tzko":"5","tusdc":"6","twbtc":"7","tx_ids":[]}"#)
+                .unwrap();
+        assert_eq!(acct.zko, "5");
+        assert_eq!(acct.usdc, "6");
+        assert_eq!(acct.wbtc, "7");
+    }
+
+    #[test]
+    fn open_migrates_legacy_pools_and_normalizes_historical_txs() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("legacy.redb");
+
+        // Create initial DB, then overwrite with legacy keys/symbols to simulate a pre-upgrade Railway volume.
+        let state = NodeState::open(&db_path).unwrap();
+        drop(state);
+
+        let legacy_usdc = AmmPoolState {
+            pool_id: "tZKO-tUSDC".to_owned(),
+            token_a: "tZKO".to_owned(),
+            token_b: "tUSDC".to_owned(),
+            reserve_a: "499000000000000000000000".to_owned(),
+            reserve_b: "100200000000".to_owned(),
+            fee_bps: AMM_FEE_BPS,
+            volume_a: "1000000000000000000000".to_owned(),
+            swap_count: 7,
+        };
+        let legacy_wbtc = AmmPoolState {
+            pool_id: "tZKO-tWBTC".to_owned(),
+            token_a: "tZKO".to_owned(),
+            token_b: "tWBTC".to_owned(),
+            reserve_a: "501000000000000000000000".to_owned(),
+            reserve_b: "99800000".to_owned(),
+            fee_bps: AMM_FEE_BPS,
+            volume_a: "1000000000000000000000".to_owned(),
+            swap_count: 3,
+        };
+        let dummy_env = HybridEnvelope {
+            version: 1,
+            scheme: CryptoScheme::HybridEd25519MlDsa65,
+            domain: "zekko-testnet-1:swap:v1".to_owned(),
+            payload: br#"{"pool_id":"tZKO-tUSDC"}"#.to_vec(),
+            classical_pk: vec![1; 32],
+            pq_pk: vec![2; 32],
+            classical_sig: vec![3; 64],
+            pq_sig: vec![4; 64],
+        };
+        let legacy_tx = TxRecord {
+            tx_id: "deadbeef".to_owned(),
+            tx_type: "swap".to_owned(),
+            status: "confirmed".to_owned(),
+            block_height: Some(1),
+            timestamp_unix: 1_700_000_000,
+            from: "zk1sender".to_owned(),
+            to: "tZKO-tUSDC".to_owned(),
+            asset: "tZKO".to_owned(),
+            amount: "1000".to_owned(),
+            fee_zek: "1000000000000000".to_owned(),
+            nonce: 0,
+            scheme: "hybrid-ed25519-mldsa65".to_owned(),
+            pq_verified: true,
+            classical_pk_bytes: 32,
+            pq_pk_bytes: 32,
+            classical_sig_bytes: 64,
+            pq_sig_bytes: 64,
+            envelope: dummy_env.clone(),
+            swap_details: Some(SwapSummary {
+                pool_id: "tZKO-tUSDC".to_owned(),
+                token_in: "tZKO".to_owned(),
+                amount_in: "1000".to_owned(),
+                token_out: "tUSDC".to_owned(),
+                amount_out: "200".to_owned(),
+                fee_amount: "3".to_owned(),
+            }),
+        };
+
+        {
+            let db = Database::create(&db_path).unwrap();
+            let wtx = db.begin_write().unwrap();
+            {
+                let mut pools = wtx.open_table(POOLS_TABLE).unwrap();
+                pools.remove("ZKO-USDC").unwrap();
+                pools.remove("ZKO-WBTC").unwrap();
+                put_bincode(&mut pools, "tZKO-tUSDC", &legacy_usdc).unwrap();
+                put_bincode(&mut pools, "tZKO-tWBTC", &legacy_wbtc).unwrap();
+                let mut txs = wtx.open_table(TXS_TABLE).unwrap();
+                put_bincode(&mut txs, "deadbeef", &legacy_tx).unwrap();
+            }
+            wtx.commit().unwrap();
+        }
+
+        // First reopen runs migration.
+        let migrated = NodeState::open(&db_path).unwrap();
+        let pools = migrated.list_pools().unwrap();
+        assert_eq!(pools.len(), 2);
+
+        let usdc_pool = migrated.get_pool("ZKO-USDC").unwrap();
+        assert_eq!(usdc_pool.pool_id, "ZKO-USDC");
+        assert_eq!(usdc_pool.token_a, "ZKO");
+        assert_eq!(usdc_pool.token_b, "USDC");
+        assert_eq!(usdc_pool.reserve_a, legacy_usdc.reserve_a);
+        assert_eq!(usdc_pool.reserve_b, legacy_usdc.reserve_b);
+        assert_eq!(usdc_pool.volume_a, legacy_usdc.volume_a);
+        assert_eq!(usdc_pool.swap_count, 7);
+
+        // Legacy pool ID lookup resolves to migrated canonical pool.
+        assert_eq!(migrated.get_pool("tZKO-tUSDC").unwrap(), usdc_pool);
+        assert_eq!(migrated.get_pool("tZKO-tWBTC").unwrap().pool_id, "ZKO-WBTC");
+
+        let tx = migrated.get_tx("deadbeef").unwrap();
+        assert_eq!(tx.asset, "ZKO");
+        assert_eq!(tx.to, "ZKO-USDC");
+        let swap = tx.swap_details.unwrap();
+        assert_eq!(swap.pool_id, "ZKO-USDC");
+        assert_eq!(swap.token_in, "ZKO");
+        assert_eq!(swap.token_out, "USDC");
+        // Signed envelope bytes remain unmodified.
+        assert_eq!(tx.envelope, dummy_env);
+
+        drop(migrated);
+
+        // Verify legacy keys were removed from raw POOLS_TABLE.
+        {
+            let db = Database::create(&db_path).unwrap();
+            let rtx = db.begin_read().unwrap();
+            let pools = rtx.open_table(POOLS_TABLE).unwrap();
+            assert!(pools.get("tZKO-tUSDC").unwrap().is_none());
+            assert!(pools.get("tZKO-tWBTC").unwrap().is_none());
+            assert!(pools.get("ZKO-USDC").unwrap().is_some());
+            assert!(pools.get("ZKO-WBTC").unwrap().is_some());
+        }
+
+        // Second reopen is idempotent.
+        let reopened = NodeState::open(&db_path).unwrap();
+        assert_eq!(reopened.get_pool("ZKO-USDC").unwrap(), usdc_pool);
+        assert_eq!(reopened.list_pools().unwrap().len(), 2);
+    }
 }

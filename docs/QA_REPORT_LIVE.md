@@ -38,8 +38,8 @@
 
 ### 2.2 Live Playwright Real-User Journey (`https://zekko-web-teal.vercel.app`)
 - **Result:** **`10 passed, 0 failed, 0 unexpected skips` (`43.6s`)** across desktop (`1280×800`) and mobile (`390×844`).
-- **`LIVE-01` / `FE-E-04` / `FE-E-05` (`balances-live`):** Created fresh wallet `zk1ewvhp7k603z64lu93stwslp70tgcfmyx03rxcd5g5kjehe7nt7ss5axh48`, claimed faucet, verified navbar balance chip, wallet drawer, `/wallet`, and an already-open `/explorer/address/<addr>` tab ALL updated to `100 tZKO` + `500 tUSDC` with **zero manual refresh** in **`2,453 ms`** (budget `<= 8,000 ms`).
-- **`LIVE-02` / `FE-E-09` (`swap.spec.ts`):** Executed real client-signed WASM sell and buy AMM swaps on `tZKO-tUSDC`, verified live balance & pool reserve updates (`12.5s`).
+- **`LIVE-01` / `FE-E-04` / `FE-E-05` (`balances-live`):** Created fresh wallet `zk1ewvhp7k603z64lu93stwslp70tgcfmyx03rxcd5g5kjehe7nt7ss5axh48`, claimed faucet, verified navbar balance chip, wallet drawer, `/wallet`, and an already-open `/explorer/address/<addr>` tab ALL updated to `100 ZKO` + `500 USDC` with **zero manual refresh** in **`2,453 ms`** (budget `<= 8,000 ms`).
+- **`LIVE-02` / `FE-E-09` (`swap.spec.ts`):** Executed real client-signed WASM sell and buy AMM swaps on `ZKO-USDC`, verified live balance & pool reserve updates (`12.5s`).
 - **`FE-E-08` (`transfer.spec.ts`):** Executed real client-signed WASM transfer and verified live sender & recipient balance updates (`8.5s`).
 - **`LIVE-03`:** Verified live CORS + `wss://` handshake (`2.3s`).
 - **`FE-E-01` / `FE-E-13` / `FE-E-15` / `FE-E-16`:** Landing live ticker, Playground PQ attack rejection, keyboard-only + WCAG AA DOM audit, and zero console/page/network errors or horizontal overflow across desktop & mobile.
@@ -50,8 +50,8 @@
 |---|---|---|---|---|---|
 | `bd033691d1108cc6a3caaccfe297c207959d6d92d7c3531f9fbbec377826fa1d` | `faucet` | `confirmed` | `#192` | `true` | `LIVE-01` (`zk1ewvhp7k603z...`, `2,453 ms` end-to-end UI sync) |
 | `63018cea7f0b32c8e826119f869a580b79de187822218bb6afc9362ac9969f20` | `faucet` | `confirmed` | `#193` | `true` | `LIVE-02` funding (`zk1tfwuux5cs42...`) |
-| `c6a0a3ce02a94bcde27df2b3389766e86344dac37b97c491b4e879354d4c6fb2` | `swap` | `confirmed` | `#194` | `true` | `LIVE-02` sell `tZKO` -> `tUSDC` |
-| `99b38c5c19ab51e5d54780f1f3bfcbbf5432697524533a405500c6a357a89c92` | `swap` | `confirmed` | `#195` | `true` | `LIVE-02` buy `tZKO` <- `tUSDC` |
+| `c6a0a3ce02a94bcde27df2b3389766e86344dac37b97c491b4e879354d4c6fb2` | `swap` | `confirmed` | `#194` | `true` | `LIVE-02` sell `ZKO` -> `USDC` |
+| `99b38c5c19ab51e5d54780f1f3bfcbbf5432697524533a405500c6a357a89c92` | `swap` | `confirmed` | `#195` | `true` | `LIVE-02` buy `ZKO` <- `USDC` |
 | `02febc99583695997058b4446e64dd1d44efb260d3d01420c423ce83565bee7b` | `faucet` | `confirmed` | `#196` | `true` | `FE-E-08` sender funding (`zk15yxpe2syfc9...`) |
 | `3ab794399451c90d645efd754aabb498ef295f7ee16748b0acac779dda0d74c2` | `transfer` | `confirmed` | `#197` | `true` | `FE-E-08` live PQ transfer -> `zk1zaq8t3scr47...` |
 | `3d6cc5305bb80ac72c6be06c9dc70e8b96dbca4e3e4435f77a0797ed3189deba` | `faucet` | `confirmed` | `#172` | `true` | User wallet `zk1dpl77mgskdz...` faucet |

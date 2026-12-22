@@ -122,7 +122,7 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
 
       await page.goto('/faucet', { waitUntil: 'domcontentloaded' });
       await page.fill('#faucet-recipient-address', walletA.address);
-      await page.getByRole('button', { name: 'Request 100 tZKO + 500 tUSDC' }).click();
+      await page.getByRole('button', { name: 'Request 100 ZKO + 500 USDC' }).click();
 
       const cooldownBanner = page.locator('[data-testid="faucet-cooldown"]');
       await expect(cooldownBanner).toBeVisible({ timeout: 10_000 });
@@ -141,7 +141,7 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
 
       // IP-scoped 429 names IP/network clearly
       nextScope = 'ip';
-      await page.getByRole('button', { name: 'Request 100 tZKO + 500 tUSDC' }).click();
+      await page.getByRole('button', { name: 'Request 100 ZKO + 500 USDC' }).click();
       await expect(cooldownBanner).toBeVisible({ timeout: 10_000 });
       await expect(cooldownBanner).toContainText(/network|ip/i);
       await expect(page.getByText(/unable to reach/i)).toHaveCount(0);
@@ -172,8 +172,8 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
           tx_id: mockTxId,
           height_hint: 42,
           amounts: {
-            tZKO: '100000000000000000000',
-            tUSDC: '500000000',
+            ZKO: '100000000000000000000',
+            USDC: '500000000',
           },
         }),
       });
@@ -191,7 +191,7 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
           timestamp_unix: 1_700_000_000,
           from: wallet.address,
           to: wallet.address,
-          asset: 'tZKO',
+          asset: 'ZKO',
           amount: '100000000000000000000',
           fee_zek: '0',
           nonce: 0,
@@ -229,20 +229,20 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
 
     await page.goto('/faucet', { waitUntil: 'domcontentloaded' });
     await page.fill('#faucet-recipient-address', wallet.address);
-    await page.getByRole('button', { name: 'Request 100 tZKO + 500 tUSDC' }).click();
+    await page.getByRole('button', { name: 'Request 100 ZKO + 500 USDC' }).click();
 
     const receiptSection = page.locator('section[aria-label="Faucet confirmation"]');
     await expect(receiptSection).toContainText('Testnet transaction confirmed in block #42', {
       timeout: 15_000,
     });
-    await expect(receiptSection).toContainText('Receipt tZKO');
-    await expect(receiptSection).toContainText('100 tZKO');
-    await expect(receiptSection).toContainText('Receipt tUSDC');
-    await expect(receiptSection).toContainText('500 tUSDC');
+    await expect(receiptSection).toContainText('Receipt ZKO');
+    await expect(receiptSection).toContainText('100 ZKO');
+    await expect(receiptSection).toContainText('Receipt USDC');
+    await expect(receiptSection).toContainText('500 USDC');
 
     const balanceRead = page.locator('[data-testid="faucet-balance-read"]');
     await expect(balanceRead).toContainText('Balances updating');
-    await expect(balanceRead).not.toContainText(/\b0\s*tZKO\b/);
+    await expect(balanceRead).not.toContainText(/\b0\s*ZKO\b/);
 
     expect(errors.pageErrors).toEqual([]);
   });

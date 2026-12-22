@@ -57,12 +57,12 @@ test.describe('Wallet Transfers & Validation', () => {
     await recipientPage.goto(`/explorer/address/${encodeURIComponent(recipientWallet.address)}`, {
       waitUntil: 'domcontentloaded',
     });
-    await expect(recipientPage.locator('[data-testid="addr-balance-tzko"]')).toContainText(/^0\b/);
+    await expect(recipientPage.locator('[data-testid="addr-balance-zko"]')).toContainText(/^0\b/);
 
     // Navigate to sender /wallet and wait for funded balance
     await page.getByRole('link', { name: 'Open Web Wallet' }).click();
     await expect(page).toHaveURL(/\/wallet$/);
-    await waitForBalance(page, '[data-testid="wallet-balance-tzko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(page, '[data-testid="wallet-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
 
     const sendSection = page.locator('section[aria-labelledby="wallet-send-heading"]');
     const recipientInput = page.locator('#wallet-send-recipient');
@@ -86,12 +86,12 @@ test.describe('Wallet Transfers & Validation', () => {
     await sendButton.click();
     await expect(sendSection.locator('[role="alert"]')).toContainText(/exceeds your available/i);
 
-    // Validation: fee shortfall (exact full 100 tZKO leaves 0 for 0.001 tZKO fee)
+    // Validation: fee shortfall (exact full 100 ZKO leaves 0 for 0.001 ZKO fee)
     await amountInput.fill('100');
     await sendButton.click();
     await expect(sendSection.locator('[role="alert"]')).toContainText(/fee|exceeds/i);
 
-    // Valid transfer: send 10 tZKO
+    // Valid transfer: send 10 ZKO
     await amountInput.fill('10');
     await expect(sendButton).toBeEnabled();
     await sendButton.click();
@@ -104,17 +104,17 @@ test.describe('Wallet Transfers & Validation', () => {
     const transferTxId = extractTxIdFromHref(txHref);
     await waitForTxConfirmed(request, transferTxId);
 
-    // Sender balance drops below 90 tZKO (89.999 tZKO after 0.001 fee) without reload
-    await expect(page.locator('[data-testid="wallet-balance-tzko"]')).toContainText(/89\.99\d*/, {
+    // Sender balance drops below 90 ZKO (89.999 ZKO after 0.001 fee) without reload
+    await expect(page.locator('[data-testid="wallet-balance-zko"]')).toContainText(/89\.99\d*/, {
       timeout: LIVE_BALANCE_TIMEOUT_MS,
     });
     await assertNoHorizontalOverflow(page, '/wallet');
 
-    // Recipient explorer page updates live to 10 tZKO + tx row without reload
+    // Recipient explorer page updates live to 10 ZKO + tx row without reload
     await recipientPage.bringToFront();
     await waitForBalance(
       recipientPage,
-      '[data-testid="addr-balance-tzko"]',
+      '[data-testid="addr-balance-zko"]',
       '10',
       LIVE_BALANCE_TIMEOUT_MS
     );

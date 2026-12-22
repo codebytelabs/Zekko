@@ -360,24 +360,24 @@ export function WalletDrawer(): React.ReactElement | null {
 
                 <dl className="mt-3 space-y-2.5">
                   <div className="flex items-center justify-between border-b border-hairline pb-2">
-                    <dt className="font-mono text-xs text-ink-secondary">tZKO</dt>
+                    <dt className="font-mono text-xs text-ink-secondary">ZKO</dt>
                     <dd
-                      data-testid="drawer-balance-tzko"
+                      data-testid="drawer-balance-zko"
                       className="font-mono text-sm font-semibold tabular-nums text-ink-primary"
                     >
-                      {formatAssetAmount(balances.tZKO, 'tZKO', 4)} tZKO
+                      {formatAssetAmount(balances.ZKO, 'ZKO', 4)} ZKO
                     </dd>
                   </div>
                   <div className="flex items-center justify-between border-b border-hairline pb-2">
-                    <dt className="font-mono text-xs text-ink-secondary">tUSDC</dt>
+                    <dt className="font-mono text-xs text-ink-secondary">USDC</dt>
                     <dd className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
-                      {formatAssetAmount(balances.tUSDC, 'tUSDC', 2)} tUSDC
+                      {formatAssetAmount(balances.USDC, 'USDC', 2)} USDC
                     </dd>
                   </div>
                   <div className="flex items-center justify-between border-b border-hairline pb-2">
-                    <dt className="font-mono text-xs text-ink-secondary">tWBTC</dt>
+                    <dt className="font-mono text-xs text-ink-secondary">WBTC</dt>
                     <dd className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
-                      {formatAssetAmount(balances.tWBTC, 'tWBTC', 6)} tWBTC
+                      {formatAssetAmount(balances.WBTC, 'WBTC', 6)} WBTC
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">

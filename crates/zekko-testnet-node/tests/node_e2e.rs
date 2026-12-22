@@ -206,7 +206,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     let valid_env_alice = sign_transfer(
         &alice,
         &bob_addr,
-        "tZKO",
+        "ZKO",
         10 * ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         0,
@@ -231,7 +231,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     let valid_env_carol = sign_transfer(
         &carol,
         &bob_addr,
-        "tZKO",
+        "ZKO",
         25 * ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         0,
@@ -308,7 +308,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     let mut tampered = sign_transfer(
         &alice,
         &bob_addr,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         1,
@@ -327,7 +327,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     let mut tampered_classical = sign_transfer(
         &alice,
         &bob_addr,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         1,
@@ -346,7 +346,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     let replay_env = sign_transfer(
         &alice,
         &bob_addr,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         0,
@@ -365,7 +365,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     let ed_env = sign_transfer(
         &ed_only,
         &bob_addr,
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         0,
@@ -396,7 +396,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
         chain_id: CHAIN_ID.to_owned(),
         from: alice_addr.to_bech32m(),
         to: bob_addr.to_bech32m(),
-        asset: "tZKO".to_owned(),
+        asset: "ZKO".to_owned(),
         amount: ZEK_PER_ZKO.to_string(),
         fee_zek: MIN_TX_FEE_ZEK.to_string(),
         nonce: 1,
@@ -415,7 +415,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
     // 5f. Expired intent
-    let expired_env = sign_transfer(&alice, &bob_addr, "tZKO", ZEK_PER_ZKO, MIN_TX_FEE_ZEK, 1, 1);
+    let expired_env = sign_transfer(&alice, &bob_addr, "ZKO", ZEK_PER_ZKO, MIN_TX_FEE_ZEK, 1, 1);
     let res = client
         .post(format!("{}/v1/tx/submit", node.base_url))
         .json(&json!({ "envelope": expired_env }))
@@ -450,7 +450,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
         .json()
         .await
         .unwrap();
-    assert_eq!(bob_summary.balances.tzko, (35 * ZEK_PER_ZKO).to_string());
+    assert_eq!(bob_summary.balances.zko, (35 * ZEK_PER_ZKO).to_string());
     assert_eq!(bob_summary.tx_count, 2);
 
     let alice_summary: AddressSummary = client
@@ -467,7 +467,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
         .unwrap();
     assert_eq!(alice_summary.nonce, 1);
     assert_eq!(
-        alice_summary.balances.tzko,
+        alice_summary.balances.zko,
         (90 * ZEK_PER_ZKO - MIN_TX_FEE_ZEK).to_string()
     );
 
@@ -564,7 +564,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
         .await
         .unwrap();
     assert_eq!(
-        bob_after_restart.balances.tzko,
+        bob_after_restart.balances.zko,
         (35 * ZEK_PER_ZKO).to_string()
     );
     assert_eq!(bob_after_restart.tx_count, 2);
@@ -662,7 +662,7 @@ async fn e2e_security_cors_signer_mismatch_balance_and_ws_broadcast() {
         chain_id: CHAIN_ID.to_owned(),
         from: address_of(&bob).to_bech32m(),
         to: address_of(&bob).to_bech32m(),
-        asset: "tZKO".to_owned(),
+        asset: "ZKO".to_owned(),
         amount: ZEK_PER_ZKO.to_string(),
         fee_zek: MIN_TX_FEE_ZEK.to_string(),
         nonce: 0,
@@ -687,7 +687,7 @@ async fn e2e_security_cors_signer_mismatch_balance_and_ws_broadcast() {
     let unfunded_env = sign_transfer(
         &alice,
         &address_of(&bob),
-        "tZKO",
+        "ZKO",
         ZEK_PER_ZKO,
         MIN_TX_FEE_ZEK,
         0,
@@ -704,7 +704,7 @@ async fn e2e_security_cors_signer_mismatch_balance_and_ws_broadcast() {
     assert!(unfund_err["error"]
         .as_str()
         .unwrap()
-        .contains("insufficient tZKO balance"));
+        .contains("insufficient ZKO balance"));
 
     // 4. WebSocket broadcast stream emits Tx and Block events on faucet drip + seal
     let mut rx = node.state.subscribe_events();

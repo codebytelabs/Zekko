@@ -31,7 +31,7 @@ test.describe('Multi-Tab Live Balance Synchronization', () => {
     // Tab A creates wallet (stores encrypted vault in shared localStorage)
     const wallet = await newWallet(page, { passphrase });
 
-    // Tab B opens /wallet, unlocks same vault, observes initial 0 tZKO balance
+    // Tab B opens /wallet, unlocks same vault, observes initial 0 ZKO balance
     const pageB = await context.newPage();
     const errorsB = attachErrorCollector(pageB);
     await seedLocalRpcIfNeeded(pageB);
@@ -39,7 +39,7 @@ test.describe('Multi-Tab Live Balance Synchronization', () => {
     await expect(pageB.locator('#wallet-unlock-passphrase')).toBeVisible({ timeout: 15_000 });
     await pageB.fill('#wallet-unlock-passphrase', passphrase);
     await pageB.getByRole('button', { name: 'Unlock Web Vault' }).click();
-    await expect(pageB.locator('[data-testid="nav-balance-tzko"]')).toContainText(/^0\b/, {
+    await expect(pageB.locator('[data-testid="nav-balance-zko"]')).toContainText(/^0\b/, {
       timeout: 15_000,
     });
 
@@ -53,9 +53,9 @@ test.describe('Multi-Tab Live Balance Synchronization', () => {
     }
     expect(claim.status).toBe(200);
 
-    // Tab B navbar chip updates to 100 tZKO within 8s with NO reload or Refresh click
+    // Tab B navbar chip updates to 100 ZKO within 8s with NO reload or Refresh click
     await pageB.bringToFront();
-    await waitForBalance(pageB, '[data-testid="nav-balance-tzko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(pageB, '[data-testid="nav-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
 
     await pageB.close();
     errorsB.assertClean();

@@ -271,8 +271,8 @@ pub struct NodeMetrics {
     pub total_issued_zek: String,
     /// Maximum 21T ZKO supply cap in `zek` (decimal string).
     pub max_supply_zek: String,
-    /// Remaining `tZKO` in the Faucet Treasury (in `zek`, decimal string).
-    pub faucet_treasury_tzko: String,
+    /// Remaining `ZKO` in the Faucet Treasury (in `zek`, decimal string).
+    pub faucet_treasury_zko: String,
     /// Active AMM pools and reserves.
     pub pools: Vec<PoolView>,
 }
@@ -587,7 +587,7 @@ fn collect_metrics(node: &NodeState) -> Result<NodeMetrics, NodeError> {
         avg_block_time_ms: info.avg_block_time_ms,
         total_issued_zek: info.total_issued_zek,
         max_supply_zek: info.max_supply_zek,
-        faucet_treasury_tzko: info.faucet_treasury_zek,
+        faucet_treasury_zko: info.faucet_treasury_zek,
         pools,
     })
 }
@@ -611,9 +611,9 @@ fn render_prometheus_metrics(m: &NodeMetrics) -> String {
          # HELP zekko_pq_verified_txs Total confirmed post-quantum-verified transactions.\n\
          # TYPE zekko_pq_verified_txs counter\n\
          zekko_pq_verified_txs {}\n\
-         # HELP zekko_faucet_treasury_tzko Remaining faucet treasury tZKO balance in zek.\n\
-         # TYPE zekko_faucet_treasury_tzko gauge\n\
-         zekko_faucet_treasury_tzko {}\n\
+         # HELP zekko_faucet_treasury_zko Remaining faucet treasury ZKO balance in zek.\n\
+         # TYPE zekko_faucet_treasury_zko gauge\n\
+         zekko_faucet_treasury_zko {}\n\
          # HELP zekko_pool_reserve Current AMM pool reserve in asset base units.\n\
          # TYPE zekko_pool_reserve gauge",
         m.height,
@@ -621,7 +621,7 @@ fn render_prometheus_metrics(m: &NodeMetrics) -> String {
         m.mempool_depth,
         m.total_txs,
         m.pq_verified_txs,
-        m.faucet_treasury_tzko
+        m.faucet_treasury_zko
     );
 
     for p in &m.pools {

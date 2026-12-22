@@ -53,7 +53,7 @@ export function WalletSendForm({
   const { markOnboardingStep } = useAppShell();
 
   const [recipient, setRecipient] = useState<string>('');
-  const [asset, setAsset] = useState<TestnetAsset>('tZKO');
+  const [asset, setAsset] = useState<TestnetAsset>('ZKO');
   const [amountInput, setAmountInput] = useState<string>('');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<TransferReceipt | null>(null);
@@ -66,9 +66,9 @@ export function WalletSendForm({
     };
   }, []);
 
-  const tzkoBalance = safeParseBigInt(balances.tZKO);
+  const zkoBalance = safeParseBigInt(balances.ZKO);
   const activeAssetBalance = safeParseBigInt(balances[asset]);
-  const feeDisplay = formatAssetAmount(ZEKKO_MIN_TX_FEE_ZEK, 'tZKO', 6);
+  const feeDisplay = formatAssetAmount(ZEKKO_MIN_TX_FEE_ZEK, 'ZKO', 6);
 
   const trimmedRecipient = recipient.trim();
   const recipientValid =
@@ -76,16 +76,16 @@ export function WalletSendForm({
 
   const handleSetMax = useCallback((): void => {
     setSubmitError(null);
-    if (asset === 'tZKO') {
+    if (asset === 'ZKO') {
       const spendable =
-        tzkoBalance > ZEKKO_MIN_TX_FEE_ZEK
-          ? tzkoBalance - ZEKKO_MIN_TX_FEE_ZEK
+        zkoBalance > ZEKKO_MIN_TX_FEE_ZEK
+          ? zkoBalance - ZEKKO_MIN_TX_FEE_ZEK
           : 0n;
-      setAmountInput(baseUnitsToInputString(spendable, 'tZKO'));
+      setAmountInput(baseUnitsToInputString(spendable, 'ZKO'));
     } else {
       setAmountInput(baseUnitsToInputString(activeAssetBalance, asset));
     }
-  }, [asset, tzkoBalance, activeAssetBalance]);
+  }, [asset, zkoBalance, activeAssetBalance]);
 
   const handleCopyTxId = useCallback(async (): Promise<void> => {
     if (!receipt) return;
@@ -125,17 +125,17 @@ export function WalletSendForm({
         return;
       }
 
-      if (tzkoBalance < ZEKKO_MIN_TX_FEE_ZEK) {
+      if (zkoBalance < ZEKKO_MIN_TX_FEE_ZEK) {
         setSubmitError(
-          `Insufficient tZKO to cover the ${feeDisplay} tZKO network fee.`
+          `Insufficient ZKO to cover the ${feeDisplay} ZKO network fee.`
         );
         return;
       }
 
-      if (asset === 'tZKO') {
-        if (parsedUnits + ZEKKO_MIN_TX_FEE_ZEK > tzkoBalance) {
+      if (asset === 'ZKO') {
+        if (parsedUnits + ZEKKO_MIN_TX_FEE_ZEK > zkoBalance) {
           setSubmitError(
-            `Amount plus ${feeDisplay} tZKO fee exceeds your available tZKO balance.`
+            `Amount plus ${feeDisplay} ZKO fee exceeds your available ZKO balance.`
           );
           return;
         }
@@ -198,7 +198,7 @@ export function WalletSendForm({
       recipientValid,
       amountInput,
       asset,
-      tzkoBalance,
+      zkoBalance,
       activeAssetBalance,
       feeDisplay,
       trimmedRecipient,
@@ -345,7 +345,7 @@ export function WalletSendForm({
           <div className="flex items-center gap-2">
             <dt className="text-ink-secondary">Network Fee</dt>
             <dd className="font-mono font-medium tabular-nums text-ink-primary">
-              {feeDisplay} tZKO
+              {feeDisplay} ZKO
             </dd>
           </div>
           <div className="flex items-center gap-2">

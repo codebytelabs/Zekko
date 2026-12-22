@@ -10,7 +10,7 @@ import {
   type TestnetAsset,
 } from '@zekko/provider';
 
-export type SupportedPoolId = 'tZKO-tUSDC' | 'tZKO-tWBTC';
+export type SupportedPoolId = 'ZKO-USDC' | 'ZKO-WBTC';
 export type PoolTier = 'default' | 'experimental';
 export type SwapSide = 'buy' | 'sell';
 
@@ -27,18 +27,18 @@ export interface PoolPairConfig {
 
 export const SUPPORTED_POOLS: readonly PoolPairConfig[] = [
   {
-    poolId: 'tZKO-tUSDC',
-    label: 'tZKO / tUSDC',
-    tokenA: 'tZKO',
-    tokenB: 'tUSDC',
+    poolId: 'ZKO-USDC',
+    label: 'ZKO / USDC',
+    tokenA: 'ZKO',
+    tokenB: 'USDC',
     description: 'Default testnet stablecoin pair',
     tier: 'default',
   },
   {
-    poolId: 'tZKO-tWBTC',
-    label: 'tZKO / tWBTC',
-    tokenA: 'tZKO',
-    tokenB: 'tWBTC',
+    poolId: 'ZKO-WBTC',
+    label: 'ZKO / WBTC',
+    tokenA: 'ZKO',
+    tokenB: 'WBTC',
     description: 'Experimental testnet wrapped Bitcoin pair',
     tier: 'experimental',
     badgeLabel: 'Experimental',
@@ -59,32 +59,32 @@ export const ASSET_META: Readonly<
     }
   >
 > = {
-  tZKO: {
+  ZKO: {
     name: 'Testnet Zekko',
-    symbol: 'tZKO',
+    symbol: 'ZKO',
     displayMaxDecimals: 6,
     glyph: 'Z',
   },
-  tUSDC: {
-    name: 'Testnet USD Coin',
-    symbol: 'tUSDC',
+  USDC: {
+    name: 'Testnet USD Coin (not USD-backed)',
+    symbol: 'USDC',
     displayMaxDecimals: 6,
     glyph: '$',
   },
-  tWBTC: {
-    name: 'Testnet Wrapped BTC',
-    symbol: 'tWBTC',
+  WBTC: {
+    name: 'Testnet Wrapped BTC (not BTC-backed)',
+    symbol: 'WBTC',
     displayMaxDecimals: 8,
     glyph: 'B',
   },
 };
 
 export function isTestnetAsset(value: string): value is TestnetAsset {
-  return value === 'tZKO' || value === 'tUSDC' || value === 'tWBTC';
+  return value === 'ZKO' || value === 'USDC' || value === 'WBTC';
 }
 
 export function isSupportedPoolId(value: string): value is SupportedPoolId {
-  return value === 'tZKO-tUSDC' || value === 'tZKO-tWBTC';
+  return value === 'ZKO-USDC' || value === 'ZKO-WBTC';
 }
 
 /** Normalize an RPC endpoint URL for strict quote key matching. */
@@ -160,14 +160,14 @@ export function computeMinAmountOut(
   return (out * BigInt(10_000 - clampedBps)) / 10_000n;
 }
 
-/** Compute maximum spendable balance for `tokenIn`, reserving `0.001 tZKO` gas fee when spending `tZKO`. */
+/** Compute maximum spendable balance for `tokenIn`, reserving `0.001 ZKO` gas fee when spending `ZKO`. */
 export function computeMaxSpendable(
   rawBalance: string | bigint,
   tokenIn: TestnetAsset
 ): bigint {
   const balance =
     typeof rawBalance === 'bigint' ? rawBalance : safeParseBaseUnits(rawBalance);
-  if (tokenIn !== 'tZKO') {
+  if (tokenIn !== 'ZKO') {
     return balance;
   }
   return balance > ZEKKO_MIN_TX_FEE_ZEK ? balance - ZEKKO_MIN_TX_FEE_ZEK : 0n;

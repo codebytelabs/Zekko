@@ -452,7 +452,7 @@ export function ExplorerHomeClient(): React.ReactElement {
                         <span className="text-ink-secondary"> / {block.pq_tx_count} PQ</span>
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-ink-primary">
-                        {formatAssetSafe(block.block_reward_zek, 'tZKO', 4)}
+                        {formatAssetSafe(block.block_reward_zek, 'ZKO', 4)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-ink-secondary">
                         {formatRelativeAge(block.timestamp_unix, nowMs)}

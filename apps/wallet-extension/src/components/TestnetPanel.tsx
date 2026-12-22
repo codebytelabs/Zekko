@@ -30,9 +30,9 @@ interface TestnetPanelProps {
 }
 
 const EMPTY_BALANCES: AddressBalances = {
-  tZKO: '0',
-  tUSDC: '0',
-  tWBTC: '0',
+  ZKO: '0',
+  USDC: '0',
+  WBTC: '0',
 };
 
 export const TestnetPanel: React.FC<TestnetPanelProps> = ({
@@ -85,7 +85,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
     try {
       const res = await rpcClient.requestFaucet(zkAddress);
       setLastTxId(res.tx_id);
-      toast('Faucet drip submitted (100 tZKO + 500 tUSDC)');
+      toast('Faucet drip submitted (100 ZKO + 500 USDC)');
       await refreshAccount();
     } catch (err: unknown) {
       if (err instanceof ZekkoRpcError && err.retryAfterSecs !== undefined) {
@@ -113,9 +113,9 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
 
     let amountBase: bigint;
     try {
-      amountBase = parseAssetAmount(amountInput, 'tZKO');
+      amountBase = parseAssetAmount(amountInput, 'ZKO');
     } catch (err: unknown) {
-      setSendError(errMessage(err, 'Invalid tZKO amount'));
+      setSendError(errMessage(err, 'Invalid ZKO amount'));
       return;
     }
     if (amountBase <= 0n) {
@@ -137,7 +137,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
         chain_id: ZEKKO_CHAIN_ID,
         from: zkAddress,
         to: cleanTo,
-        asset: 'tZKO',
+        asset: 'ZKO',
         amount: amountBase.toString(),
         fee_zek: ZEKKO_MIN_TX_FEE_ZEK.toString(),
         nonce: activeNonce,
@@ -188,21 +188,21 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
 
       <div style={styles.balanceGrid}>
         <div style={styles.balanceCard}>
-          <span style={styles.balanceAsset}>tZKO</span>
+          <span style={styles.balanceAsset}>ZKO</span>
           <span style={styles.balanceAmount}>
-            {formatAssetAmount(balances.tZKO, 'tZKO', 4)}
+            {formatAssetAmount(balances.ZKO, 'ZKO', 4)}
           </span>
         </div>
         <div style={styles.balanceCard}>
-          <span style={styles.balanceAsset}>tUSDC</span>
+          <span style={styles.balanceAsset}>USDC</span>
           <span style={styles.balanceAmount}>
-            {formatAssetAmount(balances.tUSDC, 'tUSDC', 2)}
+            {formatAssetAmount(balances.USDC, 'USDC', 2)}
           </span>
         </div>
         <div style={styles.balanceCard}>
-          <span style={styles.balanceAsset}>tWBTC</span>
+          <span style={styles.balanceAsset}>WBTC</span>
           <span style={styles.balanceAmount}>
-            {formatAssetAmount(balances.tWBTC, 'tWBTC', 6)}
+            {formatAssetAmount(balances.WBTC, 'WBTC', 6)}
           </span>
         </div>
       </div>
@@ -213,7 +213,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
         disabled={faucetBusy}
         style={{ ...styles.faucetBtn, ...(faucetBusy ? styles.btnDisabled : {}) }}
       >
-        {faucetBusy ? 'Requesting Faucet...' : 'Claim Testnet Faucet (100 tZKO)'}
+        {faucetBusy ? 'Requesting Faucet...' : 'Claim Testnet Faucet (100 ZKO)'}
       </button>
 
       {rpcError && (
@@ -255,7 +255,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
       )}
 
       <form onSubmit={(e) => void handleSend(e)} style={styles.walletManagerBox}>
-        <div style={styles.managerHeader}>Send tZKO (Local WASM Sign)</div>
+        <div style={styles.managerHeader}>Send ZKO (Local WASM Sign)</div>
 
         {sendError && (
           <div role="alert" style={styles.errorBox}>
@@ -280,7 +280,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
 
         <div style={styles.inputGroup}>
           <label htmlFor="send-amount" style={styles.label}>
-            Amount (tZKO · min fee 0.001 tZKO)
+            Amount (ZKO · min fee 0.001 ZKO)
           </label>
           <input
             id="send-amount"
@@ -303,7 +303,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
           disabled={sendBusy}
           style={{ ...styles.primaryBtn, ...(sendBusy ? styles.btnDisabled : {}) }}
         >
-          {sendBusy ? 'Signing & Sending...' : 'Sign & Send tZKO'}
+          {sendBusy ? 'Signing & Sending...' : 'Sign & Send ZKO'}
         </button>
       </form>
 

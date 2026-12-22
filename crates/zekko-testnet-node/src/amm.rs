@@ -25,15 +25,15 @@ pub struct SwapIntent {
     pub chain_id: String,
     /// Trader Bech32m address (`zk1...`, must match envelope public key derivation).
     pub from: String,
-    /// Target AMM pool identifier (e.g. `"tZKO-tUSDC"` or `"tZKO-tWBTC"`).
+    /// Target AMM pool identifier (e.g. `"ZKO-USDC"` or `"ZKO-WBTC"`).
     pub pool_id: String,
-    /// Input asset symbol (`"tZKO"`, `"tUSDC"`, or `"tWBTC"`).
+    /// Input asset symbol (`"ZKO"`, `"USDC"`, or `"WBTC"`).
     pub token_in: String,
     /// Input swap amount in base units encoded as a decimal string.
     pub amount_in: String,
     /// Minimum acceptable output amount in base units (slippage protection).
     pub min_amount_out: String,
-    /// Transaction gas fee in `zek` (`10^-18 tZKO`) encoded as a decimal string.
+    /// Transaction gas fee in `zek` (`10^-18 ZKO`) encoded as a decimal string.
     pub fee_zek: String,
     /// Trader monotonic account nonce (replay protection).
     pub nonce: u64,
@@ -66,7 +66,7 @@ pub struct SwapQuoteQuery {
     /// AMM pool identifier (`pool` or `pool_id`).
     #[serde(alias = "pool_id")]
     pub pool: String,
-    /// Input asset symbol (`tZKO`, `tUSDC`, or `tWBTC`).
+    /// Input asset symbol (`ZKO`, `USDC`, or `WBTC`).
     pub token_in: String,
     /// Input amount in base units (decimal string).
     pub amount_in: String,

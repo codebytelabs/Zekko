@@ -319,9 +319,9 @@ export function AddressDetailClient({
 
   const confirmedTxs = summary?.txs ?? [];
   const allZeroBalances = summary
-    ? isZeroBaseUnits(summary.balances.tZKO) &&
-      isZeroBaseUnits(summary.balances.tUSDC) &&
-      isZeroBaseUnits(summary.balances.tWBTC)
+    ? isZeroBaseUnits(summary.balances.ZKO) &&
+      isZeroBaseUnits(summary.balances.USDC) &&
+      isZeroBaseUnits(summary.balances.WBTC)
     : true;
   const isUnknownAddress =
     summary !== null &&
@@ -460,24 +460,24 @@ export function AddressDetailClient({
           <section aria-label="Token Balances" className="mt-6">
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="rounded-sm border border-hairline bg-surface px-4 py-4">
-                <dt className="font-mono text-xs text-ink-secondary">tZKO Balance</dt>
+                <dt className="font-mono text-xs text-ink-secondary">ZKO Balance</dt>
                 <dd
-                  data-testid="addr-balance-tzko"
+                  data-testid="addr-balance-zko"
                   className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-ink-primary"
                 >
-                  {formatAssetSafe(summary.balances.tZKO, 'tZKO', 6)}
+                  {formatAssetSafe(summary.balances.ZKO, 'ZKO', 6)}
                 </dd>
               </div>
               <div className="rounded-sm border border-hairline bg-surface px-4 py-4">
-                <dt className="font-mono text-xs text-ink-secondary">tUSDC Balance</dt>
+                <dt className="font-mono text-xs text-ink-secondary">USDC Balance</dt>
                 <dd className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                  {formatAssetSafe(summary.balances.tUSDC, 'tUSDC', 6)}
+                  {formatAssetSafe(summary.balances.USDC, 'USDC', 6)}
                 </dd>
               </div>
               <div className="rounded-sm border border-hairline bg-surface px-4 py-4">
-                <dt className="font-mono text-xs text-ink-secondary">tWBTC Balance</dt>
+                <dt className="font-mono text-xs text-ink-secondary">WBTC Balance</dt>
                 <dd className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-ink-primary">
-                  {formatAssetSafe(summary.balances.tWBTC, 'tWBTC', 8)}
+                  {formatAssetSafe(summary.balances.WBTC, 'WBTC', 8)}
                 </dd>
               </div>
             </dl>

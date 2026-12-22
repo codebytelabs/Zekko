@@ -14,8 +14,7 @@ use zekko_crypto::agility::{verify_envelope, AgileKeypair};
 use zekko_testnet_node::{
     build_router_with_faucet_cooldown, spawn_block_sealer, AddressSummary, FaucetDripResponse,
     NodeMetrics, NodeState, PoolsResponse, SubmitSwapResponse, SwapIntent, SwapQuoteResponse,
-    TxRecord, CHAIN_ID, FAUCET_DRIP_TUSDC, FAUCET_DRIP_TZKO, MIN_TX_FEE_ZEK, SWAP_DOMAIN,
-    TX_DOMAIN,
+    TxRecord, CHAIN_ID, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO, MIN_TX_FEE_ZEK, SWAP_DOMAIN, TX_DOMAIN,
 };
 use zekko_types::{Address, CryptoScheme, HybridEnvelope, ZEK_PER_ZKO};
 
@@ -139,8 +138,8 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
         .unwrap();
     assert_eq!(ok_resp.status(), StatusCode::OK);
     let drip: FaucetDripResponse = ok_resp.json().await.unwrap();
-    assert_eq!(drip.amounts.tzko, FAUCET_DRIP_TZKO.to_string());
-    assert_eq!(drip.amounts.tusdc, FAUCET_DRIP_TUSDC.to_string());
+    assert_eq!(drip.amounts.zko, FAUCET_DRIP_ZKO.to_string());
+    assert_eq!(drip.amounts.usdc, FAUCET_DRIP_USDC.to_string());
     assert!(drip.height_hint >= 1);
     assert!(drip.next_allowed_unix >= now_unix());
 
@@ -203,8 +202,8 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
         .json()
         .await
         .unwrap();
-    assert_eq!(alice_summary.balances.tzko, FAUCET_DRIP_TZKO.to_string());
-    assert_eq!(alice_summary.balances.tusdc, FAUCET_DRIP_TUSDC.to_string());
+    assert_eq!(alice_summary.balances.zko, FAUCET_DRIP_ZKO.to_string());
+    assert_eq!(alice_summary.balances.usdc, FAUCET_DRIP_USDC.to_string());
     assert_eq!(alice_summary.pending_count, 0);
     assert!(alice_summary.pending_txs.is_empty());
 
@@ -254,8 +253,8 @@ async fn faucet_rate_limit_ip_and_address_cooldown_and_expiry() {
         .unwrap();
     assert!(rpc_ok["error"].is_null(), "unexpected rpc error: {rpc_ok}");
     assert_eq!(
-        rpc_ok["result"]["amounts"]["tZKO"],
-        FAUCET_DRIP_TZKO.to_string()
+        rpc_ok["result"]["amounts"]["ZKO"],
+        FAUCET_DRIP_ZKO.to_string()
     );
 
     node.stop().await;
@@ -281,8 +280,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let usdc_pool = pools_resp
         .pools
         .iter()
-        .find(|p| p.pool.pool_id == "tZKO-tUSDC")
-        .expect("tZKO-tUSDC pool");
+        .find(|p| p.pool.pool_id == "ZKO-USDC")
+        .expect("ZKO-USDC pool");
     assert_eq!(usdc_pool.pool.fee_bps, 30);
     assert_eq!(usdc_pool.spot_price_b_per_a, "0.20000000");
     assert_eq!(usdc_pool.spot_price_a_per_b, "5.00000000");
@@ -322,11 +321,11 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let sealed = node.state.seal_block(false).unwrap();
     assert!(sealed.is_some());
 
-    // 3. Check deterministic constant-product quote (sell 50 tZKO for tUSDC)
+    // 3. Check deterministic constant-product quote (sell 50 ZKO for USDC)
     let sell_amount = 50 * ZEK_PER_ZKO;
     let quote_sell: SwapQuoteResponse = client
         .get(format!(
-            "{}/v1/swap/quote?pool=tZKO-tUSDC&token_in=tZKO&amount_in={}",
+            "{}/v1/swap/quote?pool=ZKO-USDC&token_in=ZKO&amount_in={}",
             node.base_url, sell_amount
         ))
         .send()
@@ -341,7 +340,7 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let r_in: u128 = 500_000 * ZEK_PER_ZKO;
     let r_out: u128 = 100_000 * 1_000_000;
     let expected_out = (amount_in_after_fee * r_out) / (r_in + amount_in_after_fee);
-    assert_eq!(quote_sell.token_out, "tUSDC");
+    assert_eq!(quote_sell.token_out, "USDC");
     assert_eq!(quote_sell.fee_amount, expected_fee.to_string());
     assert_eq!(quote_sell.amount_out, expected_out.to_string());
     assert_eq!(
@@ -354,8 +353,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let bad_slippage_env = sign_swap(
         &alice,
         SWAP_DOMAIN,
-        "tZKO-tUSDC",
-        "tZKO",
+        "ZKO-USDC",
+        "ZKO",
         sell_amount,
         expected_out + 1,
         MIN_TX_FEE_ZEK,
@@ -376,8 +375,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let mut tampered_swap = sign_swap(
         &alice,
         SWAP_DOMAIN,
-        "tZKO-tUSDC",
-        "tZKO",
+        "ZKO-USDC",
+        "ZKO",
         sell_amount,
         expected_out,
         MIN_TX_FEE_ZEK,
@@ -397,8 +396,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let wrong_domain_swap = sign_swap(
         &alice,
         TX_DOMAIN,
-        "tZKO-tUSDC",
-        "tZKO",
+        "ZKO-USDC",
+        "ZKO",
         sell_amount,
         expected_out,
         MIN_TX_FEE_ZEK,
@@ -418,8 +417,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let ed_swap = sign_swap(
         &ed_only,
         SWAP_DOMAIN,
-        "tZKO-tUSDC",
-        "tZKO",
+        "ZKO-USDC",
+        "ZKO",
         sell_amount,
         1,
         MIN_TX_FEE_ZEK,
@@ -449,8 +448,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let spoof_intent = SwapIntent {
         chain_id: CHAIN_ID.to_owned(),
         from: address_of(&carol).to_bech32m(),
-        pool_id: "tZKO-tUSDC".to_owned(),
-        token_in: "tZKO".to_owned(),
+        pool_id: "ZKO-USDC".to_owned(),
+        token_in: "ZKO".to_owned(),
         amount_in: sell_amount.to_string(),
         min_amount_out: expected_out.to_string(),
         fee_zek: MIN_TX_FEE_ZEK.to_string(),
@@ -472,8 +471,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let expired_swap = sign_swap(
         &alice,
         SWAP_DOMAIN,
-        "tZKO-tUSDC",
-        "tZKO",
+        "ZKO-USDC",
+        "ZKO",
         sell_amount,
         1,
         MIN_TX_FEE_ZEK,
@@ -488,12 +487,12 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .unwrap();
     assert_eq!(expired_res.status(), StatusCode::BAD_REQUEST);
 
-    // 5. Execute Alice SELL swap (50 tZKO -> tUSDC) via POST /v1/swap/submit
+    // 5. Execute Alice SELL swap (50 ZKO -> USDC) via POST /v1/swap/submit
     let alice_sell_env = sign_swap(
         &alice,
         SWAP_DOMAIN,
-        "tZKO-tUSDC",
-        "tZKO",
+        "ZKO-USDC",
+        "ZKO",
         sell_amount,
         expected_out,
         MIN_TX_FEE_ZEK,
@@ -529,12 +528,12 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .unwrap();
     assert_eq!(alice_after_sell.nonce, 1);
     assert_eq!(
-        alice_after_sell.balances.tzko,
-        (FAUCET_DRIP_TZKO - sell_amount - MIN_TX_FEE_ZEK).to_string()
+        alice_after_sell.balances.zko,
+        (FAUCET_DRIP_ZKO - sell_amount - MIN_TX_FEE_ZEK).to_string()
     );
     assert_eq!(
-        alice_after_sell.balances.tusdc,
-        (FAUCET_DRIP_TUSDC + expected_out).to_string()
+        alice_after_sell.balances.usdc,
+        (FAUCET_DRIP_USDC + expected_out).to_string()
     );
 
     let sell_tx: TxRecord = client
@@ -554,11 +553,11 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         expected_out.to_string()
     );
 
-    // 6. Execute Carol BUY swap (200 tUSDC -> tZKO) via JSON-RPC zekko_sendRawSwapTx
+    // 6. Execute Carol BUY swap (200 USDC -> ZKO) via JSON-RPC zekko_sendRawSwapTx
     let buy_in = 200 * 1_000_000;
     let quote_buy: SwapQuoteResponse = client
         .get(format!(
-            "{}/v1/swap/quote?pool=tZKO-tUSDC&token_in=tUSDC&amount_in={}",
+            "{}/v1/swap/quote?pool=ZKO-USDC&token_in=USDC&amount_in={}",
             node.base_url, buy_in
         ))
         .send()
@@ -567,14 +566,14 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .json()
         .await
         .unwrap();
-    assert_eq!(quote_buy.token_out, "tZKO");
+    assert_eq!(quote_buy.token_out, "ZKO");
     let min_buy_out: u128 = quote_buy.min_amount_out_1pct.parse().unwrap();
 
     let carol_buy_env = sign_swap(
         &carol,
         SWAP_DOMAIN,
-        "tZKO-tUSDC",
-        "tUSDC",
+        "ZKO-USDC",
+        "USDC",
         buy_in,
         min_buy_out,
         MIN_TX_FEE_ZEK,
@@ -615,12 +614,12 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .unwrap();
     assert_eq!(carol_after_buy.nonce, 1);
     assert_eq!(
-        carol_after_buy.balances.tusdc,
-        (FAUCET_DRIP_TUSDC - buy_in).to_string()
+        carol_after_buy.balances.usdc,
+        (FAUCET_DRIP_USDC - buy_in).to_string()
     );
     assert_eq!(
-        carol_after_buy.balances.tzko,
-        (FAUCET_DRIP_TZKO + expected_buy_out - MIN_TX_FEE_ZEK).to_string()
+        carol_after_buy.balances.zko,
+        (FAUCET_DRIP_ZKO + expected_buy_out - MIN_TX_FEE_ZEK).to_string()
     );
 
     let buy_tx: TxRecord = client
@@ -646,7 +645,7 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let pool_after = pools_after
         .pools
         .iter()
-        .find(|p| p.pool.pool_id == "tZKO-tUSDC")
+        .find(|p| p.pool.pool_id == "ZKO-USDC")
         .unwrap();
     assert_eq!(pool_after.pool.swap_count, 2);
     assert_eq!(
@@ -658,10 +657,10 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         (r_out - expected_out + buy_in).to_string()
     );
 
-    // 6b. Execute Alice tZKO -> tWBTC swap (10 tZKO) and verify nonce replay rejection
+    // 6b. Execute Alice ZKO -> WBTC swap (10 ZKO) and verify nonce replay rejection
     let wbtc_quote: SwapQuoteResponse = client
         .get(format!(
-            "{}/v1/swap/quote?pool=tZKO-tWBTC&token_in=tZKO&amount_in={}",
+            "{}/v1/swap/quote?pool=ZKO-WBTC&token_in=ZKO&amount_in={}",
             node.base_url,
             10 * ZEK_PER_ZKO
         ))
@@ -671,7 +670,7 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .json()
         .await
         .unwrap();
-    assert_eq!(wbtc_quote.token_out, "tWBTC");
+    assert_eq!(wbtc_quote.token_out, "WBTC");
     let expected_wbtc_out: u128 = wbtc_quote.amount_out.parse().unwrap();
     assert!(expected_wbtc_out > 0);
 
@@ -679,8 +678,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let replay_swap = sign_swap(
         &alice,
         SWAP_DOMAIN,
-        "tZKO-tWBTC",
-        "tZKO",
+        "ZKO-WBTC",
+        "ZKO",
         10 * ZEK_PER_ZKO,
         1,
         MIN_TX_FEE_ZEK,
@@ -698,8 +697,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     let alice_wbtc_env = sign_swap(
         &alice,
         SWAP_DOMAIN,
-        "tZKO-tWBTC",
-        "tZKO",
+        "ZKO-WBTC",
+        "ZKO",
         10 * ZEK_PER_ZKO,
         expected_wbtc_out,
         MIN_TX_FEE_ZEK,
@@ -729,7 +728,7 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .unwrap();
     assert_eq!(alice_after_wbtc.nonce, 2);
     assert_eq!(
-        alice_after_wbtc.balances.twbtc,
+        alice_after_wbtc.balances.wbtc,
         expected_wbtc_out.to_string()
     );
 
@@ -744,8 +743,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
     assert!(prom_text.contains("# TYPE zekko_chain_height gauge"));
     assert!(prom_text.contains("zekko_chain_height 4"));
     assert!(prom_text.contains("zekko_pq_verified_txs 5"));
-    assert!(prom_text.contains("zekko_pool_reserve{pool=\"tZKO-tUSDC\",asset=\"tZKO\"}"));
-    assert!(prom_text.contains("zekko_pool_reserve{pool=\"tZKO-tWBTC\",asset=\"tWBTC\"}"));
+    assert!(prom_text.contains("zekko_pool_reserve{pool=\"ZKO-USDC\",asset=\"ZKO\"}"));
+    assert!(prom_text.contains("zekko_pool_reserve{pool=\"ZKO-WBTC\",asset=\"WBTC\"}"));
 
     let json_metrics: NodeMetrics = client
         .get(format!("{}/metrics?format=json", node.base_url))

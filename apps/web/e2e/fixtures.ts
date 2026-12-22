@@ -296,7 +296,7 @@ export async function claimFaucet(
   );
 
   const startMs = Date.now();
-  await page.getByRole('button', { name: 'Request 100 tZKO + 500 tUSDC' }).click();
+  await page.getByRole('button', { name: 'Request 100 ZKO + 500 USDC' }).click();
   const res = await responsePromise;
   const elapsedMs = Date.now() - startMs;
   const status = res.status();

@@ -108,7 +108,7 @@ cd apps/web && NEXT_PUBLIC_ZEKKO_RPC_URL=http://127.0.0.1:26657 npm run dev
 ```
 
 - **Block cadence:** `30 s` default idle heartbeat (`ZEKKO_HEARTBEAT_SECS`); non-empty mempools use the `2 s` sealer. Raw issuance counters include idle block issuance and are not a token plan or calendar schedule.
-- **Test assets:** `tZKO` (18 decimals), `tUSDC` (6 decimals), `tWBTC` (8 decimals; test asset, not BTC-backed).
+- **Test assets:** `ZKO` (18 decimals), `USDC` (6 decimals; test asset, not USD-backed), `WBTC` (8 decimals; test asset, not BTC-backed).
 - **Web deployments:** Configured via `NEXT_PUBLIC_SITE_URL` and `NEXT_PUBLIC_ZEKKO_RPC_URL` (current Vercel web: `https://zekko-web-teal.vercel.app`; current Railway node: `https://zekko-testnet-node-production.up.railway.app`).
 
 ---

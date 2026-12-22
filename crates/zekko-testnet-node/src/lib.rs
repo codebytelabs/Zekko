@@ -23,7 +23,7 @@ pub use amm::{
 pub use faucet::{
     FaucetAmounts, FaucetDripResponse, FaucetError, FaucetRequest, FaucetService, RateLimitScope,
     DEFAULT_FAUCET_COOLDOWN_SECS, DEFAULT_FAUCET_IP_MAX_PER_HOUR, ENV_FAUCET_COOLDOWN_SECS,
-    ENV_FAUCET_IP_MAX_PER_HOUR, FAUCET_DRIP_TUSDC, FAUCET_DRIP_TZKO, FAUCET_IP_WINDOW_SECS,
+    ENV_FAUCET_IP_MAX_PER_HOUR, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO, FAUCET_IP_WINDOW_SECS,
 };
 pub use rpc::{
     build_router, build_router_with_cors, build_router_with_faucet_cooldown,
@@ -38,7 +38,8 @@ pub use state::{
 };
 pub use tx::{
     compute_key_id_from_envelope, compute_tx_id, derive_address_from_envelope,
-    verify_and_parse_transfer_tx, verify_post_quantum_envelope, AssetId, SwapSummary,
-    TransferIntent, TxRecord, TxValidationError, VerifiedTransfer, CHAIN_ID, CHAIN_NAME,
-    FAUCET_DOMAIN, MIN_TX_FEE_ZEK, SWAP_DOMAIN, TX_DOMAIN,
+    normalize_asset_symbol, normalize_pool_id, normalize_tx_record, verify_and_parse_transfer_tx,
+    verify_post_quantum_envelope, AssetId, SwapSummary, TransferIntent, TxRecord,
+    TxValidationError, VerifiedTransfer, CHAIN_ID, CHAIN_NAME, FAUCET_DOMAIN, MIN_TX_FEE_ZEK,
+    SWAP_DOMAIN, TX_DOMAIN,
 };

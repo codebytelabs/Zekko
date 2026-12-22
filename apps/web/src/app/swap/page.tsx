@@ -9,7 +9,7 @@ import {
 
 const PAGE_TITLE = 'Testnet AMM DEX Swap — Dual-Signed Execution';
 const PAGE_DESCRIPTION =
-  'Swap testnet tZKO, tUSDC, and tWBTC in constant-product AMM pools (x * y = k) using locally signed NIST FIPS 204 ML-DSA-65 hybrid signature envelopes.';
+  'Swap testnet ZKO, USDC, and WBTC in constant-product AMM pools (x * y = k) using locally signed NIST FIPS 204 ML-DSA-65 hybrid signature envelopes.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,

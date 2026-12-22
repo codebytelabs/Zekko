@@ -17,7 +17,7 @@ const CHECKLIST_STEPS: readonly ChecklistStep[] = [
   { id: 'wallet', number: 1, label: 'Create Wallet', href: '/wallet' },
   { id: 'faucet', number: 2, label: 'Claim Faucet', href: '/faucet' },
   { id: 'transfer', number: 3, label: 'Send Transfer', href: '/wallet' },
-  { id: 'swap', number: 4, label: 'Swap tZKO', href: '/swap' },
+  { id: 'swap', number: 4, label: 'Swap ZKO', href: '/swap' },
   { id: 'verify', number: 5, label: 'Verify Proof', href: '/explorer' },
 ];
 

@@ -12,11 +12,11 @@ export interface TokenBadgeProps {
 
 function getTokenAccentClasses(asset: TestnetAsset): string {
   switch (asset) {
-    case 'tZKO':
+    case 'ZKO':
       return 'border-brand-primary/50 bg-brand-primary-subtle text-brand-primary';
-    case 'tUSDC':
+    case 'USDC':
       return 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok';
-    case 'tWBTC':
+    case 'WBTC':
       return 'border-brand-signal/50 bg-brand-signal-subtle text-brand-signal';
   }
 }

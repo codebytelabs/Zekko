@@ -26,7 +26,7 @@ export const ZEKKO_FAUCET_DOMAIN = 'zekko-testnet-1:faucet:v1';
 /** Default post-quantum hybrid signature scheme used on testnet. */
 export const ZEKKO_DEFAULT_SCHEME: TestnetHybridScheme = 'hybrid-ed25519-mldsa65';
 
-/** Minimum required transaction fee in base units (`0.001 tZKO` = `10^15 zek`). */
+/** Minimum required transaction fee in base units (`0.001 ZKO` = `10^15 zek`). */
 export const ZEKKO_MIN_TX_FEE_ZEK = 1_000_000_000_000_000n;
 
 /** Maximum ZKO supply cap in whole ZKO (`21,000,000,000,000`). */
@@ -35,7 +35,7 @@ export const ZEKKO_MAX_SUPPLY_ZKO = 21_000_000_000_000n;
 /** Native testnet currency metadata. */
 export const ZEKKO_NATIVE_CURRENCY = {
   name: 'Testnet Zekko',
-  symbol: 'tZKO',
+  symbol: 'ZKO',
   decimals: 18,
 } as const;
 
@@ -47,13 +47,13 @@ export type TestnetHybridScheme =
   | 'hybrid-secp256k1-mldsa87';
 
 /** Supported testnet asset symbols. */
-export type TestnetAsset = 'tZKO' | 'tUSDC' | 'tWBTC';
+export type TestnetAsset = 'ZKO' | 'USDC' | 'WBTC';
 
 /** Decimal precision per supported testnet asset. */
 export const ASSET_DECIMALS: Readonly<Record<TestnetAsset, number>> = {
-  tZKO: 18,
-  tUSDC: 6,
-  tWBTC: 8,
+  ZKO: 18,
+  USDC: 6,
+  WBTC: 8,
 };
 
 /** Canonical JSON transfer intent signed inside a client `HybridEnvelope`. */
@@ -170,9 +170,9 @@ export interface TxsPage {
 
 /** Per-asset account balance map (decimal strings in base units). */
 export interface AddressBalances {
-  tZKO: string;
-  tUSDC: string;
-  tWBTC: string;
+  ZKO: string;
+  USDC: string;
+  WBTC: string;
 }
 
 /** Account portfolio and transaction history returned by `GET /v1/address/:addr`. */
@@ -232,8 +232,8 @@ export interface FaucetResponse {
   tx_id: string;
   height_hint?: number;
   amounts: {
-    tZKO: string;
-    tUSDC: string;
+    ZKO: string;
+    USDC: string;
   };
   next_allowed_unix?: number;
 }
@@ -279,7 +279,7 @@ export interface NodeMetrics {
   total_issued_zek?: string;
   max_supply_zek?: string;
   faucet_treasury_zek?: string;
-  faucet_treasury_tzko?: string;
+  faucet_treasury_zko?: string;
   pools?: AmmPoolState[];
   raw?: string;
 }

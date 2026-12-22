@@ -519,8 +519,8 @@ export function WalletClient(): React.ReactElement {
                     </div>
                     <p
                       data-testid={
-                        assetMeta.symbol === 'tZKO'
-                          ? 'wallet-balance-tzko'
+                        assetMeta.symbol === 'ZKO'
+                          ? 'wallet-balance-zko'
                           : undefined
                       }
                       className="mt-2 font-mono text-2xl font-semibold tabular-nums text-ink-primary"
@@ -576,7 +576,7 @@ export function WalletClient(): React.ReactElement {
                 />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <h2 className="font-display text-sm font-semibold text-ink-primary">
-                    Receive tZKO / tUSDC
+                    Receive ZKO / USDC
                   </h2>
                   <p className="text-xs leading-relaxed text-ink-secondary">
                     Scan this ISO/IEC 18004 QR code with any phone camera or scanner to copy your

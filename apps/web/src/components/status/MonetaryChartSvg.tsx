@@ -24,7 +24,7 @@ interface HalvingEpochPoint {
   cumulativePct: number;
 }
 
-function formatZkoCompact(value: number): string {
+function formatSupplyCompact(value: number): string {
   if (value >= 1_000_000_000_000) {
     return `${(value / 1_000_000_000_000).toFixed(3)}T`;
   }
@@ -196,7 +196,7 @@ export function MonetaryChartSvg({
             Testnet issuance curve (not a token plan) — includes idle block issuance
           </title>
           <desc id="monetary-chart-desc">
-            Step bar chart of raw testnet block rewards halving every 210,000 blocks from 50,000,000 tZKO in epoch 0, overlaid with the cumulative issuance curve. Includes idle heartbeat block issuance; epoch math is arithmetic, not a calendar schedule.
+            Step bar chart of raw testnet block rewards halving every 210,000 blocks from 50,000,000 ZKO in epoch 0, overlaid with the cumulative issuance curve. Includes idle heartbeat block issuance; epoch math is arithmetic, not a calendar schedule.
           </desc>
 
           {/* Horizontal gridlines aligned with supply quartiles */}
@@ -225,7 +225,7 @@ export function MonetaryChartSvg({
             fontSize="10"
             fontFamily="var(--font-mono)"
           >
-            TESTNET CAP · 21,000,000,000,000 tZKO (includes idle block issuance)
+            TESTNET CAP · 21,000,000,000,000 ZKO (includes idle block issuance)
           </text>
 
           {/* Epoch block reward bars */}
@@ -353,7 +353,7 @@ export function MonetaryChartSvg({
                 fontSize="10"
                 fontFamily="var(--font-mono)"
               >
-                {tick === 0 ? '0' : `${formatZkoCompact(tick)}`}
+                {tick === 0 ? '0' : `${formatSupplyCompact(tick)}`}
               </text>
             );
           })}
@@ -371,7 +371,7 @@ export function MonetaryChartSvg({
                 fontSize="10"
                 fontFamily="var(--font-mono)"
               >
-                {tick === 0 ? '0' : formatZkoCompact(tick)}
+                {tick === 0 ? '0' : formatSupplyCompact(tick)}
               </text>
             );
           })}
@@ -462,7 +462,7 @@ export function MonetaryChartSvg({
           <div>
             <p className="text-xs text-ink-muted">Cumulative End-of-Epoch</p>
             <p className="mt-0.5 font-mono text-sm text-brand-signal tabular-nums">
-              {formatZkoCompact(activeEpoch.cumulativeZko)} ZKO ({activeEpoch.cumulativePct.toFixed(2)}%)
+              {formatSupplyCompact(activeEpoch.cumulativeZko)} ZKO ({activeEpoch.cumulativePct.toFixed(2)}%)
             </p>
           </div>
         </div>
@@ -499,7 +499,7 @@ export function MonetaryChartSvg({
                     {formatGroupedInt(pt.rewardZko)} ZKO
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-ink-secondary tabular-nums">
-                    {formatZkoCompact(pt.epochIssuedZko)} ZKO
+                    {formatSupplyCompact(pt.epochIssuedZko)} ZKO
                   </td>
                   <td className="px-3 py-2 text-right font-mono text-ink-primary tabular-nums">
                     {pt.cumulativePct.toFixed(2)}%

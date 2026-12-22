@@ -303,7 +303,7 @@ pub fn derive_pq_seed(scheme: CryptoScheme, master_seed: &[u8; 32]) -> [u8; 32] 
         blocks: [
           {
             type: 'paragraph',
-            text: '`crates/zekko-testnet-node` runs a hardened Axum server enforcing a `256 KiB` HTTP body cap (`MAX_HTTP_BODY_BYTES`), explicit CORS allowlisting (`ZEKKO_CORS_ORIGINS`), CPU-offloaded `tokio::task::spawn_blocking` signature verification, a rate-limited faucet, and constant-product AMM pools (`tZKO`, `tUSDC`, `tWBTC`).',
+            text: '`crates/zekko-testnet-node` runs a hardened Axum server enforcing a `256 KiB` HTTP body cap (`MAX_HTTP_BODY_BYTES`), explicit CORS allowlisting (`ZEKKO_CORS_ORIGINS`), CPU-offloaded `tokio::task::spawn_blocking` signature verification, a rate-limited faucet, and constant-product AMM pools (`ZKO`, `USDC`, `WBTC`).',
           },
           {
             type: 'list',
@@ -457,7 +457,7 @@ assert_eq!(entries[0].seq, 0);`,
             items: [
               'Supported RPC methods: `zekko_requestAccounts`, `zekko_accounts`, `zekko_chainId`, `zekko_signEnvelope`, `zekko_switchRpc`.',
               'Emitted events: `accountsChanged`, `chainChanged`, `disconnect`.',
-              'Assets supported: `tZKO` (18 decimals), `tUSDC` (6 decimals), `tWBTC` (8 decimals).',
+              'Assets supported: `ZKO` (18 decimals), `USDC` (6 decimals; test asset, not USD-backed), `WBTC` (8 decimals; test asset, not BTC-backed).',
             ],
           },
         ],
@@ -494,7 +494,7 @@ assert_eq!(entries[0].seq, 0);`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus). Copy these parameters into local scripts or custom RPC clients (minimum fee `0.001 tZKO` = `10^15 zek`).',
+            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus). Copy these parameters into local scripts or custom RPC clients (minimum fee `0.001 ZKO` = `10^15 zek`).',
           },
           {
             type: 'add-testnet-card',
@@ -517,9 +517,9 @@ assert_eq!(entries[0].seq, 0);`,
               ['GET', '/v1/blocks/:height', 'Full block detail including ordered TxRecord array.'],
               ['GET', '/v1/txs', 'Latest confirmed & pending transactions.'],
               ['GET', '/v1/tx/:txid', 'Single transaction record with full HybridEnvelope.'],
-              ['GET', '/v1/address/:addr', 'Account nonce, tZKO/tUSDC/tWBTC balances, and tx history.'],
+              ['GET', '/v1/address/:addr', 'Account nonce, ZKO/USDC/WBTC balances, and tx history.'],
               ['POST', '/v1/tx/submit', 'Submit a client-signed HybridEnvelope transfer.'],
-              ['POST', '/v1/faucet', 'Request rate-limited testnet tZKO + tUSDC drip.'],
+              ['POST', '/v1/faucet', 'Request rate-limited testnet ZKO + USDC drip.'],
               ['GET', '/v1/pools', 'Constant-product AMM pool reserves and spot prices.'],
               ['GET', '/v1/swap/quote', 'Deterministic swap quote with price_impact_bps and fee_amount.'],
               ['POST', '/v1/swap/submit', 'Submit a client-signed HybridEnvelope AMM swap.'],
@@ -535,8 +535,8 @@ assert_eq!(entries[0].seq, 0);`,
 curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq
 curl -s "\${ZEKKO_RPC_URL}/v1/blocks?limit=5" | jq
 
-# Quote a 10 tZKO -> tUSDC swap (10 * 10^18 zek)
-curl -s "\${ZEKKO_RPC_URL}/v1/swap/quote?pool_id=tZKO-tUSDC&token_in=tZKO&amount_in=10000000000000000000" | jq
+# Quote a 10 ZKO -> USDC swap (10 * 10^18 zek)
+curl -s "\${ZEKKO_RPC_URL}/v1/swap/quote?pool_id=ZKO-USDC&token_in=ZKO&amount_in=10000000000000000000" | jq
 
 # Request faucet drip (rate-limited per IP and address)
 curl -s -X POST "\${ZEKKO_RPC_URL}/v1/faucet" \\

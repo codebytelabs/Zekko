@@ -28,47 +28,48 @@ pub const FAUCET_DOMAIN: &str = "zekko-testnet-1:faucet:v1";
 /// Context string matching `@zekko/pq-sdk` (`zekko-wasm`) and `zekko-crypto`.
 const HYBRID_KEY_ID_CONTEXT: &[u8] = b"ZEKKO_HYBRID_ID_v1";
 
-/// Minimum required transaction fee in base units (`0.001 tZKO` = `10^15 zek`).
+/// Minimum required transaction fee in base units (`0.001 ZKO` = `10^15 zek`).
 pub const MIN_TX_FEE_ZEK: u128 = ZEK_PER_ZKO / 1_000;
 
-/// Base units per 1 `tUSDC` (6 decimals).
-pub const TUSDC_UNITS_PER_TOKEN: u128 = 1_000_000;
+/// Base units per 1 `USDC` (6 decimals).
+pub const USDC_UNITS_PER_TOKEN: u128 = 1_000_000;
 
-/// Base units per 1 `tWBTC` (8 decimals).
-pub const TWBTC_UNITS_PER_TOKEN: u128 = 100_000_000;
+/// Base units per 1 `WBTC` (8 decimals).
+pub const WBTC_UNITS_PER_TOKEN: u128 = 100_000_000;
 
 /// Supported testnet assets tracked per account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AssetId {
-    /// Native testnet gas and staking asset (`1 tZKO = 10^18 zek`).
-    #[serde(rename = "tZKO")]
-    TZko,
-    /// Testnet USD Coin (`1 tUSDC = 10^6` units).
-    #[serde(rename = "tUSDC")]
-    TUsdc,
-    /// Testnet Wrapped Bitcoin (`1 tWBTC = 10^8` units).
-    #[serde(rename = "tWBTC")]
-    TWbtc,
+    /// Native testnet gas and staking asset (`1 ZKO = 10^18 zek`).
+    #[serde(rename = "ZKO", alias = "tZKO")]
+    Zko,
+    /// Testnet USD Coin (`1 USDC = 10^6` units).
+    #[serde(rename = "USDC", alias = "tUSDC")]
+    Usdc,
+    /// Testnet Wrapped Bitcoin (`1 WBTC = 10^8` units).
+    #[serde(rename = "WBTC", alias = "tWBTC")]
+    Wbtc,
 }
 
 impl AssetId {
-    /// Parse an asset symbol (`"tZKO"`, `"tUSDC"`, `"tWBTC"`, case-insensitive).
+    /// Parse an asset symbol (`"ZKO"`, `"USDC"`, `"WBTC"`, case-insensitive).
+    /// Also accepts legacy `t`-prefixed aliases (`"tZKO"`, `"tUSDC"`, `"tWBTC"`).
     pub fn parse(raw: &str) -> Result<Self, TxValidationError> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "tzko" | "zko" => Ok(Self::TZko),
-            "tusdc" | "usdc" => Ok(Self::TUsdc),
-            "twbtc" | "wbtc" => Ok(Self::TWbtc),
+            "zko" | "tzko" => Ok(Self::Zko),
+            "usdc" | "tusdc" => Ok(Self::Usdc),
+            "wbtc" | "twbtc" => Ok(Self::Wbtc),
             other => Err(TxValidationError::UnsupportedAsset(other.to_owned())),
         }
     }
 
-    /// Canonical wire symbol (`"tZKO"`, `"tUSDC"`, or `"tWBTC"`).
+    /// Canonical wire symbol (`"ZKO"`, `"USDC"`, or `"WBTC"`).
     #[must_use]
     pub const fn symbol(self) -> &'static str {
         match self {
-            Self::TZko => "tZKO",
-            Self::TUsdc => "tUSDC",
-            Self::TWbtc => "tWBTC",
+            Self::Zko => "ZKO",
+            Self::Usdc => "USDC",
+            Self::Wbtc => "WBTC",
         }
     }
 
@@ -76,15 +77,52 @@ impl AssetId {
     #[must_use]
     pub const fn decimals(self) -> u8 {
         match self {
-            Self::TZko => 18,
-            Self::TUsdc => 6,
-            Self::TWbtc => 8,
+            Self::Zko => 18,
+            Self::Usdc => 6,
+            Self::Wbtc => 8,
         }
     }
 }
 
+/// Normalize legacy `t`-prefixed asset symbols to canonical symbols (`"ZKO"`, `"USDC"`, `"WBTC"`).
+#[must_use]
+pub fn normalize_asset_symbol(raw: &str) -> &str {
+    match raw.trim() {
+        "tZKO" => "ZKO",
+        "tUSDC" => "USDC",
+        "tWBTC" => "WBTC",
+        other => other,
+    }
+}
+
+/// Normalize legacy `t`-prefixed pool IDs to canonical IDs (`"ZKO-USDC"`, `"ZKO-WBTC"`).
+#[must_use]
+pub fn normalize_pool_id(raw: &str) -> &str {
+    match raw.trim() {
+        "tZKO-tUSDC" => "ZKO-USDC",
+        "tZKO-tWBTC" => "ZKO-WBTC",
+        other => other,
+    }
+}
+
+/// Normalize legacy `t`-prefixed display symbols on a [`TxRecord`] read from storage
+/// without modifying the signed [`HybridEnvelope`].
+#[must_use]
+pub fn normalize_tx_record(mut rec: TxRecord) -> TxRecord {
+    rec.asset = normalize_asset_symbol(&rec.asset).to_owned();
+    if rec.tx_type == "swap" {
+        rec.to = normalize_pool_id(&rec.to).to_owned();
+    }
+    if let Some(ref mut swap) = rec.swap_details {
+        swap.pool_id = normalize_pool_id(&swap.pool_id).to_owned();
+        swap.token_in = normalize_asset_symbol(&swap.token_in).to_owned();
+        swap.token_out = normalize_asset_symbol(&swap.token_out).to_owned();
+    }
+    rec
+}
+
 fn default_asset_symbol() -> String {
-    "tZKO".to_owned()
+    "ZKO".to_owned()
 }
 
 /// Canonical JSON transfer payload signed inside a client [`HybridEnvelope`].
@@ -96,13 +134,13 @@ pub struct TransferIntent {
     pub from: String,
     /// Recipient Bech32m address (`zk1...`).
     pub to: String,
-    /// Asset symbol (`"tZKO"`, `"tUSDC"`, or `"tWBTC"`). Defaults to `"tZKO"` if omitted.
+    /// Asset symbol (`"ZKO"`, `"USDC"`, or `"WBTC"`). Defaults to `"ZKO"` if omitted.
     #[serde(default = "default_asset_symbol")]
     pub asset: String,
     /// Integer transfer amount in base units encoded as a decimal string.
     #[serde(alias = "amount_zek")]
     pub amount: String,
-    /// Integer fee in `zek` (`10^-18 tZKO`) encoded as a decimal string.
+    /// Integer fee in `zek` (`10^-18 ZKO`) encoded as a decimal string.
     pub fee_zek: String,
     /// Sender monotonic account nonce (replay protection).
     pub nonce: u64,
@@ -113,7 +151,7 @@ pub struct TransferIntent {
 /// Optional swap execution metadata attached to AMM swap transactions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwapSummary {
-    /// AMM pool identifier (e.g. `"tZKO-tUSDC"`).
+    /// AMM pool identifier (e.g. `"ZKO-USDC"`).
     pub pool_id: String,
     /// Input asset symbol.
     pub token_in: String,
@@ -147,7 +185,7 @@ pub struct TxRecord {
     pub from: String,
     /// Recipient Bech32m address (`zk1...`) or pool identifier for swaps.
     pub to: String,
-    /// Primary asset symbol (`"tZKO"`, `"tUSDC"`, or `"tWBTC"`).
+    /// Primary asset symbol (`"ZKO"`, `"USDC"`, or `"WBTC"`).
     pub asset: String,
     /// Primary amount in base units (decimal string).
     pub amount: String,
@@ -257,7 +295,7 @@ pub enum TxValidationError {
     },
 
     /// Unsupported asset symbol.
-    #[error("unsupported asset `{0}` (expected tZKO, tUSDC, or tWBTC)")]
+    #[error("unsupported asset `{0}` (expected ZKO, USDC, or WBTC)")]
     UnsupportedAsset(String),
 
     /// Numeric string failed `u128` parsing or was zero where positive is required.
@@ -270,7 +308,7 @@ pub enum TxValidationError {
     },
 
     /// Fee was below [`MIN_TX_FEE_ZEK`].
-    #[error("fee {actual} zek is below minimum {min} zek (0.001 tZKO)")]
+    #[error("fee {actual} zek is below minimum {min} zek (0.001 ZKO)")]
     FeeTooLow {
         /// Submitted fee.
         actual: u128,

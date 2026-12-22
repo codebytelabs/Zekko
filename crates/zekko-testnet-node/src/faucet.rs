@@ -4,7 +4,7 @@
 //! Enforces a per-address cooldown (`600` seconds by default, overridable via
 //! `ZEKKO_FAUCET_COOLDOWN_SECS`) plus a per-IP hourly sliding-window quota (`20`
 //! claims/hour by default, overridable via `ZEKKO_FAUCET_IP_MAX_PER_HOUR`).
-//! Dispenses `100 tZKO` + `500 tUSDC` from the Genesis Faucet Treasury via real
+//! Dispenses `100 ZKO` + `500 USDC` from the Genesis Faucet Treasury via real
 //! post-quantum [`HybridEd25519MlDsa65`](CryptoScheme::HybridEd25519MlDsa65)
 //! attestations.
 //!
@@ -14,7 +14,7 @@
 //! `from` address remains the deterministic [`faucet_treasury_address`](crate::faucet_treasury_address).
 
 use crate::state::{now_unix, NodeError, NodeState};
-use crate::tx::{AssetId, FAUCET_DOMAIN, TUSDC_UNITS_PER_TOKEN};
+use crate::tx::{AssetId, FAUCET_DOMAIN, USDC_UNITS_PER_TOKEN};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -42,11 +42,11 @@ pub const DEFAULT_FAUCET_IP_MAX_PER_HOUR: usize = 20;
 /// Sliding-window duration for the per-IP faucet quota (`1` hour).
 pub const FAUCET_IP_WINDOW_SECS: u64 = 3600;
 
-/// Native testnet amount dispensed per faucet drip (`100 tZKO` in `zek`).
-pub const FAUCET_DRIP_TZKO: u128 = 100 * ZEK_PER_ZKO;
+/// Native testnet amount dispensed per faucet drip (`100 ZKO` in `zek`).
+pub const FAUCET_DRIP_ZKO: u128 = 100 * ZEK_PER_ZKO;
 
-/// Stablecoin testnet amount dispensed per faucet drip (`500 tUSDC` in base units).
-pub const FAUCET_DRIP_TUSDC: u128 = 500 * TUSDC_UNITS_PER_TOKEN;
+/// Stablecoin testnet amount dispensed per faucet drip (`500 USDC` in base units).
+pub const FAUCET_DRIP_USDC: u128 = 500 * USDC_UNITS_PER_TOKEN;
 
 /// Maximum cached rate-limit entries per map before expired records are pruned.
 const MAX_RATE_ENTRIES_BEFORE_PRUNE: usize = 4096;
@@ -61,12 +61,12 @@ pub struct FaucetRequest {
 /// Token amounts dispensed by a single faucet drip, encoded as base-unit decimal strings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FaucetAmounts {
-    /// Dispensed `tZKO` amount in `zek` (`10^-18 tZKO`).
-    #[serde(rename = "tZKO")]
-    pub tzko: String,
-    /// Dispensed `tUSDC` amount in base units (`10^-6 tUSDC`).
-    #[serde(rename = "tUSDC")]
-    pub tusdc: String,
+    /// Dispensed `ZKO` amount in `zek` (`10^-18 ZKO`).
+    #[serde(rename = "ZKO", alias = "tZKO")]
+    pub zko: String,
+    /// Dispensed `USDC` amount in base units (`10^-6 USDC`).
+    #[serde(rename = "USDC", alias = "tUSDC")]
+    pub usdc: String,
 }
 
 /// Response returned on an accepted faucet disbursement.
@@ -76,7 +76,7 @@ pub struct FaucetDripResponse {
     pub tx_id: String,
     /// Hint for the upcoming block height expected to include this drip.
     pub height_hint: u64,
-    /// Base-unit amounts dispensed (`100 tZKO` and `500 tUSDC`).
+    /// Base-unit amounts dispensed (`100 ZKO` and `500 USDC`).
     pub amounts: FaucetAmounts,
     /// UNIX timestamp (seconds) when the next claim becomes eligible.
     pub next_allowed_unix: u64,
@@ -290,8 +290,8 @@ impl FaucetService {
             "chain_id": crate::tx::CHAIN_ID,
             "to": canonical_addr,
             "amounts": {
-                AssetId::TZko.symbol(): FAUCET_DRIP_TZKO.to_string(),
-                AssetId::TUsdc.symbol(): FAUCET_DRIP_TUSDC.to_string(),
+                AssetId::Zko.symbol(): FAUCET_DRIP_ZKO.to_string(),
+                AssetId::Usdc.symbol(): FAUCET_DRIP_USDC.to_string(),
             },
             "seq": seq,
             "timestamp_unix": ts_unix,
@@ -302,8 +302,7 @@ impl FaucetService {
             .sign_envelope(FAUCET_DOMAIN, &payload)
             .map_err(|e| FaucetError::Signing(e.to_string()))?;
 
-        let record =
-            state.submit_faucet_drip(addr, FAUCET_DRIP_TZKO, FAUCET_DRIP_TUSDC, envelope)?;
+        let record = state.submit_faucet_drip(addr, FAUCET_DRIP_ZKO, FAUCET_DRIP_USDC, envelope)?;
 
         if self.ip_max_per_hour > 0 {
             if guard.hits_by_ip.len() >= MAX_RATE_ENTRIES_BEFORE_PRUNE {
@@ -337,8 +336,8 @@ impl FaucetService {
             tx_id: record.tx_id,
             height_hint,
             amounts: FaucetAmounts {
-                tzko: FAUCET_DRIP_TZKO.to_string(),
-                tusdc: FAUCET_DRIP_TUSDC.to_string(),
+                zko: FAUCET_DRIP_ZKO.to_string(),
+                usdc: FAUCET_DRIP_USDC.to_string(),
             },
             next_allowed_unix,
         })

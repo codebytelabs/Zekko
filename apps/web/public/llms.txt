@@ -63,7 +63,7 @@ zekko-scan repo ./my-repo --format sarif --out sarif.json
 - Local RPC / WS: `http://127.0.0.1:26657` / `ws://127.0.0.1:26657/ws`
 - Reference Railway RPC / WS: `https://zekko-testnet-node-production.up.railway.app` / `wss://zekko-testnet-node-production.up.railway.app/ws`
 - Block cadence: `30 s` default idle heartbeat (`ZEKKO_HEARTBEAT_SECS`); non-empty mempools use the `2 s` sealer. Raw issuance counters include idle block issuance and are not a token plan or calendar schedule.
-- Test assets: `tZKO` (18 decimals), `tUSDC` (6 decimals), `tWBTC` (8 decimals; test asset, not BTC-backed).
+- Test assets: `ZKO` (18 decimals), `USDC` (6 decimals; test asset, not USD-backed), `WBTC` (8 decimals; test asset, not BTC-backed).
 - REST routes: `/health`, `/metrics`, `/v1/metrics`, `/v1/info`, `/v1/blocks`, `/v1/blocks/:height`, `/v1/txs`, `/v1/tx/:txid`, `/v1/address/:addr`, `/v1/faucet`, `/v1/tx/submit`, `/v1/pools`, `/v1/swap/quote`, `/v1/swap/submit`.
 - JSON-RPC 2.0 (`POST /rpc`): `zekko_chainInfo`, `zekko_getLatestBlocks`, `zekko_getBlockByHeight`, `zekko_getTx`, `zekko_getLatestTxs`, `zekko_getAddressSummary`, `zekko_sendRawHybridTx`, `zekko_requestFaucet`, `zekko_getPools`, `zekko_sendRawSwapTx`.
 

@@ -50,9 +50,9 @@ export const TESTNET_ASSET_OPTIONS: readonly {
   readonly name: string;
   readonly maxDisplayDecimals: number;
 }[] = [
-  { symbol: 'tZKO', name: 'Testnet Zekko', maxDisplayDecimals: 6 },
-  { symbol: 'tUSDC', name: 'Testnet USD Coin', maxDisplayDecimals: 2 },
-  { symbol: 'tWBTC', name: 'Testnet Wrapped Bitcoin', maxDisplayDecimals: 8 },
+  { symbol: 'ZKO', name: 'Testnet Zekko', maxDisplayDecimals: 6 },
+  { symbol: 'USDC', name: 'Testnet USD Coin', maxDisplayDecimals: 2 },
+  { symbol: 'WBTC', name: 'Testnet Wrapped Bitcoin', maxDisplayDecimals: 8 },
 ];
 
 /**
@@ -171,5 +171,5 @@ export function safeParseBigInt(raw: string | undefined): bigint {
  * Check whether a string looks like a known `TestnetAsset`.
  */
 export function isTestnetAsset(value: string): value is TestnetAsset {
-  return value === 'tZKO' || value === 'tUSDC' || value === 'tWBTC';
+  return value === 'ZKO' || value === 'USDC' || value === 'WBTC';
 }

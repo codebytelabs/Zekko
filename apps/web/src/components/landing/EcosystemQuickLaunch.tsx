@@ -58,7 +58,7 @@ const LAUNCH_CARDS: readonly LaunchCard[] = [
     group: 'Testnet demo',
     title: 'Testnet Faucet',
     description:
-      'Request rate-limited 100 tZKO and 500 tUSDC test assets to exercise envelope submission and polling.',
+      'Request rate-limited 100 ZKO and 500 USDC test assets to exercise envelope submission and polling.',
     cta: 'Open Faucet',
     notice: TESTNET_NOTICE,
     icon: <Droplets className="h-4 w-4 text-brand-primary" aria-hidden="true" />,

@@ -713,7 +713,7 @@ function buildBrandkitBoardHtml() {
           <div class="type-body">IBM Plex Sans 400/500 — Institutional clarity across explorer tables, custody workflows, and cryptographic documentation.</div>
           <div class="type-mono">
             <span>zk1q9x7v...4m2p</span>
-            <span>100.0000 tZKO</span>
+            <span>100.0000 ZKO</span>
             <span>0.48 ms</span>
           </div>
         </div>

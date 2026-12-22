@@ -42,8 +42,8 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
     expect(poolsBeforeRes.ok()).toBe(true);
     const poolsBeforeRaw = (await poolsBeforeRes.json()) as PoolDto[] | { pools: PoolDto[] };
     const poolsBefore = Array.isArray(poolsBeforeRaw) ? poolsBeforeRaw : poolsBeforeRaw.pools;
-    const usdcPoolBefore = poolsBefore.find((p) => p.pool_id === 'tZKO-tUSDC');
-    expect(usdcPoolBefore, 'tZKO-tUSDC pool must exist').toBeDefined();
+    const usdcPoolBefore = poolsBefore.find((p) => p.pool_id === 'ZKO-USDC');
+    expect(usdcPoolBefore, 'ZKO-USDC pool must exist').toBeDefined();
 
     // Create + fund wallet
     await newWallet(page);
@@ -60,13 +60,13 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
 
     await page.getByRole('link', { name: 'Swap on AMM' }).click();
     await expect(page).toHaveURL(/\/swap$/);
-    await waitForBalance(page, '[data-testid="nav-balance-tzko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(page, '[data-testid="nav-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
 
-    // Default pool must be tZKO-tUSDC and tZKO-tWBTC must live inside Experimental pools optgroup
+    // Default pool must be ZKO-USDC and ZKO-WBTC must live inside Experimental pools optgroup
     const poolSelect = page.locator('#swap-pool-select');
-    await expect(poolSelect).toHaveValue('tZKO-tUSDC');
+    await expect(poolSelect).toHaveValue('ZKO-USDC');
     await expect(
-      poolSelect.locator('optgroup[label="Experimental pools"] option[value="tZKO-tWBTC"]')
+      poolSelect.locator('optgroup[label="Experimental pools"] option[value="ZKO-WBTC"]')
     ).toBeAttached();
     await expect(page.getByText('Estimated pool price impact; excludes fees.')).toBeVisible();
     await expect(page.getByText(/LP Fee \(/)).toBeVisible();
@@ -74,20 +74,20 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
     await expect(page.getByText('Slippage Tolerance')).toBeVisible();
     await expect(page.getByText('Minimum Received')).toBeVisible();
 
-    // Check quote on experimental pool (tZKO-tWBTC) and verify honest label + live reserve
-    await poolSelect.selectOption('tZKO-tWBTC');
+    // Check quote on experimental pool (ZKO-WBTC) and verify honest label + live reserve
+    await poolSelect.selectOption('ZKO-WBTC');
     await expect(
       page.locator('p, span').filter({ hasText: 'Test asset · not BTC-backed' }).first()
     ).toBeVisible();
     await expect(page.getByText(/Current RPC reserve:/i)).toBeVisible();
-    await page.getByRole('button', { name: 'Sell tZKO' }).click();
+    await page.getByRole('button', { name: 'Sell ZKO' }).click();
     await page.fill('#swap-amount-in', '10');
     const output = page.locator('output[for="swap-amount-in"]');
     await expect(output).not.toHaveText(/^(?:0|Updating\.\.\.)$/, { timeout: 15_000 });
 
-    // Switch back to default tZKO-tUSDC and execute SELL 20 tZKO -> tUSDC
-    await poolSelect.selectOption('tZKO-tUSDC');
-    await page.getByRole('button', { name: 'Sell tZKO' }).click();
+    // Switch back to default ZKO-USDC and execute SELL 20 ZKO -> USDC
+    await poolSelect.selectOption('ZKO-USDC');
+    await page.getByRole('button', { name: 'Sell ZKO' }).click();
     await page.fill('#swap-amount-in', '20');
     const swapBtn = page.getByRole('button', { name: 'Sign & Swap (FIPS 204)' });
     await expect(swapBtn).toBeEnabled({ timeout: 20_000 });
@@ -106,13 +106,13 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
     const poolsAfterSellRes = await request.get(`${RPC_URL}/v1/pools`);
     const poolsAfterSellRaw = (await poolsAfterSellRes.json()) as PoolDto[] | { pools: PoolDto[] };
     const poolsAfterSell = Array.isArray(poolsAfterSellRaw) ? poolsAfterSellRaw : poolsAfterSellRaw.pools;
-    const usdcPoolAfterSell = poolsAfterSell.find((p) => p.pool_id === 'tZKO-tUSDC');
+    const usdcPoolAfterSell = poolsAfterSell.find((p) => p.pool_id === 'ZKO-USDC');
     expect(usdcPoolAfterSell?.swap_count).toBeGreaterThan(usdcPoolBefore?.swap_count ?? 0);
     expect(usdcPoolAfterSell?.reserve_a).not.toBe(usdcPoolBefore?.reserve_a);
 
-    // Start new swap: BUY tZKO with 25 tUSDC
+    // Start new swap: BUY ZKO with 25 USDC
     await page.getByRole('button', { name: 'New Swap' }).click();
-    await page.getByRole('button', { name: 'Buy tZKO' }).click();
+    await page.getByRole('button', { name: 'Buy ZKO' }).click();
     await page.fill('#swap-amount-in', '25');
     await expect(swapBtn).toBeEnabled({ timeout: 20_000 });
     await swapBtn.click();
@@ -130,7 +130,7 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
     const poolsFinalRes = await request.get(`${RPC_URL}/v1/pools`);
     const poolsFinalRaw = (await poolsFinalRes.json()) as PoolDto[] | { pools: PoolDto[] };
     const poolsFinal = Array.isArray(poolsFinalRaw) ? poolsFinalRaw : poolsFinalRaw.pools;
-    const usdcPoolFinal = poolsFinal.find((p) => p.pool_id === 'tZKO-tUSDC');
+    const usdcPoolFinal = poolsFinal.find((p) => p.pool_id === 'ZKO-USDC');
     expect(usdcPoolFinal?.swap_count).toBeGreaterThan(usdcPoolAfterSell?.swap_count ?? 0);
 
     await assertNoHorizontalOverflow(page, '/swap');
@@ -148,9 +148,9 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
 
     const mockPools = [
       {
-        pool_id: 'tZKO-tUSDC',
-        token_a: 'tZKO',
-        token_b: 'tUSDC',
+        pool_id: 'ZKO-USDC',
+        token_a: 'ZKO',
+        token_b: 'USDC',
         reserve_a: '1000000000000000000000000',
         reserve_b: '500000000000',
         fee_bps: 30,
@@ -161,9 +161,9 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
         spot_price_a_per_b: '2.00000000',
       },
       {
-        pool_id: 'tZKO-tWBTC',
-        token_a: 'tZKO',
-        token_b: 'tWBTC',
+        pool_id: 'ZKO-WBTC',
+        token_a: 'ZKO',
+        token_b: 'WBTC',
         reserve_a: '500000000000000000000000',
         reserve_b: '100000000',
         fee_bps: 30,
@@ -201,9 +201,9 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
           address: addr,
           nonce: 0,
           balances: {
-            tZKO: '500000000000000000000',
-            tUSDC: '500000000',
-            tWBTC: '0',
+            ZKO: '500000000000000000000',
+            USDC: '500000000',
+            WBTC: '0',
           },
         }),
       });
@@ -218,10 +218,10 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
 
     await page.route('**/v1/swap/quote*', async (route) => {
       const reqUrl = new URL(route.request().url());
-      const pool = reqUrl.searchParams.get('pool') ?? 'tZKO-tUSDC';
-      const tokenIn = reqUrl.searchParams.get('token_in') ?? 'tZKO';
+      const pool = reqUrl.searchParams.get('pool') ?? 'ZKO-USDC';
+      const tokenIn = reqUrl.searchParams.get('token_in') ?? 'ZKO';
       const amountIn = reqUrl.searchParams.get('amount_in') ?? '0';
-      const tokenOut = tokenIn === 'tZKO' ? 'tUSDC' : 'tZKO';
+      const tokenOut = tokenIn === 'ZKO' ? 'USDC' : 'ZKO';
 
       if (quoteMode === 'offline') {
         await route.abort('failed');
@@ -291,7 +291,7 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
     const swapBtn = page.getByRole('button', { name: 'Sign & Swap (FIPS 204)' });
 
     // Default pool & honest empty state
-    await expect(poolSelect).toHaveValue('tZKO-tUSDC');
+    await expect(poolSelect).toHaveValue('ZKO-USDC');
     await expect(impactEl).toHaveText('—');
     await expect(page.getByText('Estimated pool price impact; excludes fees.')).toBeVisible();
     await expect(page.getByText(/LP Fee \(/)).toBeVisible();
@@ -302,17 +302,17 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
 
     // Experimental group + honest asset label + live reserve (no hardcoded promise)
     await expect(
-      poolSelect.locator('optgroup[label="Experimental pools"] option[value="tZKO-tWBTC"]')
+      poolSelect.locator('optgroup[label="Experimental pools"] option[value="ZKO-WBTC"]')
     ).toBeAttached();
-    await poolSelect.selectOption('tZKO-tWBTC');
+    await poolSelect.selectOption('ZKO-WBTC');
     await expect(
       page.locator('p, span').filter({ hasText: 'Test asset · not BTC-backed' }).first()
     ).toBeVisible();
-    await expect(page.getByText(/Current RPC reserve:.*1 tWBTC/i)).toBeVisible();
-    await poolSelect.selectOption('tZKO-tUSDC');
+    await expect(page.getByText(/Current RPC reserve:.*1 WBTC/i)).toBeVisible();
+    await poolSelect.selectOption('ZKO-USDC');
 
-    // Switch to Sell tZKO and test 0 bps -> "Under 0.01%" (never "0.00%")
-    await page.getByRole('button', { name: 'Sell tZKO' }).click();
+    // Switch to Sell ZKO and test 0 bps -> "Under 0.01%" (never "0.00%")
+    await page.getByRole('button', { name: 'Sell ZKO' }).click();
     quoteMode = 'bps0';
     await amountInput.fill('10');
     await expect(impactEl).toHaveText('Under 0.01%');
@@ -351,9 +351,9 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
     await expect(page.getByText('Estimate only · live quote required').first()).toBeVisible();
     await expect(swapBtn).toBeDisabled();
 
-    // Default tZKO/tUSDC Buy direction works too
+    // Default ZKO/USDC Buy direction works too
     quoteMode = 'bps1';
-    await page.getByRole('button', { name: 'Buy tZKO' }).click();
+    await page.getByRole('button', { name: 'Buy ZKO' }).click();
     await expect(swapBtn).toBeDisabled();
     await amountInput.fill('5');
     await expect(impactEl).toHaveText('0.01%');

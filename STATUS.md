@@ -42,7 +42,7 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview | `wasm32-unknown-unknown` build (`246.36 KiB` gzipped `.wasm`), `wasm-bindgen = "0.2.130"` |
 | `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Released (`v0.1.0-scanner` Git tag; not on crates.io) | Offline `repo` &amp; `keys` scanner (CycloneDX 1.6 CBOM, SARIF 2.1.0, Markdown/JSON, `--fail-on`, `--fail-under`); externally verified on `v0.1.0-scanner` (`52635819`) |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness (not a protocol audit) |
-| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-1` `redb` node (`30 s` default idle heartbeat, `2 s` active sealer), REST + JSON-RPC 2.0 + `/ws`, faucet, AMM pools (`tZKO-tUSDC`, `tZKO-tWBTC`) |
+| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-1` `redb` node (`30 s` default idle heartbeat, `2 s` active sealer), REST + JSON-RPC 2.0 + `/ws`, faucet, AMM pools (`ZKO-USDC`, `ZKO-WBTC`) |
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | Source preview | TypeScript/ESM wrapper (`tsc` + `vitest run`) over `zekko-wasm` |
 | `@zekko/design-tokens` | [`packages/design-tokens`](packages/design-tokens) | Internal | Sovereign Lattice Vault tokens, Tailwind preset |
 | `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | Internal preview | `window.zekko` connector, RPC/WS client, evaluation Web Vault (`file:../pq-sdk`) |

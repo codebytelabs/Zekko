@@ -221,7 +221,7 @@ export function BlockDetailClient({
  Block Reward
                 </dt>
                 <dd className="font-mono font-medium tabular-nums text-ink-primary sm:col-span-2">
-                  {formatAssetSafe(block.block_reward_zek, 'tZKO', 8)}
+                  {formatAssetSafe(block.block_reward_zek, 'ZKO', 8)}
                 </dd>
               </div>
 
@@ -324,7 +324,7 @@ export function BlockDetailClient({
                           {formatAssetSafe(tx.amount, tx.asset, 6)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums text-ink-secondary">
-                          {formatAssetSafe(tx.fee_zek, 'tZKO', 6)}
+                          {formatAssetSafe(tx.fee_zek, 'ZKO', 6)}
                         </td>
                         <td className="px-4 py-3">
                           <DualSealBadge

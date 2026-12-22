@@ -232,7 +232,7 @@ export function parseHumanReadablePayload(
             { label: 'Chain', value: String(parsed.chain_id ?? 'zekko-testnet-1') },
             { label: 'From', value: parsed.from },
             { label: 'To', value: parsed.to },
-            { label: 'Asset', value: String(parsed.asset ?? 'tZKO') },
+            { label: 'Asset', value: String(parsed.asset ?? 'ZKO') },
             { label: 'Amount (base)', value: parsed.amount },
             { label: 'Fee (zek)', value: String(parsed.fee_zek ?? '-') },
             { label: 'Nonce', value: String(parsed.nonce ?? '-') },

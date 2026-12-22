@@ -37,7 +37,7 @@ interface DemoResult {
 const SAMPLE_PAYLOAD = JSON.stringify({
   chain_id: 'zekko-testnet-1',
   action: 'transfer',
-  asset: 'tZKO',
+  asset: 'ZKO',
   amount: '25.0000',
   nonce: 0,
 });

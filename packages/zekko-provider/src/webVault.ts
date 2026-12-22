@@ -628,7 +628,7 @@ export class ZekkoWebVault {
       chain_id: params.chainId ?? ZEKKO_CHAIN_ID,
       from: address,
       to: params.to.trim(),
-      asset: params.asset ?? 'tZKO',
+      asset: params.asset ?? 'ZKO',
       amount: amount.toString(),
       fee_zek: feeZek.toString(),
       nonce: params.nonce,

@@ -4,6 +4,7 @@
  */
 
 import {
+  type AddressBalances,
   type AddressSummary,
   type AmmPoolState,
   type BlockDetail,
@@ -24,6 +25,87 @@ import {
   type WsConnectionStatus,
   type WsEvent,
 } from './types.js';
+
+const LEGACY_ASSET_SYMBOL_MAP: Readonly<Record<string, TestnetAsset>> = {
+  tZKO: 'ZKO',
+  tUSDC: 'USDC',
+  tWBTC: 'WBTC',
+};
+
+/** Normalize a canonical or legacy-prefixed asset symbol (`tZKO` -> `ZKO`, etc.). */
+export function normalizeAssetSymbol(symbol: string): string {
+  const trimmed = symbol.trim();
+  return LEGACY_ASSET_SYMBOL_MAP[trimmed] ?? trimmed;
+}
+
+/** Normalize a canonical or legacy-prefixed AMM pool ID (`tZKO-tUSDC` -> `ZKO-USDC`, etc.). */
+export function normalizePoolId(poolId: string): string {
+  const trimmed = poolId.trim();
+  if (!trimmed.includes('-')) {
+    return normalizeAssetSymbol(trimmed);
+  }
+  return trimmed
+    .split('-')
+    .map((part) => normalizeAssetSymbol(part))
+    .join('-');
+}
+
+/** Normalize account balance maps from either canonical (`ZKO`/`USDC`/`WBTC`) or legacy keys. */
+export function normalizeBalances(
+  raw: Partial<Record<string, string>> | null | undefined
+): AddressBalances {
+  return {
+    ZKO: raw?.['ZKO'] ?? raw?.['tZKO'] ?? '0',
+    USDC: raw?.['USDC'] ?? raw?.['tUSDC'] ?? '0',
+    WBTC: raw?.['WBTC'] ?? raw?.['tWBTC'] ?? '0',
+  };
+}
+
+/** Normalize faucet drip amounts from either canonical (`ZKO`/`USDC`) or legacy keys. */
+export function normalizeFaucetAmounts(
+  raw: Partial<Record<string, string>> | null | undefined
+): FaucetResponse['amounts'] {
+  return {
+    ZKO: raw?.['ZKO'] ?? raw?.['tZKO'] ?? '0',
+    USDC: raw?.['USDC'] ?? raw?.['tUSDC'] ?? '0',
+  };
+}
+
+/** Normalize AMM pool state symbols and pool IDs to canonical names. */
+export function normalizePoolState(pool: AmmPoolState): AmmPoolState {
+  return {
+    ...pool,
+    pool_id: normalizePoolId(pool.pool_id),
+    token_a: normalizeAssetSymbol(pool.token_a),
+    token_b: normalizeAssetSymbol(pool.token_b),
+  };
+}
+
+/** Normalize swap quote symbols and pool IDs to canonical names. */
+export function normalizeSwapQuote(quote: SwapQuoteResponse): SwapQuoteResponse {
+  return {
+    ...quote,
+    pool_id: normalizePoolId(quote.pool_id),
+    token_in: normalizeAssetSymbol(quote.token_in),
+    token_out: normalizeAssetSymbol(quote.token_out),
+  };
+}
+
+/** Normalize transaction asset and optional swap details to canonical names. */
+export function normalizeTxRecord(tx: TxRecord): TxRecord {
+  return {
+    ...tx,
+    asset: normalizeAssetSymbol(tx.asset),
+    swap_details: tx.swap_details
+      ? {
+          ...tx.swap_details,
+          pool_id: normalizePoolId(tx.swap_details.pool_id),
+          token_in: normalizeAssetSymbol(tx.swap_details.token_in),
+          token_out: normalizeAssetSymbol(tx.swap_details.token_out),
+        }
+      : null,
+  };
+}
 
 const FALLBACK_PUBLIC_RPC_URL = 'https://testnet-rpc.zekko.network';
 const LOCALHOST_RPC_URL = 'http://127.0.0.1:26657';
@@ -308,13 +390,21 @@ export class ZekkoRpcClient {
     if (!Number.isInteger(height) || height < 0) {
       throw new Error(`Invalid block height: ${height}`);
     }
-    return this.requestJson<BlockDetail>(`/v1/blocks/${height}`);
+    const block = await this.requestJson<BlockDetail>(`/v1/blocks/${height}`);
+    return {
+      ...block,
+      txs: Array.isArray(block.txs) ? block.txs.map(normalizeTxRecord) : [],
+    };
   }
 
   /** `GET /v1/txs?limit=` */
   async getTxs(limit = 20): Promise<TxsPage> {
     const params = new URLSearchParams({ limit: String(limit) });
-    return this.requestJson<TxsPage>(`/v1/txs?${params.toString()}`);
+    const page = await this.requestJson<TxsPage>(`/v1/txs?${params.toString()}`);
+    return {
+      ...page,
+      txs: Array.isArray(page.txs) ? page.txs.map(normalizeTxRecord) : [],
+    };
   }
 
   /** `GET /v1/tx/:txid` */
@@ -323,7 +413,8 @@ export class ZekkoRpcClient {
     if (!clean) {
       throw new Error('Transaction ID cannot be empty');
     }
-    return this.requestJson<TxRecord>(`/v1/tx/${encodeURIComponent(clean)}`);
+    const tx = await this.requestJson<TxRecord>(`/v1/tx/${encodeURIComponent(clean)}`);
+    return normalizeTxRecord(tx);
   }
 
   /** `GET /v1/address/:addr` */
@@ -332,15 +423,31 @@ export class ZekkoRpcClient {
     if (!clean) {
       throw new Error('Address cannot be empty');
     }
-    return this.requestJson<AddressSummary>(`/v1/address/${encodeURIComponent(clean)}`);
+    const summary = await this.requestJson<
+      Omit<AddressSummary, 'balances'> & { balances?: Partial<Record<string, string>> }
+    >(`/v1/address/${encodeURIComponent(clean)}`);
+    return {
+      ...summary,
+      balances: normalizeBalances(summary.balances),
+      txs: Array.isArray(summary.txs) ? summary.txs.map(normalizeTxRecord) : [],
+      ...(summary.pending_txs !== undefined
+        ? { pending_txs: summary.pending_txs.map(normalizeTxRecord) }
+        : {}),
+    };
   }
 
   /** `POST /v1/faucet` */
   async requestFaucet(address: string): Promise<FaucetResponse> {
-    return this.requestJson<FaucetResponse>('/v1/faucet', {
+    const res = await this.requestJson<
+      Omit<FaucetResponse, 'amounts'> & { amounts?: Partial<Record<string, string>> }
+    >('/v1/faucet', {
       method: 'POST',
       body: JSON.stringify({ address: address.trim() }),
     });
+    return {
+      ...res,
+      amounts: normalizeFaucetAmounts(res.amounts),
+    };
   }
 
   /** `POST /v1/tx/submit` */
@@ -354,7 +461,8 @@ export class ZekkoRpcClient {
   /** `GET /v1/pools` */
   async getPools(): Promise<AmmPoolState[]> {
     const res = await this.requestJson<AmmPoolState[] | { pools: AmmPoolState[] }>('/v1/pools');
-    return Array.isArray(res) ? res : res.pools;
+    const list = Array.isArray(res) ? res : res.pools;
+    return Array.isArray(list) ? list.map(normalizePoolState) : [];
   }
 
   /** `GET /v1/swap/quote?pool=&token_in=&amount_in=` */
@@ -368,7 +476,8 @@ export class ZekkoRpcClient {
       token_in: tokenIn.trim(),
       amount_in: typeof amountIn === 'bigint' ? amountIn.toString() : amountIn.trim(),
     });
-    return this.requestJson<SwapQuoteResponse>(`/v1/swap/quote?${params.toString()}`);
+    const quote = await this.requestJson<SwapQuoteResponse>(`/v1/swap/quote?${params.toString()}`);
+    return normalizeSwapQuote(quote);
   }
 
   /** `POST /v1/swap/submit` */
@@ -399,15 +508,23 @@ export class ZekkoRpcClient {
         );
       }
       try {
-        const raw = JSON.parse(text) as Partial<NodeMetrics>;
-        const normalizedUptime = raw.uptime_secs ?? raw.uptime_seconds ?? 0;
+        const raw = JSON.parse(text) as Partial<NodeMetrics> & {
+          faucet_treasury_tzko?: string;
+        };
+        const { faucet_treasury_tzko: legacyFaucetTreasury, ...rest } = raw;
+        const faucetTreasuryZko = rest.faucet_treasury_zko ?? legacyFaucetTreasury;
+        const normalizedUptime = rest.uptime_secs ?? rest.uptime_seconds ?? 0;
         return {
-          ...raw,
-          height: raw.height ?? 0,
+          ...rest,
+          height: rest.height ?? 0,
           uptime_secs: normalizedUptime,
-          mempool_depth: raw.mempool_depth ?? 0,
-          total_txs: raw.total_txs ?? 0,
-          pq_verified_txs: raw.pq_verified_txs ?? 0,
+          mempool_depth: rest.mempool_depth ?? 0,
+          total_txs: rest.total_txs ?? 0,
+          pq_verified_txs: rest.pq_verified_txs ?? 0,
+          ...(faucetTreasuryZko !== undefined
+            ? { faucet_treasury_zko: faucetTreasuryZko }
+            : {}),
+          ...(Array.isArray(rest.pools) ? { pools: rest.pools.map(normalizePoolState) } : {}),
         };
       } catch {
         return parsePrometheusMetrics(text);
@@ -506,11 +623,10 @@ export class ZekkoRpcClient {
         if (closed || typeof ev.data !== 'string') return;
         try {
           const parsed = JSON.parse(ev.data) as Partial<WsEvent>;
-          if (
-            (parsed.type === 'block' || parsed.type === 'tx') &&
-            parsed.data !== undefined
-          ) {
-            onEvent(parsed as WsEvent);
+          if (parsed.type === 'block' && parsed.data !== undefined) {
+            onEvent({ type: 'block', data: parsed.data });
+          } else if (parsed.type === 'tx' && parsed.data !== undefined) {
+            onEvent({ type: 'tx', data: normalizeTxRecord(parsed.data) });
           }
         } catch {
           // Ignore malformed frames cleanly

@@ -491,7 +491,7 @@ export function TxDetailClient({
               <div className="grid grid-cols-1 gap-1 px-5 py-3.5 sm:grid-cols-3 sm:gap-4">
                 <dt className="font-mono text-xs text-ink-secondary">Network Fee</dt>
                 <dd className="font-mono text-xs tabular-nums text-ink-primary sm:col-span-2">
-                  {formatAssetSafe(tx.fee_zek, 'tZKO', 18)}
+                  {formatAssetSafe(tx.fee_zek, 'ZKO', 18)}
                 </dd>
               </div>
 
