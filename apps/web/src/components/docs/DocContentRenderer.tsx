@@ -7,9 +7,36 @@ import type { CalloutTone, DocBlock, DocSection } from '@/content/docs/types';
 import { AddTestnetCard } from './AddTestnetCard';
 import { CodeCopyBlock } from './CodeCopyBlock';
 
+function isSafeDocHref(href: string): boolean {
+  return (
+    href.startsWith('https://') ||
+    href.startsWith('http://') ||
+    href.startsWith('/') ||
+    href.startsWith('#')
+  );
+}
+
 function renderInlineText(text: string): React.ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  const parts = text.split(/(\[[^\]]+\]\([^)\s]+\)|`[^`]+`|\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
+    const linkMatch = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
+    if (linkMatch) {
+      const label = linkMatch[1] ?? '';
+      const href = linkMatch[2] ?? '';
+      if (isSafeDocHref(href)) {
+        const isExternal = href.startsWith('https://') || href.startsWith('http://');
+        return (
+          <a
+            key={idx}
+            href={href}
+            {...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+            className="text-brand-primary underline decoration-brand-primary/40 underline-offset-2 transition-colors hover:decoration-brand-primary"
+          >
+            {renderInlineText(label)}
+          </a>
+        );
+      }
+    }
     if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
       return (
         <code

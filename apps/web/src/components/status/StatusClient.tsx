@@ -55,6 +55,10 @@ const FAUCET_DRIP_USDC_UNITS = 500n * 1_000_000n;
 
 const GITHUB_REPO_URL = 'https://github.com/codebytelabs/Zekko';
 const GITHUB_REPO_BASE = 'https://github.com/codebytelabs/Zekko/blob/main';
+const SCANNER_RELEASE_TAG = 'v0.1.1-scanner';
+const SCANNER_RELEASE_URL = `${GITHUB_REPO_URL}/releases/tag/${SCANNER_RELEASE_TAG}`;
+const PQ_SDK_VERSION = 'v0.1.0';
+const PQ_SDK_URL = `${GITHUB_REPO_URL}/tree/main/packages/pq-sdk`;
 const TESTNET_NOTICE =
   'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending';
 
@@ -279,7 +283,7 @@ async function runFullEndpointProbe(rawRpcUrl: string): Promise<EndpointSnapshot
         return {
           status,
           latencyMs: res.latencyMs,
-          detail: `HTTP ${res.httpStatus} · status=${res.data.status} · v${res.data.version}`,
+          detail: `HTTP ${res.httpStatus} · status=${res.data.status} · zekko-testnet-node v${res.data.version}`,
           data: res.data,
         };
       })
@@ -835,7 +839,7 @@ export function StatusClient(): React.ReactElement {
               {liveChainId ?? '—'}
             </p>
             <p className="mt-1 font-mono text-xs text-ink-secondary">
-              Node {healthData ? `v${healthData.version}` : '—'}
+              zekko-testnet-node {healthData ? `v${healthData.version}` : '—'}
             </p>
           </div>
 
@@ -868,6 +872,61 @@ export function StatusClient(): React.ReactElement {
               Sig-verified: {livePqTxs !== null ? formatInt(livePqTxs) : '—'} ({pqShareLabel})
             </p>
           </div>
+        </div>
+
+        {/* Component Versions (independently versioned per crate/release tag) */}
+        <div className="mt-3 rounded-sm border border-hairline bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h3 className="font-mono text-xs font-medium text-ink-primary">
+              Component Versions
+            </h3>
+            <p className="text-xs text-ink-muted">
+              Components are versioned independently; Git release tags advance per component.
+            </p>
+          </div>
+          <dl className="mt-2.5 grid gap-3 border-t border-hairline pt-2.5 text-xs sm:grid-cols-3">
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-ink-muted">Testnet node (zekko-testnet-node)</dt>
+              <dd className="font-mono text-ink-primary">
+                {healthData ? `v${healthData.version}` : '—'}
+                <span className="ml-2 font-sans text-ink-muted">
+                  live /health · Cargo crate
+                </span>
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-ink-muted">CLI scanner (zekko-scan)</dt>
+              <dd className="font-mono text-ink-primary">
+                <a
+                  href={SCANNER_RELEASE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-brand-primary hover:underline"
+                >
+                  {SCANNER_RELEASE_TAG}
+                </a>
+                <span className="ml-2 font-sans text-ink-muted">
+                  release tag · crate v0.1.0
+                </span>
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-ink-muted">TS / WASM SDK (@zekko/pq-sdk)</dt>
+              <dd className="font-mono text-ink-primary">
+                <a
+                  href={PQ_SDK_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-brand-primary hover:underline"
+                >
+                  {PQ_SDK_VERSION}
+                </a>
+                <span className="ml-2 font-sans text-ink-muted">
+                  package.json · not yet on npm
+                </span>
+              </dd>
+            </div>
+          </dl>
         </div>
       </section>
 
@@ -982,7 +1041,7 @@ export function StatusClient(): React.ReactElement {
                       </span>
                       <span className="font-mono text-xs text-ink-muted tabular-nums">
                         {customSnapshot.health.data
-                          ? `chain=${customSnapshot.health.data.chain_id} · #${formatInt(customSnapshot.health.data.height)} · v${customSnapshot.health.data.version}`
+                          ? `chain=${customSnapshot.health.data.chain_id} · #${formatInt(customSnapshot.health.data.height)} · zekko-testnet-node v${customSnapshot.health.data.version}`
                           : 'No chain metadata returned'}
                       </span>
                     </div>

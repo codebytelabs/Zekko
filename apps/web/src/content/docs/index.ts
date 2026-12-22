@@ -64,7 +64,11 @@ function flattenBlockText(guide: DocGuide, sectionIndex: number): string {
 }
 
 function makeSnippet(text: string, query: string): string {
-  const clean = text.replace(/`/g, '').replace(/\s+/g, ' ').trim();
+  const clean = text
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+    .replace(/`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   const idx = clean.toLowerCase().indexOf(query);
   if (idx === -1) {
     return clean.slice(0, 128) + (clean.length > 128 ? '...' : '');
