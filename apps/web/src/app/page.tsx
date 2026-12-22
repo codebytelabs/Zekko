@@ -18,9 +18,10 @@ import {
   type FaqItem,
 } from '@/components/seo/JsonLd';
 
-const HOME_TITLE = 'Zekko Scan — Offline Cryptography Inventory (CBOM & SARIF)';
+const HOME_TITLE =
+  'Zekko — Post-Quantum Security, ML-DSA-65 Hybrid Signatures & CBOM Scanner';
 const HOME_DESCRIPTION =
-  'Run Zekko Scan locally or in CI to inventory cryptography and export CycloneDX 1.6 CBOM and SARIF 2.1.0. Try browser WASM hybrid signature verification with no wallet required.';
+  'Post-quantum infrastructure in pure Rust: offline cryptography inventory (CycloneDX 1.6 CBOM & SARIF 2.1.0), NIST FIPS 204 ML-DSA-65 hybrid verification (~8,702/sec/core, 114.63 µs native, 246 KiB gz WASM), and live testnet sandbox.';
 
 export const metadata: Metadata = {
   title: {
