@@ -58,10 +58,11 @@ export function Hero(): React.ReactElement {
                 />
                 <span>Install &amp; run offline (v0.1.0-scanner)</span>
               </span>
-              <span>offline · no network</span>
+              <span>Rust 1.89+ · offline</span>
             </div>
             <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-ink-primary">
-              <code>{`cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
+              <code>{`# Requires Rust 1.89+ (run rustup update stable if needed)
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
 zekko-scan repo ./my-repo --format cbom --out cbom.json
 zekko-scan repo ./my-repo --format sarif --out sarif.json`}</code>
             </pre>

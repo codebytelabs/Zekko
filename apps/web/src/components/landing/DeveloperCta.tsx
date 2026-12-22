@@ -14,12 +14,12 @@ const SNIPPETS: Record<
   scan: {
     label: 'zekko-scan (CLI)',
     filename: 'scan-repo.sh',
-    code: `# Install from verified Git tag v0.1.0-scanner (not yet on crates.io)
+    code: `# Requires Rust 1.89+ (CI tested on 1.100.1; not yet on crates.io)
 cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
 
 zekko-scan repo ./my-repo --format cbom --out cbom.json
 zekko-scan repo ./my-repo --format sarif --out sarif.json`,
-    note: 'Outputs CycloneDX 1.6 CBOM and SARIF 2.1.0 offline. Verified on Git tag v0.1.0-scanner; not yet published on crates.io.',
+    note: 'Requires Rust 1.89+ (run rustup update stable if rustc is older). Outputs CycloneDX 1.6 CBOM and SARIF 2.1.0 offline; not yet on crates.io.',
   },
   rust: {
     label: 'zekko-crypto (Rust)',

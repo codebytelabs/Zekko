@@ -30,7 +30,7 @@
 
 ### Install from verified Git tag ([`v0.1.0-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.0-scanner))
 
-Requires `rustc 1.100.1` (see [`rust-toolchain.toml`](rust-toolchain.toml)). Externally verified against immutable tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`; not yet published on crates.io):
+Requires **Rust 1.89+** (`uuid@1.29.3`; CI pins `rustc 1.100.1` in [`rust-toolchain.toml`](rust-toolchain.toml)). Note that `cargo install --git` does not read `rust-toolchain.toml`, so check `rustc --version` first (and run `rustup update stable` if needed). On macOS with Homebrew, ensure `/opt/homebrew/opt/rustup/bin` comes before `/opt/homebrew/bin` in `PATH`. Externally verified against immutable tag `v0.1.0-scanner` (`526358198cf0c5f6f3cb50440f9d7895f75732b5`; not yet published on crates.io):
 
 ```bash
 cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.0-scanner zekko-scan
