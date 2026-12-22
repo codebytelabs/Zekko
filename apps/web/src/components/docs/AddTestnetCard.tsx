@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Layers,
   PlusCircle,
   Radio,
@@ -27,10 +28,14 @@ import {
 const EVM_CHAIN_ID_DEC = 8_022_785;
 const EVM_CHAIN_ID_HEX = '0x7a6b01';
 const LOCAL_RPC_URL = 'http://127.0.0.1:26657';
-const DEFAULT_EXPLORER_URL = 'https://zekko.network/explorer';
+const DEFAULT_EXPLORER_URL = 'https://explorer.zekko.network';
+const EXTENSION_RELEASE_URL =
+  'https://github.com/codebytelabs/Zekko/releases/tag/v1.0.0-wallet-extension';
 
 interface Eip1193Provider {
   isMetaMask?: boolean;
+  isTrust?: boolean;
+  isTrustWallet?: boolean;
   isPhantom?: boolean;
   isRabby?: boolean;
   isCoinbaseWallet?: boolean;
@@ -43,9 +48,14 @@ interface PhantomWindow {
   solana?: { isPhantom?: boolean };
 }
 
+interface TrustWalletWindow {
+  ethereum?: Eip1193Provider;
+}
+
 interface InjectedWindow extends Window {
   ethereum?: Eip1193Provider;
   phantom?: PhantomWindow;
+  trustwallet?: TrustWalletWindow;
 }
 
 interface NetworkField {
@@ -61,12 +71,19 @@ interface WalletActionStatus {
 
 function getInjectedProviders(): {
   metamask: Eip1193Provider | null;
+  trustWallet: Eip1193Provider | null;
   phantomEvm: Eip1193Provider | null;
   phantomSolana: boolean;
   anyEvm: Eip1193Provider | null;
 } {
   if (typeof window === 'undefined') {
-    return { metamask: null, phantomEvm: null, phantomSolana: false, anyEvm: null };
+    return {
+      metamask: null,
+      trustWallet: null,
+      phantomEvm: null,
+      phantomSolana: false,
+      anyEvm: null,
+    };
   }
   const win = window as InjectedWindow;
   const phantomEvm = win.phantom?.ethereum ?? null;
@@ -78,12 +95,21 @@ function getInjectedProviders(): {
       ? [rootEth]
       : [];
 
-  const metamask =
-    list.find((p) => p.isMetaMask && !p.isPhantom && !p.isRabby) ??
-    (rootEth && rootEth.isMetaMask && !rootEth.isPhantom ? rootEth : null);
+  const trustWallet =
+    list.find((p) => Boolean(p.isTrust || p.isTrustWallet)) ??
+    win.trustwallet?.ethereum ??
+    (rootEth && (rootEth.isTrust || rootEth.isTrustWallet) ? rootEth : null);
 
-  const anyEvm = metamask ?? rootEth ?? phantomEvm ?? null;
-  return { metamask, phantomEvm, phantomSolana, anyEvm };
+  const metamask =
+    list.find(
+      (p) => p.isMetaMask && !p.isPhantom && !p.isRabby && !p.isTrust && !p.isTrustWallet
+    ) ??
+    (rootEth && rootEth.isMetaMask && !rootEth.isPhantom && !rootEth.isTrust && !rootEth.isTrustWallet
+      ? rootEth
+      : null);
+
+  const anyEvm = trustWallet ?? metamask ?? rootEth ?? phantomEvm ?? null;
+  return { metamask, trustWallet, phantomEvm, phantomSolana, anyEvm };
 }
 
 function toWalletErrorMessage(err: unknown): string {
@@ -106,11 +132,13 @@ export function AddTestnetCard(): React.ReactElement {
   const [busyTarget, setBusyTarget] = useState<string | null>(null);
   const [detected, setDetected] = useState<{
     metamask: boolean;
+    trustWallet: boolean;
     phantomEvm: boolean;
     phantomSolana: boolean;
     anyEvm: boolean;
   }>({
     metamask: false,
+    trustWallet: false,
     phantomEvm: false,
     phantomSolana: false,
     anyEvm: false,
@@ -120,6 +148,7 @@ export function AddTestnetCard(): React.ReactElement {
     const found = getInjectedProviders();
     setDetected({
       metamask: found.metamask !== null,
+      trustWallet: found.trustWallet !== null,
       phantomEvm: found.phantomEvm !== null,
       phantomSolana: found.phantomSolana,
       anyEvm: found.anyEvm !== null,
@@ -133,11 +162,7 @@ export function AddTestnetCard(): React.ReactElement {
 
   const publicWsUrl = useMemo(() => toWsUrl(publicRpcUrl), [publicRpcUrl]);
   const evmRpcEndpoint = `${publicRpcUrl}/rpc`;
-
-  const explorerUrl =
-    typeof window !== 'undefined' && window.location.origin.startsWith('http')
-      ? `${window.location.origin}/explorer`
-      : DEFAULT_EXPLORER_URL;
+  const explorerUrl = DEFAULT_EXPLORER_URL;
 
   const networkFields: readonly NetworkField[] = useMemo(
     () => [
@@ -148,8 +173,9 @@ export function AddTestnetCard(): React.ReactElement {
         value: `${ZEKKO_CHAIN_ID} · EVM ${EVM_CHAIN_ID_DEC} (${EVM_CHAIN_ID_HEX})`,
       },
       { key: 'rpc-url', label: 'Public REST / Native RPC', value: publicRpcUrl },
-      { key: 'evm-rpc', label: 'JSON-RPC 2.0 Endpoint (MetaMask)', value: evmRpcEndpoint },
+      { key: 'evm-rpc', label: 'JSON-RPC 2.0 Endpoint (EVM)', value: evmRpcEndpoint },
       { key: 'ws-url', label: 'Live WebSocket URL', value: publicWsUrl },
+      { key: 'explorer-url', label: 'Block Explorer URL', value: explorerUrl },
       { key: 'local-rpc', label: 'Local Node RPC', value: LOCAL_RPC_URL },
       {
         key: 'currency',
@@ -162,7 +188,7 @@ export function AddTestnetCard(): React.ReactElement {
         value: ZEKKO_DEFAULT_SCHEME,
       },
     ],
-    [publicRpcUrl, evmRpcEndpoint, publicWsUrl]
+    [publicRpcUrl, evmRpcEndpoint, publicWsUrl, explorerUrl]
   );
 
   const networkJsonPayload = useMemo(
@@ -206,15 +232,24 @@ export function AddTestnetCard(): React.ReactElement {
     const provider =
       target === 'phantom-evm'
         ? providers.phantomEvm
-        : providers.metamask ?? providers.anyEvm;
+        : providers.trustWallet ?? providers.metamask ?? providers.anyEvm;
+
+    const targetLabel =
+      target === 'phantom-evm'
+        ? 'Phantom (EVM)'
+        : providers.trustWallet
+          ? 'Trust Wallet'
+          : providers.metamask
+            ? 'MetaMask'
+            : 'your EVM wallet';
 
     if (!provider) {
       setActionStatus({
         kind: 'info',
         message:
           target === 'phantom-evm'
-            ? 'Phantom EVM provider not detected in this browser. Install Phantom (or copy the JSON-RPC URL below to add manually). Note: Phantom cannot sign native NIST FIPS 204 ML-DSA-65 transactions yet — use Zekko Web Vault or Zekko Chrome Extension for PQ signing.'
-            : 'No EVM browser wallet (MetaMask / Rabby / Coinbase Wallet) detected. Install MetaMask or copy the JSON-RPC URL below. For full post-quantum ML-DSA-65 signing, use the built-in Zekko Web Vault.',
+            ? 'Phantom EVM provider not detected in this browser. Install Phantom (or copy the JSON-RPC URL below to add manually). Note: Phantom cannot sign native NIST FIPS 204 ML-DSA-65 transactions yet — use Zekko Web Vault or Zekko Chrome MV3 Extension for PQ signing.'
+            : 'No EVM browser wallet (MetaMask / Trust Wallet / Rabby / Coinbase Wallet) detected. Install one or copy the JSON-RPC URL below. Native NIST FIPS 204 ML-DSA-65 signing requires Zekko Web Vault or Zekko Chrome MV3 Extension today (Chrome Web Store publishing + MetaMask Snap planned post-audit; Trust Wallet Core integration planned post-mainnet).',
       });
       return;
     }
@@ -239,9 +274,7 @@ export function AddTestnetCard(): React.ReactElement {
       });
       setActionStatus({
         kind: 'ok',
-        message: `${ZEKKO_CHAIN_NAME} (Chain ID ${EVM_CHAIN_ID_DEC}) added to ${
-          target === 'phantom-evm' ? 'Phantom (EVM)' : 'your EVM wallet'
-        }. Use Zekko Web Vault or Zekko Chrome Extension when signing post-quantum ML-DSA-65 transfers and swaps.`,
+        message: `${ZEKKO_CHAIN_NAME} (Chain ID ${EVM_CHAIN_ID_DEC}) added to ${targetLabel}. Native NIST FIPS 204 ML-DSA-65 signing stays on Zekko Web Vault or Zekko Chrome MV3 Extension.`,
       });
     } catch (err) {
       setActionStatus({
@@ -353,6 +386,15 @@ export function AddTestnetCard(): React.ReactElement {
               <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{hasExtension ? 'Connect Zekko Extension' : 'Zekko Extension'}</span>
             </button>
+            <a
+              href={EXTENSION_RELEASE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-sm border border-brand-primary/50 bg-brand-primary-subtle px-3 py-2 font-mono text-xs font-medium text-brand-primary transition-colors duration-150 hover:bg-brand-primary hover:text-ink-on-brand"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Download Extension (.zip)</span>
+            </a>
             <Link
               href="/wallet"
               prefetch={false}
@@ -363,12 +405,12 @@ export function AddTestnetCard(): React.ReactElement {
           </div>
         </div>
 
-        {/* MetaMask / EVM Wallets */}
+        {/* MetaMask / Trust / EVM Wallets */}
         <div className="flex flex-col justify-between rounded-sm border border-hairline bg-void p-4">
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="font-display text-sm font-semibold text-ink-primary">
-                MetaMask / EVM Wallets
+                MetaMask / Trust / EVM Wallets
               </span>
               <span className="rounded-xs border border-brand-signal/40 bg-brand-signal-subtle px-2 py-0.5 font-mono text-[11px] font-medium text-brand-signal">
                 EIP-3085 RPC
@@ -377,10 +419,12 @@ export function AddTestnetCard(): React.ReactElement {
             <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
               Add Zekko Testnet (Chain ID{' '}
               <code className="font-mono text-ink-primary">{EVM_CHAIN_ID_DEC}</code>) to MetaMask,
-              Rabby, or Coinbase Wallet via{' '}
-              <code className="font-mono text-ink-primary">wallet_addEthereumChain</code>. MetaMask
-              supports classical <code className="font-mono text-ink-primary">secp256k1</code> only
-              — PQ ML-DSA signing stays on Zekko Vault.
+              Trust Wallet, Rabby, or Coinbase Wallet via{' '}
+              <code className="font-mono text-ink-primary">wallet_addEthereumChain</code>. Classical
+              EVM wallets support <code className="font-mono text-ink-primary">secp256k1</code> only
+              — native NIST FIPS 204 ML-DSA-65 signing requires Zekko Web Vault or Zekko Chrome MV3
+              Extension today (Chrome Web Store + MetaMask Snap post-audit; Trust Wallet Core
+              post-mainnet).
             </p>
           </div>
           <div className="mt-4">
@@ -395,11 +439,11 @@ export function AddTestnetCard(): React.ReactElement {
               <span>
                 {busyTarget === 'metamask'
                   ? 'Requesting Wallet...'
-                  : detected.metamask
-                    ? 'Add to MetaMask'
-                    : detected.anyEvm
-                      ? 'Add to EVM Wallet'
-                      : 'Add to MetaMask / EVM'}
+                  : detected.trustWallet
+                    ? 'Add to Trust Wallet'
+                    : detected.metamask
+                      ? 'Add to MetaMask'
+                      : 'Add to MetaMask / Trust / EVM'}
               </span>
             </button>
           </div>

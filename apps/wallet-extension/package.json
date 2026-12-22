@@ -5,6 +5,7 @@
   "scripts": {
     "build": "webpack --config webpack.config.js && node scripts/copy-assets.mjs",
     "dev": "webpack --watch --config webpack.config.js",
+    "package": "npm run build && node scripts/package-zip.mjs",
     "test": "jest --config jest.config.js",
     "typecheck": "tsc --noEmit",
     "verify": "bash scripts/verify-extension.sh"

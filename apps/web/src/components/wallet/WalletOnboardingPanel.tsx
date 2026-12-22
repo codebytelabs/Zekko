@@ -5,6 +5,7 @@ import React, { useCallback, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   KeyRound,
   Lock,
   ShieldCheck,
@@ -29,6 +30,9 @@ import {
 
 type ConnectorTab = 'web-vault' | 'extension';
 type VaultAction = 'create' | 'import-seed' | 'import-backup';
+
+const EXTENSION_RELEASE_URL =
+  'https://github.com/codebytelabs/Zekko/releases/tag/v1.0.0-wallet-extension';
 
 interface WalletOnboardingPanelProps {
   onSeedCreated: (seedHex: string, zkAddress: string, scheme: TestnetHybridScheme) => void;
@@ -756,6 +760,47 @@ export function WalletOnboardingPanel({
                   : 'No injected window.zekko extension was detected in this tab. Load apps/wallet-extension in Chrome Developer Mode, or use the Built-In Web Vault tab for zero-install encrypted custody.'}
               </p>
             </div>
+
+            {!hasExtension && (
+              <div className="space-y-4 rounded-md border border-brand-primary/35 bg-void p-4">
+                <a
+                  href={EXTENSION_RELEASE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-3 font-mono text-sm font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  <span>Download Zekko Chrome Extension (v1.0.0 .zip)</span>
+                </a>
+                <div className="space-y-2 text-xs leading-relaxed text-ink-secondary">
+                  <p className="font-mono font-semibold text-ink-primary">
+                    Install unpacked in Chrome / Brave / Arc / Edge:
+                  </p>
+                  <ol className="list-inside list-decimal space-y-1.5 pl-1">
+                    <li>
+                      Download and unzip{' '}
+                      <code className="font-mono text-ink-primary">
+                        zekko-wallet-extension-v1.0.0.zip
+                      </code>{' '}
+                      (verify <code className="font-mono text-ink-primary">SHA256SUMS.txt</code>).
+                    </li>
+                    <li>
+                      Open <code className="font-mono text-ink-primary">chrome://extensions</code>{' '}
+                      and toggle <strong className="text-ink-primary">Developer mode</strong> ON.
+                    </li>
+                    <li>
+                      Click <strong className="text-ink-primary">Load unpacked</strong>, select the
+                      unzipped folder, then refresh <code className="font-mono text-ink-primary">/wallet</code>.
+                    </li>
+                  </ol>
+                  <p className="pt-1 text-ink-secondary">
+                    Chrome Web Store submission &amp; MetaMask Snap follow independent third-party
+                    audit; until then, <strong className="text-ink-primary">Web Vault</strong> works
+                    with zero install.
+                  </p>
+                </div>
+              </div>
+            )}
 
             <button
               type="button"
