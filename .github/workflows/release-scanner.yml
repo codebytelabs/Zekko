@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Release Scanner Binaries
+
+on:
+  push:
+    tags:
+      - "v*-scanner"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-scanner-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build zekko-scan (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            bin: zekko-scan
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            bin: zekko-scan
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            bin: zekko-scan
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            bin: zekko-scan
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            bin: zekko-scan.exe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: zekko-scan-${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --locked --release -p zekko-scan --target ${{ matrix.target }}
+      - name: Smoke test binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          "./target/${{ matrix.target }}/release/${{ matrix.bin }}" --version
+      - name: Package archive (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="zekko-scan-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "dist/$pkg"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/$pkg/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "dist/$pkg/" 2>/dev/null || cp README.md "dist/$pkg/"
+          tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg"
+      - name: Package archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $pkg = "zekko-scan-$env:GITHUB_REF_NAME-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "dist\$pkg" | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\${{ matrix.bin }}" "dist\$pkg\"
+          Copy-Item "README.md" "dist\$pkg\"
+          if (Test-Path "LICENSE-MIT") { Copy-Item "LICENSE-MIT" "dist\$pkg\" }
+          if (Test-Path "LICENSE-APACHE") { Copy-Item "LICENSE-APACHE" "dist\$pkg\" }
+          Compress-Archive -Path "dist\$pkg" -DestinationPath "dist\$pkg.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scanner-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Create GitHub Release with SHA256SUMS.txt
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          ls -lh
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            cat > /tmp/release-notes.md <<EOF
+          Offline cryptography inventory CLI (CycloneDX 1.6 CBOM & SARIF 2.1.0).
+
+          ### Prebuilt Binaries (zero Rust toolchain required)
+          Download the archive for your OS/architecture below and verify against \`SHA256SUMS.txt\`.
+
+          ### Install from Source (Rust 1.85+)
+          \`\`\`bash
+          cargo install --locked --git https://github.com/codebytelabs/Zekko --tag ${TAG} zekko-scan
+          \`\`\`
+          Verified on Rust 1.85.0, 1.87.0, and 1.100.1 (no \`crates.io\` publish yet).
+
+          Evaluation Developer Preview · MIT OR Apache-2.0 · Independent third-party cryptographic audit pending.
+          EOF
+            gh release create "$TAG" release-assets/* \
+              --title "Zekko Scan ${TAG%-scanner} (Developer Preview)" \
+              --latest \
+              --notes-file /tmp/release-notes.md
+          fi

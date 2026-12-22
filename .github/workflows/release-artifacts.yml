@@ -21,6 +21,33 @@ env:
   npm_config_fund: "false"
 
 jobs:
+  scanner-msrv-preflight:
+    name: Verify zekko-scan builds on MSRV (Rust 1.85)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.85.0
+      - name: Install zekko-scan from Git outside monorepo on Rust 1.85.0
+        working-directory: ${{ runner.temp }}
+        env:
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            source_ref=(--tag "$GITHUB_REF_NAME")
+          else
+            test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$SOURCE_SHA"
+            source_ref=(--rev "$SOURCE_SHA")
+          fi
+          cargo install --locked --git "$GITHUB_SERVER_URL/$SOURCE_REPO" \
+            "${source_ref[@]}" --root "$RUNNER_TEMP/zekko-scan-msrv" zekko-scan
+          "$RUNNER_TEMP/zekko-scan-msrv/bin/zekko-scan" --version
+
   scanner-preflight:
     name: Verify public-source scanner install and report schemas
     runs-on: ubuntu-latest
