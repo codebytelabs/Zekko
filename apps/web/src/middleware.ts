@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { NextResponse, type NextRequest } from 'next/server';
-import { resolveSubdomainRedirect } from './lib/subdomainRedirect';
+import { resolveSubdomainAction } from './lib/subdomainRedirect';
 
-/**
- * Redirects branded `*.zekko.network` subdomains with a permanent 308 redirect
- * to their canonical `https://zekko.network/<prefix>...` route so all surfaces
- * share a single browser origin and localStorage namespace.
- */
 export function middleware(request: NextRequest): NextResponse {
   const host =
     request.headers.get('x-forwarded-host') ?? request.headers.get('host');
-  const target = resolveSubdomainRedirect(
+  const isRscRequest =
+    request.headers.get('rsc') === '1' ||
+    request.nextUrl.searchParams.has('_rsc');
+
+  const action = resolveSubdomainAction(
     host,
     request.nextUrl.pathname,
-    request.nextUrl.search
+    request.nextUrl.search,
+    isRscRequest
   );
 
-  if (target !== null) {
-    return NextResponse.redirect(target, 308);
+  if (action?.kind === 'rewrite') {
+    const url = request.nextUrl.clone();
+    url.pathname = action.pathname;
+    return NextResponse.rewrite(url);
+  }
+
+  if (action?.kind === 'redirect') {
+    return NextResponse.redirect(action.location, 308);
   }
 
   return NextResponse.next();

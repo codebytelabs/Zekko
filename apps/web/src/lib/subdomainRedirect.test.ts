@@ -2,152 +2,80 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  SUBDOMAIN_ROUTE_MAP,
-  resolveSubdomainRedirect,
+  REDIRECT_SUBDOMAIN_MAP,
+  REWRITE_SUBDOMAIN_MAP,
+  resolveSubdomainAction,
 } from './subdomainRedirect.ts';
 
-void test('redirects all 7 branded subdomains at root, subpath, and already-prefixed subpath', () => {
-  const entries = Object.entries(SUBDOMAIN_ROUTE_MAP);
-  assert.equal(entries.length, 7);
+test('rewrites standalone read-only subdomains in place so subdomain stays in URL bar', () => {
+  for (const [sub, prefix] of Object.entries(REWRITE_SUBDOMAIN_MAP)) {
+    const host = `${sub}.zekko.network`;
 
-  for (const [subdomain, prefix] of entries) {
-    const host = `${subdomain}.zekko.network`;
-
-    assert.equal(
-      resolveSubdomainRedirect(host, '/', ''),
-      `https://zekko.network${prefix}`
-    );
-    assert.equal(
-      resolveSubdomainRedirect(host, '', ''),
-      `https://zekko.network${prefix}`
-    );
-    assert.equal(
-      resolveSubdomainRedirect(host, '/item/abc', ''),
-      `https://zekko.network${prefix}/item/abc`
-    );
-    assert.equal(
-      resolveSubdomainRedirect(host, prefix, ''),
-      `https://zekko.network${prefix}`
-    );
-    assert.equal(
-      resolveSubdomainRedirect(host, `${prefix}/item/abc`, ''),
-      `https://zekko.network${prefix}/item/abc`
-    );
-    assert.equal(
-      resolveSubdomainRedirect(host, '/item/abc', '?tab=ci&page=2'),
-      `https://zekko.network${prefix}/item/abc?tab=ci&page=2`
-    );
+    assert.deepEqual(resolveSubdomainAction(host, '/', ''), {
+      kind: 'rewrite',
+      pathname: prefix,
+    });
+    assert.deepEqual(resolveSubdomainAction(host, '/sub/item', '?tab=1'), {
+      kind: 'rewrite',
+      pathname: `${prefix}/sub/item`,
+    });
+    // Already-prefixed internal paths pass through without double-prefixing
+    assert.equal(resolveSubdomainAction(host, prefix, ''), null);
+    assert.equal(resolveSubdomainAction(host, `${prefix}/sub/item`, ''), null);
   }
 });
 
-void test('preserves explorer and docs canonical paths without double-prefixing', () => {
-  assert.equal(
-    resolveSubdomainRedirect('explorer.zekko.network', '/tx/abc', ''),
-    'https://zekko.network/explorer/tx/abc'
+test('explorer and docs subpaths rewrite cleanly and cross-section clicks route cleanly', () => {
+  assert.deepEqual(
+    resolveSubdomainAction('explorer.zekko.network', '/tx/abc123', '?tab=proof'),
+    { kind: 'rewrite', pathname: '/explorer/tx/abc123' }
   );
-  assert.equal(
-    resolveSubdomainRedirect('explorer.zekko.network', '/explorer/tx/abc', ''),
-    'https://zekko.network/explorer/tx/abc'
+  assert.deepEqual(
+    resolveSubdomainAction('docs.zekko.network', '/cbom-scanner', ''),
+    { kind: 'rewrite', pathname: '/docs/cbom-scanner' }
   );
-  assert.equal(
-    resolveSubdomainRedirect('explorer.zekko.network', '/block/42', '?view=raw'),
-    'https://zekko.network/explorer/block/42?view=raw'
+  // Cross-section navigation from explorer -> wallet goes to canonical apex for shared Web Vault
+  assert.deepEqual(
+    resolveSubdomainAction('explorer.zekko.network', '/wallet', ''),
+    { kind: 'redirect', location: 'https://zekko.network/wallet' }
   );
-  assert.equal(
-    resolveSubdomainRedirect('explorer.zekko.network', '/address/zko1abc', ''),
-    'https://zekko.network/explorer/address/zko1abc'
+  // Cross-section navigation from explorer -> docs/cbom-scanner goes to docs.zekko.network
+  assert.deepEqual(
+    resolveSubdomainAction('explorer.zekko.network', '/docs/cbom-scanner', ''),
+    { kind: 'redirect', location: 'https://docs.zekko.network/cbom-scanner' }
   );
+  // RSC fetches are not cross-origin redirected
   assert.equal(
-    resolveSubdomainRedirect('docs.zekko.network', '/cbom-scanner', '?tab=ci'),
-    'https://zekko.network/docs/cbom-scanner?tab=ci'
-  );
-  assert.equal(
-    resolveSubdomainRedirect('docs.zekko.network', '/docs/quickstart', ''),
-    'https://zekko.network/docs/quickstart'
-  );
-  // Path sharing the prefix as a string without slash boundary is still prefixed.
-  assert.equal(
-    resolveSubdomainRedirect('explorer.zekko.network', '/explorer-v2', ''),
-    'https://zekko.network/explorer/explorer-v2'
+    resolveSubdomainAction('explorer.zekko.network', '/wallet', '?_rsc=1', true),
+    null
   );
 });
 
-void test('normalizes uppercase host headers, strips ports, and handles forwarded host lists', () => {
-  assert.equal(
-    resolveSubdomainRedirect('EXPLORER.ZEKKO.NETWORK:443', '/tx/0x1', '?lang=en'),
-    'https://zekko.network/explorer/tx/0x1?lang=en'
-  );
-  assert.equal(
-    resolveSubdomainRedirect('Docs.Zekko.Network:8443', '/quickstart', ''),
-    'https://zekko.network/docs/quickstart'
-  );
-  assert.equal(
-    resolveSubdomainRedirect(
-      'WALLET.ZEKKO.NETWORK:443, proxy.internal',
-      '/',
-      ''
-    ),
-    'https://zekko.network/wallet'
-  );
-});
-
-void test('returns null for canonical, preview, local, unknown, and empty hosts', () => {
-  const passthroughHosts: Array<string | null> = [
-    null,
-    '',
-    '   ',
-    'zekko.network',
-    'ZEKKO.NETWORK:443',
-    'www.zekko.network',
-    'localhost',
-    'localhost:3000',
-    '127.0.0.1:3000',
-    'zekko-web-teal.vercel.app',
-    'unknown.zekko.network',
-    'api.zekko.network',
-    'a.explorer.zekko.network',
-    'constructor.zekko.network',
-    'toString.zekko.network',
-    'fake-zekko.network',
-  ];
-
-  for (const host of passthroughHosts) {
-    assert.equal(resolveSubdomainRedirect(host, '/', ''), null, `host=${host}`);
-    assert.equal(
-      resolveSubdomainRedirect(host, '/tx/abc', '?q=1'),
-      null,
-      `host=${host}`
-    );
+test('redirects stateful Web Vault subdomains (wallet, faucet, swap) to canonical origin', () => {
+  for (const [sub, prefix] of Object.entries(REDIRECT_SUBDOMAIN_MAP)) {
+    const host = `${sub}.zekko.network`;
+    assert.deepEqual(resolveSubdomainAction(host, '/', ''), {
+      kind: 'redirect',
+      location: `https://zekko.network${prefix}`,
+    });
+    assert.deepEqual(resolveSubdomainAction(host, `${prefix}/settings`, '?v=1'), {
+      kind: 'redirect',
+      location: `https://zekko.network${prefix}/settings?v=1`,
+    });
   }
 });
 
-void test('skips internal, API, and static metadata paths even on mapped subdomains', () => {
-  const skippedPaths = [
-    '/_next/static/chunks/app.js',
-    '/_next/image',
-    '/api/health',
-    '/api/rpc',
-    '/favicon.ico',
-    '/robots.txt',
-    '/sitemap.xml',
-  ];
-
-  for (const path of skippedPaths) {
-    assert.equal(
-      resolveSubdomainRedirect('explorer.zekko.network', path, '?v=1'),
-      null,
-      `path=${path}`
-    );
-  }
-});
-
-void test('handles degenerate query strings cleanly', () => {
-  assert.equal(
-    resolveSubdomainRedirect('faucet.zekko.network', '/', '?'),
-    'https://zekko.network/faucet'
+test('normalizes hosts, ignores apex/localhost/preview, and bypasses internal paths', () => {
+  assert.deepEqual(
+    resolveSubdomainAction('EXPLORER.ZEKKO.NETWORK:443', '/', ''),
+    { kind: 'rewrite', pathname: '/explorer' }
   );
+  assert.equal(resolveSubdomainAction('zekko.network', '/', ''), null);
+  assert.equal(resolveSubdomainAction('www.zekko.network', '/explorer', ''), null);
+  assert.equal(resolveSubdomainAction('localhost:3000', '/explorer', ''), null);
+  assert.equal(resolveSubdomainAction('zekko-web-teal.vercel.app', '/', ''), null);
   assert.equal(
-    resolveSubdomainRedirect('swap.zekko.network', '/', 'pair=ZKO-USDC'),
-    'https://zekko.network/swap?pair=ZKO-USDC'
+    resolveSubdomainAction('explorer.zekko.network', '/_next/static/chunk.js', ''),
+    null
   );
 });

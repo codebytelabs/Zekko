@@ -12,6 +12,11 @@ import {
 } from '@zekko/provider';
 import { useAppShell } from './AppProviders';
 import { RpcSelector } from './RpcSelector';
+import {
+  CANONICAL_ORIGIN,
+  REWRITE_SUBDOMAIN_MAP,
+  resolveSubdomainAction,
+} from '@/lib/subdomainRedirect';
 
 interface NavRoute {
   href: string;
@@ -27,6 +32,43 @@ const NAV_ROUTES: readonly NavRoute[] = [
   { href: '/status', label: 'Status' },
   { href: '/contribute', label: 'Contribute' },
 ];
+
+function handleSubdomainNav(
+  ev: React.MouseEvent<HTMLAnchorElement>,
+  href: string
+): void {
+  if (
+    typeof window === 'undefined' ||
+    ev.metaKey ||
+    ev.ctrlKey ||
+    ev.shiftKey ||
+    ev.altKey ||
+    ev.button !== 0
+  ) {
+    return;
+  }
+  const host = window.location.hostname.toLowerCase();
+  if (!host.endsWith('.zekko.network') || host === 'www.zekko.network') {
+    return;
+  }
+  if (href === '/' || href.startsWith('/#')) {
+    ev.preventDefault();
+    window.location.assign(`${CANONICAL_ORIGIN}${href}`);
+    return;
+  }
+  const sub = host.slice(0, -'.zekko.network'.length);
+  const currentPrefix = (REWRITE_SUBDOMAIN_MAP as Record<string, string>)[sub];
+  if (currentPrefix && href === currentPrefix) {
+    ev.preventDefault();
+    window.location.assign('/');
+    return;
+  }
+  const action = resolveSubdomainAction(host, href, '', false);
+  if (action?.kind === 'redirect') {
+    ev.preventDefault();
+    window.location.assign(action.location);
+  }
+}
 
 export function Navbar(): React.ReactElement {
   const pathname = usePathname();
@@ -47,6 +89,7 @@ export function Navbar(): React.ReactElement {
           <Link
             href="/"
             aria-label="Zekko home"
+            onClick={(ev) => handleSubdomainNav(ev, '/')}
             className="inline-flex shrink-0 items-center rounded-xs py-1"
           >
             <img
@@ -84,6 +127,7 @@ export function Navbar(): React.ReactElement {
                   key={route.href}
                   href={route.href}
                   prefetch={false}
+                  onClick={(ev) => handleSubdomainNav(ev, route.href)}
                   className={`rounded-sm px-2.5 py-1.5 text-sm font-medium transition-colors duration-150 ${
                     active
                       ? 'bg-raised text-brand-primary'
@@ -184,7 +228,10 @@ export function Navbar(): React.ReactElement {
                   key={route.href}
                   href={route.href}
                   prefetch={false}
-                  onClick={() => setMobileMenuOpen(false)}
+                  onClick={(ev) => {
+                    setMobileMenuOpen(false);
+                    handleSubdomainNav(ev, route.href);
+                  }}
                   className={`rounded-sm border px-3 py-2 text-sm font-medium ${
                     active
                       ? 'border-brand-primary bg-brand-primary-subtle text-brand-primary'
