@@ -48,5 +48,6 @@ jobs:
           push: true
           tags: |
             ghcr.io/codebytelabs/zekko-testnet-node:${{ github.sha }}
+            ghcr.io/codebytelabs/zekko-testnet-node:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
