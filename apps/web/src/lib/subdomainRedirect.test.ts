@@ -73,7 +73,7 @@ test('normalizes hosts, ignores apex/localhost/preview, and bypasses internal pa
   assert.equal(resolveSubdomainAction('zekko.network', '/', ''), null);
   assert.equal(resolveSubdomainAction('www.zekko.network', '/explorer', ''), null);
   assert.equal(resolveSubdomainAction('localhost:3000', '/explorer', ''), null);
-  assert.equal(resolveSubdomainAction('zekko-web-teal.vercel.app', '/', ''), null);
+  assert.equal(resolveSubdomainAction('zekko-preview.vercel.app', '/', ''), null);
   assert.equal(
     resolveSubdomainAction('explorer.zekko.network', '/_next/static/chunk.js', ''),
     null

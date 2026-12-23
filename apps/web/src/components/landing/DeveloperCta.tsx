@@ -80,7 +80,7 @@ export function DeveloperCta(): React.ReactElement {
         <div className="lg:col-span-5">
           <div className="inline-flex items-center gap-2 rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs text-brand-primary">
             <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Evaluation Source Preview</span>
+            <span>Developer Preview</span>
           </div>
           <h2 className="mt-4 font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
             Reproducible commands verified against this repository

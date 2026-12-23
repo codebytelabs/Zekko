@@ -97,7 +97,7 @@ describe('dApp origin allowlist & RPC URL validation', () => {
     expect(isAllowedRpcUrl('http://remote-node.example.com:26657')).toBe(false);
     expect(isAllowedRpcUrl('ws://127.0.0.1:26657')).toBe(false);
 
-    expect(isValidRpcSwitchUrl('https://zekko-node.up.railway.app')).toBe(true);
+    expect(isValidRpcSwitchUrl('https://testnet-rpc.zekko.network')).toBe(true);
     expect(isValidRpcSwitchUrl('http://127.0.0.1:26657')).toBe(true);
     expect(isValidRpcSwitchUrl('http://attacker.com:26657')).toBe(false);
   });

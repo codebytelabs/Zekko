@@ -58,8 +58,8 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 
 > Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
 
-- **Web (`apps/web`, Vercel):** [`https://zekko-web-teal.vercel.app`](https://zekko-web-teal.vercel.app)
-- **Node (`zekko-testnet-node`, Railway):** [`https://zekko-testnet-node-production.up.railway.app`](https://zekko-testnet-node-production.up.railway.app) (`wss://zekko-testnet-node-production.up.railway.app/ws`)
+- **Web (`apps/web`):** [`https://zekko.network`](https://zekko.network)
+- **Node (`zekko-testnet-node`):** [`https://testnet-rpc.zekko.network`](https://testnet-rpc.zekko.network) (`wss://testnet-rpc.zekko.network/ws`)
 - **Prior Live QA Report:** [`docs/QA_REPORT_LIVE.md`](docs/QA_REPORT_LIVE.md) covers prior commit `ed3b6d3c`, **not** a blanket audit or the upcoming release candidate. Repeat L07 staging verification against the exact release SHA and immutable image digest before announcing.
 - **Release Runbook:** [`docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md`](docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md)
 
