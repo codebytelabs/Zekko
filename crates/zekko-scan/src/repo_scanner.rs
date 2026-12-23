@@ -217,7 +217,7 @@ fn emit_manifest_findings(
                 asset_type: AssetType::Algorithm,
                 recommended_scheme: Some(CryptoScheme::MlDsa65),
                 remediation: format!(
-                    "Replace `{dep}` with `fips204 = \"0.5.1\"` using `{}`.",
+                    "Replace `{dep}` with `fips204 = \"0.5.2\"` using `{}`.",
                     CryptoScheme::MlDsa65.canonical_name()
                 ),
             });

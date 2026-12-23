@@ -54,13 +54,14 @@ export const CORE_DOC_GUIDES: readonly DocGuide[] = [
             filename: 'Cargo.toml',
             code: `[dependencies]
 zekko-types = { git = "https://github.com/codebytelabs/Zekko", package = "zekko-types" }
-zekko-crypto = { git = "https://github.com/codebytelabs/Zekko", package = "zekko-crypto", features = ["ml-dsa", "secp256k1"] }`,
+zekko-crypto = { git = "https://github.com/codebytelabs/Zekko", package = "zekko-crypto", features = ["ml-dsa", "secp256k1"] }
+hex = "0.4"`,
           },
           {
             type: 'code',
             language: 'rust',
             filename: 'src/main.rs',
-            code: `use zekko_crypto::{verify_envelope, AgileKeypair};
+            code: `use zekko_crypto::agility::{verify_envelope, AgileKeypair};
 use zekko_types::CryptoScheme;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -82,7 +83,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         blocks: [
           {
             type: 'paragraph',
-            text: 'The WASM bundle (`zekko_wasm_bg.wasm`) is `805,711 B` raw (`252,275 B` / `246.36 KiB` gzipped) with zero server key transmission. It loads cleanly in both browsers and Node.js (`v22.20.0` verified).',
+            text: '`@zekko/pq-sdk` is a **source preview** (not published on npm yet). Build it locally from the repository and link it with a `file:` dependency. The WASM bundle (`zekko_wasm_bg.wasm`) is `805,711 B` raw (`252,275 B` / `246.36 KiB` gzipped) with zero server key transmission. It loads cleanly in both browsers and Node.js (`v22.20.0` verified).',
+          },
+          {
+            type: 'code',
+            language: 'bash',
+            filename: 'build-local.sh',
+            code: `git clone https://github.com/codebytelabs/Zekko.git
+cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
+# Then add in your project's package.json:
+# "@zekko/pq-sdk": "file:../Zekko/packages/pq-sdk"`,
           },
           {
             type: 'code',
@@ -135,7 +145,7 @@ zekko-scan repo . --format sarif --out sarif.json`,
         blocks: [
           {
             type: 'paragraph',
-            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Point `ZEKKO_RPC_URL` at your local node (`http://127.0.0.1:26657`) or the Railway reference endpoint (`https://zekko-testnet-node-production.up.railway.app`).',
+            text: 'Public reference testnet · test assets have no monetary value · service may reset · independent audit pending. Point `ZEKKO_RPC_URL` at your local node (`http://127.0.0.1:26657`) or the public reference endpoint (`https://testnet-rpc.zekko.network`).',
           },
           {
             type: 'code',
@@ -188,7 +198,7 @@ curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq`,
             caption: 'Core Cryptographic Dependencies',
             headers: ['Crate', 'Pinned Version', 'Role', 'Hardening'],
             rows: [
-              ['fips204', '0.5.1', 'Finalized NIST FIPS 204 ML-DSA-44/65/87', 'Pure Rust, #![no_std], zero C-FFI'],
+              ['fips204', '0.5.2', 'Finalized NIST FIPS 204 ML-DSA-44/65/87', 'Pure Rust, #![no_std], zero C-FFI'],
               ['ed25519-dalek', '2', 'Ed25519 signatures (Solana/Sui/Cosmos compat)', 'verify_strict() rejects small-order keys'],
               ['k256', '0.14.0', 'secp256k1 ECDSA (Bitcoin/Ethereum compat)', 'Canonical low-S normalization'],
               ['blake3', '1', 'Preimage hashing, key IDs, audit chain, KDF', 'Domain-separated derivation contexts'],
@@ -386,7 +396,7 @@ pub fn derive_pq_seed(scheme: CryptoScheme, master_seed: &[u8; 32]) -> [u8; 32] 
             type: 'code',
             language: 'rust',
             filename: 'audited-signer-example.rs',
-            code: `use zekko_crypto::{AuditedSigner, InMemoryHybridSigner};
+            code: `use zekko_crypto::signer::{AuditedSigner, HybridSigner, InMemoryHybridSigner};
 use zekko_types::CryptoScheme;
 
 let inner = InMemoryHybridSigner::generate(CryptoScheme::HybridSecp256k1MlDsa65)?;
@@ -405,7 +415,16 @@ assert_eq!(entries[0].seq, 0);`,
         blocks: [
           {
             type: 'paragraph',
-            text: '`@zekko/pq-sdk` wraps `zekko-wasm` with full TypeScript types, automatic browser/Node runtime detection, and direct access to all 9 `CryptoScheme` literals.',
+            text: '`@zekko/pq-sdk` is a **source preview** (not published on npm yet). It wraps `zekko-wasm` with full TypeScript types, automatic browser/Node runtime detection, and direct access to all 9 `CryptoScheme` literals.',
+          },
+          {
+            type: 'code',
+            language: 'bash',
+            filename: 'build-local.sh',
+            code: `git clone https://github.com/codebytelabs/Zekko.git
+cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
+# Then add in your project's package.json:
+# "@zekko/pq-sdk": "file:../Zekko/packages/pq-sdk"`,
           },
           {
             type: 'table',
@@ -585,7 +604,7 @@ curl -s -X POST "\${ZEKKO_RPC_URL}/rpc" \\
         blocks: [
           {
             type: 'paragraph',
-            text: 'Subscribe to live `block` and `tx` events with zero polling using `ws://127.0.0.1:26657/ws` locally (or `wss://zekko-testnet-node-production.up.railway.app/ws` for the public reference node).',
+            text: 'Subscribe to live `block` and `tx` events with zero polling using `ws://127.0.0.1:26657/ws` locally (or `wss://testnet-rpc.zekko.network/ws` for the public reference node).',
           },
           {
             type: 'code',

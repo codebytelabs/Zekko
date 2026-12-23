@@ -41,7 +41,7 @@ const ENGINEERING_CONTROLS: readonly EngineeringControlItem[] = [
   },
   {
     title: 'Standardized ML-DSA Parameter Sets',
-    spec: 'fips204 = "0.5.1"',
+    spec: 'fips204 = "0.5.2"',
     detail:
       'ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Paired with Ed25519 and secp256k1 in domain-separated envelopes.',
     icon: <Binary className="h-4 w-4 text-brand-primary" aria-hidden="true" />,

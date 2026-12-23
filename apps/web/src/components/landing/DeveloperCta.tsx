@@ -24,18 +24,25 @@ zekko-scan repo ./my-repo --format sarif --out sarif.json`,
   rust: {
     label: 'zekko-crypto (Rust)',
     filename: 'hybrid_envelope.rs',
-    code: `use zekko_crypto::{verify_envelope, AgileKeypair};
+    code: `// Add zekko-types & zekko-crypto from git in Cargo.toml (not yet on crates.io)
+use zekko_crypto::agility::{verify_envelope, AgileKeypair};
 use zekko_types::CryptoScheme;
 
-let kp = AgileKeypair::generate(CryptoScheme::HybridEd25519MlDsa65)?;
-let envelope = kp.sign_envelope("zekko-testnet-1:tx:v1", b"example-intent")?;
-verify_envelope(&envelope)?; // Signature verification only (both legs required)`,
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let kp = AgileKeypair::generate(CryptoScheme::HybridEd25519MlDsa65)?;
+    let envelope = kp.sign_envelope("zekko-testnet-1:tx:v1", b"example-intent")?;
+    verify_envelope(&envelope)?; // Signature verification only (both legs required)
+    Ok(())
+}`,
     note: 'Source preview from github.com/codebytelabs/Zekko. Audit pending.',
   },
   wasm: {
     label: '@zekko/pq-sdk (Source preview)',
     filename: 'verify-local.ts',
-    code: `// Build locally from packages/pq-sdk (not yet published on npm)
+    code: `// Source preview — not yet published on npm. Build locally first:
+//   git clone https://github.com/codebytelabs/Zekko.git
+//   cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
+// Add in package.json: "@zekko/pq-sdk": "file:../Zekko/packages/pq-sdk"
 import {
   initPqSdk,
   generateKeypair,

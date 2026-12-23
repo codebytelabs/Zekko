@@ -393,7 +393,7 @@ export function AddTestnetCard(): React.ReactElement {
               className="inline-flex items-center justify-center gap-1.5 rounded-sm border border-brand-primary/50 bg-brand-primary-subtle px-3 py-2 font-mono text-xs font-medium text-brand-primary transition-colors duration-150 hover:bg-brand-primary hover:text-ink-on-brand"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download Extension (.zip)</span>
+              <span>Developer Preview (.zip)</span>
             </a>
             <Link
               href="/wallet"

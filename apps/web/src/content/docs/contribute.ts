@@ -60,7 +60,7 @@ export const WORKSPACE_MATRIX: readonly WorkspaceEntry[] = [
     groupLabel: 'Rust Crate',
     status: 'Implemented',
     summary: 'Pure-Rust NIST FIPS 204 ML-DSA-44/65/87, Ed25519, secp256k1 ECDSA, AgileKeypair, HybridSigner, AuditedSigner.',
-    keyDetail: 'fips204 0.5.1, zero C-FFI, Criterion bench',
+    keyDetail: 'fips204 0.5.2, zero C-FFI, Criterion bench',
     githubUrl: `${GITHUB_REPO_URL}/tree/main/crates/zekko-crypto`,
   },
   {

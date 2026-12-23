@@ -770,7 +770,7 @@ export function WalletOnboardingPanel({
                   className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-3 font-mono text-sm font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
-                  <span>Download Zekko Chrome Extension (v1.0.0 .zip)</span>
+                  <span>Download Chrome Extension (Developer Preview)</span>
                 </a>
                 <div className="space-y-2 text-xs leading-relaxed text-ink-secondary">
                   <p className="font-mono font-semibold text-ink-primary">

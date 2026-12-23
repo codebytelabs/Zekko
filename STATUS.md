@@ -38,7 +38,7 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 | Component | Path | Status | Verification Evidence |
 |---|---|---|---|
 | `zekko-types` | [`crates/zekko-types`](crates/zekko-types) | Source preview | `cargo test --workspace --all-features`, `wasm32` check, `#![deny(unsafe_code)]` |
-| `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | Source preview | Pure-Rust `fips204 = "0.5.1"` (ML-DSA-44/65/87), `AuditedSigner`, Criterion bench (`docs/BENCHMARKS_PQ.md`, Apple M3 Pro, signature verification only), KAT vectors |
+| `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | Source preview | Pure-Rust `fips204 = "0.5.2"` (ML-DSA-44/65/87), `AuditedSigner`, Criterion bench (`docs/BENCHMARKS_PQ.md`, Apple M3 Pro, signature verification only), KAT vectors |
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview | `wasm32-unknown-unknown` build (`246.36 KiB` gzipped `.wasm`), `wasm-bindgen = "0.2.130"` |
 | `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Released (`v0.1.1-scanner` prebuilt + Git tag; not on crates.io) | Offline `repo` &amp; `keys` scanner (CycloneDX 1.6 CBOM, SARIF 2.1.0, Markdown/JSON, `--fail-on`, `--fail-under`); verified on Rust `1.85.0`, `1.87.0`, and `1.100.1` |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness (not a protocol audit) |

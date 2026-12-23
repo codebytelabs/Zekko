@@ -105,7 +105,7 @@ export function App() {
         </div>
         <div className="footer-group">
           <span className="footer-item">@zekko/pq-sdk</span>
-          <span className="footer-item">fips204 0.5.1</span>
+          <span className="footer-item">fips204 0.5.2</span>
           <span className="footer-item">k256 0.14.0</span>
           <span className="footer-item">ed25519-dalek 2</span>
         </div>

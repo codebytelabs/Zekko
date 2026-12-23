@@ -60,10 +60,14 @@ Exit codes: `0` pass · `2` policy violation (after output is written) · `1` ru
 
 ## Secondary Path: Browser Signature Verification (`@zekko/pq-sdk`)
 
-Docs (`/docs`) and browser verification (`/playground`) require no wallet, account, or live RPC. `@zekko/pq-sdk` is a source preview (not yet published on npm):
+Docs (`/docs`) and browser verification (`/playground`) require no wallet, account, or live RPC. `@zekko/pq-sdk` is a source preview (not yet published on npm) — build locally and link via a `file:` dependency:
 
 ```bash
-cd packages/pq-sdk && npm ci && npm run build:wasm && npm run build && npm test
+git clone https://github.com/codebytelabs/Zekko.git
+cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build && npm test
+# Then add in your project's package.json:
+# "@zekko/pq-sdk": "file:../Zekko/packages/pq-sdk"
+# Or import directly via relative path: '../Zekko/packages/pq-sdk/dist/index.js'
 ```
 
 ```ts
@@ -78,7 +82,7 @@ const valid = verifyEnvelope(envelope); // Signature verification only
 ### Rust library (`zekko-crypto` + `zekko-types`)
 
 ```rust
-use zekko_crypto::{verify_envelope, AgileKeypair};
+use zekko_crypto::agility::{verify_envelope, AgileKeypair};
 use zekko_types::CryptoScheme;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

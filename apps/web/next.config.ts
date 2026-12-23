@@ -50,6 +50,25 @@ const nextConfig: NextConfig = {
 
     return config;
   },
+  async redirects() {
+    return [
+      {
+        source: '/scanner',
+        destination: '/docs/cbom-scanner',
+        permanent: true,
+      },
+      {
+        source: '/scanner/:path*',
+        destination: '/docs/cbom-scanner',
+        permanent: true,
+      },
+      {
+        source: '/testnet',
+        destination: '/#testnet',
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {

@@ -61,7 +61,7 @@ sha2             = "0.10"
 sha3             = "0.10"
 hmac             = "0.12"
 ed25519-dalek    = { version = "3", features = ["rand_core", "serde"] }
-fips204          = "0.5.1"
+fips204          = "0.5.2"
 k256             = { version = "0.14.0", features = ["ecdsa", "schnorr", "sha256"] }
 wasm-bindgen     = "0.2.130"
 rand             = "0.8"
