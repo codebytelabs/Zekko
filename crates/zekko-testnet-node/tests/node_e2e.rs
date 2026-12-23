@@ -20,7 +20,8 @@ use zekko_crypto::signer::{AuditedSigner, HybridSigner, InMemoryHybridSigner};
 use zekko_testnet_node::{
     build_router_with_cors, derive_address_from_envelope, spawn_block_sealer, AddressSummary,
     BlockDetail, BlocksPage, ChainInfo, HealthResponse, NodeState, TransferIntent, TxRecord,
-    TxsPage, CHAIN_ID, FAUCET_DOMAIN, MIN_TX_FEE_ZEK, TX_DOMAIN,
+    TxsPage, CHAIN_ID, FAUCET_DOMAIN, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO, GENESIS_FAUCET_ZKO,
+    MIN_TX_FEE_ZEK, TX_DOMAIN,
 };
 use zekko_types::{Address, CryptoScheme, HybridEnvelope, ZEK_PER_ZKO};
 
@@ -138,10 +139,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
         .unwrap();
     assert_eq!(info.height, 0);
     assert_eq!(info.total_txs, 0);
-    assert_eq!(
-        info.faucet_treasury_zek,
-        (10_000_000 * ZEK_PER_ZKO).to_string()
-    );
+    assert_eq!(info.faucet_treasury_zek, GENESIS_FAUCET_ZKO.to_string());
 
     // -----------------------------------------------------------------------
     // 2. Fund Alice (Ed25519+ML-DSA-65) and Carol (secp256k1+ML-DSA-65) from
@@ -167,8 +165,8 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     node.state
         .submit_faucet_drip(
             alice_addr,
-            100 * ZEK_PER_ZKO,
-            500 * 1_000_000,
+            FAUCET_DRIP_ZKO,
+            FAUCET_DRIP_USDC,
             drip_alice_env,
         )
         .unwrap();
@@ -179,8 +177,8 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     node.state
         .submit_faucet_drip(
             carol_addr,
-            100 * ZEK_PER_ZKO,
-            500 * 1_000_000,
+            FAUCET_DRIP_ZKO,
+            FAUCET_DRIP_USDC,
             drip_carol_env,
         )
         .unwrap();
@@ -468,7 +466,7 @@ async fn e2e_hybrid_ed25519_and_secp256k1_submit_seal_rejections_and_restart_per
     assert_eq!(alice_summary.nonce, 1);
     assert_eq!(
         alice_summary.balances.zko,
-        (90 * ZEK_PER_ZKO - MIN_TX_FEE_ZEK).to_string()
+        (FAUCET_DRIP_ZKO - 10 * ZEK_PER_ZKO - MIN_TX_FEE_ZEK).to_string()
     );
 
     let blocks_page: BlocksPage = client
@@ -717,8 +715,8 @@ async fn e2e_security_cors_signer_mismatch_balance_and_ws_broadcast() {
     node.state
         .submit_faucet_drip(
             address_of(&alice),
-            100 * ZEK_PER_ZKO,
-            500 * 1_000_000,
+            FAUCET_DRIP_ZKO,
+            FAUCET_DRIP_USDC,
             drip_env,
         )
         .unwrap();

@@ -9,7 +9,7 @@ import {
 
 const PAGE_TITLE = 'Testnet Faucet — Claim ZKO & USDC Tokens';
 const PAGE_DESCRIPTION =
-  'Claim 100 ZKO and 500 USDC on zekko-testnet-1 to test NIST FIPS 204 ML-DSA-65 hybrid transfers, AMM swaps, and client-side WebAssembly verification.';
+  'Claim 1,000,000 ZKO and 5,000 USDC on zekko-testnet-1 to test NIST FIPS 204 ML-DSA-65 hybrid transfers, AMM swaps, and client-side WebAssembly verification.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,

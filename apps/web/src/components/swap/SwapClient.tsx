@@ -802,7 +802,7 @@ export function SwapClient(): React.ReactElement {
                     href="/faucet"
                     className="inline-flex items-center gap-1 font-medium underline hover:text-ink-primary"
                   >
-                    <span>Need test tokens? Claim 100 ZKO + 500 USDC</span>
+                    <span>Need test tokens? Claim 1,000,000 ZKO + 5,000 USDC</span>
                     <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                   </Link>
                 </div>

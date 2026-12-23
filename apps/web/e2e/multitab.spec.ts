@@ -53,9 +53,9 @@ test.describe('Multi-Tab Live Balance Synchronization', () => {
     }
     expect(claim.status).toBe(200);
 
-    // Tab B navbar chip updates to 100 ZKO within 8s with NO reload or Refresh click
+    // Tab B navbar chip updates to 1,000,000 ZKO within 8s with NO reload or Refresh click
     await pageB.bringToFront();
-    await waitForBalance(pageB, '[data-testid="nav-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(pageB, '[data-testid="nav-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
 
     await pageB.close();
     errorsB.assertClean();

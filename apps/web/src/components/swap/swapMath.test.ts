@@ -114,6 +114,34 @@ void test('computeOfflineSwapQuote floors sub-bps impact to 0 and keeps BigInt m
   assert.equal(computeMinAmountOut(res.quote.amount_out, 100), (BigInt(res.quote.amount_out) * 9900n) / 10000n);
 });
 
+void test('computeOfflineSwapQuote handles 500M ZKO / 2.5M USDC pool and 1M ZKO swap with exact BigInt math', () => {
+  const pool = {
+    pool_id: 'ZKO-USDC',
+    token_a: 'ZKO',
+    token_b: 'USDC',
+    reserve_a: '500000000000000000000000000',
+    reserve_b: '2500000000000',
+    fee_bps: 30,
+    swap_count: 0,
+    volume_a: '0',
+    volume_b: '0',
+  };
+  const amountIn = 1_000_000n * 1_000_000_000_000_000_000n;
+  const res = computeOfflineSwapQuote(pool, 'ZKO', amountIn);
+  assert.equal(res.error, null);
+  assert.ok(res.quote);
+  const feeAmount = (amountIn * 30n) / 10_000n;
+  const amountInAfterFee = amountIn - feeAmount;
+  const expectedOut =
+    (amountInAfterFee * 2_500_000_000_000n) /
+    (500_000_000_000_000_000_000_000_000n + amountInAfterFee);
+  assert.equal(res.quote.fee_amount, feeAmount.toString());
+  assert.equal(res.quote.amount_out, expectedOut.toString());
+  assert.equal(res.quote.price_impact_bps, 19);
+  assert.equal(formatPriceImpactBps(res.quote.price_impact_bps), '0.19%');
+  assert.equal(computeMinAmountOut(res.quote.amount_out, 100), (expectedOut * 9900n) / 10_000n);
+});
+
 void test('SUPPORTED_POOLS defaults to ZKO/USDC and marks ZKO/WBTC experimental', () => {
   assert.equal(SUPPORTED_POOLS[0]?.poolId, 'ZKO-USDC');
   assert.equal(SUPPORTED_POOLS[0]?.tier, 'default');

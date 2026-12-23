@@ -82,26 +82,26 @@ test.describe('Live Post-Faucet Balances & Explorer Propagation', () => {
     await expect(faucetConfirmationSection).toContainText(/Receipt ZKO/i);
     await expect(faucetConfirmationSection).toContainText(/Receipt USDC/i);
 
-    // 5. Navbar chip MUST update to 100 ZKO without reload or Refresh click
-    await waitForBalance(page, '[data-testid="nav-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    // 5. Navbar chip MUST update to 1,000,000 ZKO without reload or Refresh click
+    await waitForBalance(page, '[data-testid="nav-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
 
-    // 6. Wallet drawer MUST show 100 ZKO + 500 USDC without reload or Refresh click
+    // 6. Wallet drawer MUST show 1,000,000 ZKO + 5,000 USDC without reload or Refresh click
     await page.getByRole('button', { name: /zk1/ }).click();
     const drawerDialog = page.getByRole('dialog', { name: 'Zekko Post-Quantum Wallet Connector' });
     await expect(drawerDialog).toBeVisible();
-    await waitForBalance(page, '[data-testid="drawer-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
-    await expect(drawerDialog).toContainText(/500(?:\.0+)?\s*USDC/);
+    await waitForBalance(page, '[data-testid="drawer-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
+    await expect(drawerDialog).toContainText(/5,?000(?:\.0+)?\s*USDC/);
     await page.getByRole('button', { name: 'Close wallet drawer' }).first().click();
 
-    // 7. Navigate in-app to /wallet (no reload) — portfolio MUST show 100 ZKO + 500 USDC
+    // 7. Navigate in-app to /wallet (no reload) — portfolio MUST show 1,000,000 ZKO + 5,000 USDC
     await page.getByRole('link', { name: 'Open Web Wallet' }).click();
     await expect(page).toHaveURL(/\/wallet$/);
-    await waitForBalance(page, '[data-testid="wallet-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(page, '[data-testid="wallet-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
     const portfolio = page.locator('section[aria-label="Wallet portfolio summary"]');
-    await expect(portfolio).toContainText(/USDC[\s\S]*500(?:\.0+)?/, { timeout: LIVE_BALANCE_TIMEOUT_MS });
+    await expect(portfolio).toContainText(/USDC[\s\S]*5,?000(?:\.0+)?/, { timeout: LIVE_BALANCE_TIMEOUT_MS });
     await assertNoHorizontalOverflow(page, '/wallet');
 
-    // 8. Switch to already-open Explorer Tab B — MUST show pending/confirmed row + 100 ZKO + tx_count >= 1 WITHOUT reload
+    // 8. Switch to already-open Explorer Tab B — MUST show pending/confirmed row + 1,000,000 ZKO + tx_count >= 1 WITHOUT reload
     await explorerPage.bringToFront();
     const pendingOrConfirmed = explorerPage.locator(
       '[data-testid="addr-pending-row"], [data-testid="addr-tx-row"]'
@@ -113,7 +113,7 @@ test.describe('Live Post-Faucet Balances & Explorer Propagation', () => {
     await waitForBalance(
       explorerPage,
       '[data-testid="addr-balance-zko"]',
-      '100',
+      '1,000,000',
       LIVE_BALANCE_TIMEOUT_MS
     );
     await expect(explorerPage.locator('[data-testid="addr-tx-count"]')).not.toHaveText('0', {

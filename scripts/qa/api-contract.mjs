@@ -322,7 +322,7 @@ async function main() {
       return `tx_id=${dripTxId.slice(0, 12)} pending=${seenPending} confirmed=${seenConfirmed}`;
     });
 
-    await check('BE-05', 'faucet tx confirms <=4s with 100 ZKO + 500 USDC', async () => {
+    await check('BE-05', 'faucet tx confirms <=4s with 1,000,000 ZKO + 5,000 USDC', async () => {
       assert(dripTxId, 'no dripTxId from BE-04');
       const deadline = Date.now() + 8_000;
       let confirmed = false;
@@ -337,8 +337,8 @@ async function main() {
       assert(confirmed, `tx ${dripTxId} did not confirm in time`);
 
       const addr = await fetchJson(`/v1/address/${encodeURIComponent(faucetAddr)}`);
-      assert(addr.json.balances.ZKO === '100000000000000000000', `bad ZKO: ${addr.json.balances.ZKO}`);
-      assert(addr.json.balances.USDC === '500000000', `bad USDC: ${addr.json.balances.USDC}`);
+      assert(addr.json.balances.ZKO === '1000000000000000000000000', `bad ZKO: ${addr.json.balances.ZKO}`);
+      assert(addr.json.balances.USDC === '5000000000', `bad USDC: ${addr.json.balances.USDC}`);
       assert(addr.json.tx_count >= 1, 'tx_count should be >=1');
       assert(Array.isArray(addr.json.pending_txs) && addr.json.pending_txs.length === 0, 'pending_txs not drained');
       return 'block confirmed';

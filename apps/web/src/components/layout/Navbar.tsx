@@ -12,6 +12,7 @@ import {
 } from '@zekko/provider';
 import { useAppShell } from './AppProviders';
 import { RpcSelector } from './RpcSelector';
+import { formatGroupedDecimal } from '@/components/wallet/walletHelpers';
 import {
   CANONICAL_ORIGIN,
   REWRITE_SUBDOMAIN_MAP,
@@ -159,7 +160,7 @@ export function Navbar(): React.ReactElement {
           <button
             type="button"
             onClick={openWalletDrawer}
-            className="inline-flex h-9 items-center gap-2 rounded-sm bg-brand-primary px-3 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
+            className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-sm bg-brand-primary px-3 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
           >
             {pendingCount > 0 ? (
               <Loader2
@@ -176,7 +177,7 @@ export function Navbar(): React.ReactElement {
                 <span className="hidden md:inline">
                   (
                   <span data-testid="nav-balance-zko">
-                    {formatAssetAmount(balances.ZKO, 'ZKO', 2)} ZKO
+                    {formatGroupedDecimal(formatAssetAmount(balances.ZKO, 'ZKO', 2))} ZKO
                   </span>
                   )
                 </span>

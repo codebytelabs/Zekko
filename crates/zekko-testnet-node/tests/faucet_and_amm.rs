@@ -12,9 +12,10 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use zekko_crypto::agility::{verify_envelope, AgileKeypair};
 use zekko_testnet_node::{
-    build_router_with_faucet_cooldown, spawn_block_sealer, AddressSummary, FaucetDripResponse,
-    NodeMetrics, NodeState, PoolsResponse, SubmitSwapResponse, SwapIntent, SwapQuoteResponse,
-    TxRecord, CHAIN_ID, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO, MIN_TX_FEE_ZEK, SWAP_DOMAIN, TX_DOMAIN,
+    build_router_with_faucet_cooldown, mul_div_u128, spawn_block_sealer, AddressSummary,
+    FaucetDripResponse, NodeMetrics, NodeState, PoolsResponse, SubmitSwapResponse, SwapIntent,
+    SwapQuoteResponse, TxRecord, CHAIN_ID, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO,
+    GENESIS_POOL_USDC_USDC, GENESIS_POOL_USDC_ZKO, MIN_TX_FEE_ZEK, SWAP_DOMAIN, TX_DOMAIN,
 };
 use zekko_types::{Address, CryptoScheme, HybridEnvelope, ZEK_PER_ZKO};
 
@@ -283,8 +284,8 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
         .find(|p| p.pool.pool_id == "ZKO-USDC")
         .expect("ZKO-USDC pool");
     assert_eq!(usdc_pool.pool.fee_bps, 30);
-    assert_eq!(usdc_pool.spot_price_b_per_a, "0.20000000");
-    assert_eq!(usdc_pool.spot_price_a_per_b, "5.00000000");
+    assert_eq!(usdc_pool.spot_price_b_per_a, "0.00500000");
+    assert_eq!(usdc_pool.spot_price_a_per_b, "200.00000000");
 
     let rpc_pools: Value = client
         .post(format!("{}/rpc", node.base_url))
@@ -337,9 +338,10 @@ async fn amm_quotes_buy_sell_swaps_slippage_tamper_and_metrics() {
 
     let expected_fee = (sell_amount * 30) / 10_000;
     let amount_in_after_fee = sell_amount - expected_fee;
-    let r_in: u128 = 500_000 * ZEK_PER_ZKO;
-    let r_out: u128 = 100_000 * 1_000_000;
-    let expected_out = (amount_in_after_fee * r_out) / (r_in + amount_in_after_fee);
+    let r_in: u128 = GENESIS_POOL_USDC_ZKO;
+    let r_out: u128 = GENESIS_POOL_USDC_USDC;
+    let expected_out =
+        mul_div_u128(amount_in_after_fee, r_out, r_in + amount_in_after_fee).unwrap();
     assert_eq!(quote_sell.token_out, "USDC");
     assert_eq!(quote_sell.fee_amount, expected_fee.to_string());
     assert_eq!(quote_sell.amount_out, expected_out.to_string());

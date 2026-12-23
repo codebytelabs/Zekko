@@ -37,27 +37,30 @@ const ACCOUNTS_TABLE: TableDefinition<'static, &str, &[u8]> = TableDefinition::n
 const POOLS_TABLE: TableDefinition<'static, &str, &[u8]> = TableDefinition::new("pools");
 
 const META_KEY: &str = "chain_meta";
+const MIGRATION_FAUCET_1M_KEY: &str = "migration_faucet_1m_v1";
 
-/// Genesis Faucet Treasury allocation: `10,000,000 ZKO`.
-pub const GENESIS_FAUCET_ZKO: u128 = 10_000_000 * ZEK_PER_ZKO;
+/// Genesis Faucet Treasury allocation: `10,000,000,000 ZKO` (`10,000` drips).
+pub const GENESIS_FAUCET_ZKO: u128 = 10_000_000_000 * ZEK_PER_ZKO;
 
-/// Genesis Faucet Treasury allocation: `50,000,000 USDC`.
+/// Genesis Faucet Treasury allocation: `50,000,000 USDC` (`10,000` drips).
 pub const GENESIS_FAUCET_USDC: u128 = 50_000_000 * USDC_UNITS_PER_TOKEN;
 
 /// Genesis Faucet Treasury allocation: `1,000 WBTC`.
 pub const GENESIS_FAUCET_WBTC: u128 = 1_000 * WBTC_UNITS_PER_TOKEN;
 
-/// Genesis AMM `ZKO-USDC` pool initial `ZKO` reserve (`500,000 ZKO`).
-pub const GENESIS_POOL_USDC_ZKO: u128 = 500_000 * ZEK_PER_ZKO;
+/// Genesis AMM `ZKO-USDC` pool initial `ZKO` reserve (`500,000,000 ZKO`).
+pub const GENESIS_POOL_USDC_ZKO: u128 = 500_000_000 * ZEK_PER_ZKO;
 
-/// Genesis AMM `ZKO-USDC` pool initial `USDC` reserve (`100,000 USDC`).
-pub const GENESIS_POOL_USDC_USDC: u128 = 100_000 * USDC_UNITS_PER_TOKEN;
+/// Genesis AMM `ZKO-USDC` pool initial `USDC` reserve (`2,500,000 USDC`).
+///
+/// Sets spot price to `0.005 USDC/ZKO` (`1,000,000 ZKO` == `5,000 USDC`).
+pub const GENESIS_POOL_USDC_USDC: u128 = 2_500_000 * USDC_UNITS_PER_TOKEN;
 
-/// Genesis AMM `ZKO-WBTC` pool initial `ZKO` reserve (`500,000 ZKO`).
-pub const GENESIS_POOL_WBTC_ZKO: u128 = 500_000 * ZEK_PER_ZKO;
+/// Genesis AMM `ZKO-WBTC` pool initial `ZKO` reserve (`500,000,000 ZKO`).
+pub const GENESIS_POOL_WBTC_ZKO: u128 = 500_000_000 * ZEK_PER_ZKO;
 
-/// Genesis AMM `ZKO-WBTC` pool initial `WBTC` reserve (`1.0 WBTC`).
-pub const GENESIS_POOL_WBTC_WBTC: u128 = WBTC_UNITS_PER_TOKEN;
+/// Genesis AMM `ZKO-WBTC` pool initial `WBTC` reserve (`50 WBTC`).
+pub const GENESIS_POOL_WBTC_WBTC: u128 = 50 * WBTC_UNITS_PER_TOKEN;
 
 /// Environment variable overriding the idle heartbeat block interval in seconds.
 pub const ENV_HEARTBEAT_SECS: &str = "ZEKKO_HEARTBEAT_SECS";
@@ -113,6 +116,55 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+/// Compute exact 256-bit unsigned product `a * b` as `(hi, lo)`.
+#[must_use]
+pub(crate) fn mul_u128_wide(a: u128, b: u128) -> (u128, u128) {
+    let mask = u128::from(u64::MAX);
+    let a_lo = a & mask;
+    let a_hi = a >> 64;
+    let b_lo = b & mask;
+    let b_hi = b >> 64;
+
+    let p0 = a_lo * b_lo;
+    let p1 = a_lo * b_hi;
+    let p2 = a_hi * b_lo;
+    let p3 = a_hi * b_hi;
+
+    let mid = (p0 >> 64) + (p1 & mask) + (p2 & mask);
+    let lo = (p0 & mask) | (mid << 64);
+    let hi = p3 + (p1 >> 64) + (p2 >> 64) + (mid >> 64);
+    (hi, lo)
+}
+
+/// Compute `floor((a * b) / denom)` using exact 256-bit intermediate arithmetic.
+///
+/// Returns `None` only if `denom == 0` or the final quotient exceeds `u128::MAX`.
+#[must_use]
+pub fn mul_div_u128(a: u128, b: u128, denom: u128) -> Option<u128> {
+    if denom == 0 {
+        return None;
+    }
+    let (hi, lo) = mul_u128_wide(a, b);
+    if hi == 0 {
+        return Some(lo / denom);
+    }
+    if hi >= denom {
+        return None;
+    }
+    let mut rem = hi;
+    let mut quot = lo;
+    for _ in 0..128 {
+        let rem_msb = (rem >> 127) != 0;
+        rem = (rem << 1) | (quot >> 127);
+        quot <<= 1;
+        if rem_msb || rem >= denom {
+            rem = rem.wrapping_sub(denom);
+            quot |= 1;
+        }
+    }
+    Some(quot)
 }
 
 /// Deterministic halving block reward for `height` (in `zek`).
@@ -558,20 +610,19 @@ impl NodeState {
                 tx_ids: Vec::new(),
             };
 
-            let pool_zko_total = GENESIS_POOL_USDC_ZKO
-                .checked_add(GENESIS_POOL_WBTC_ZKO)
-                .unwrap_or(0);
-            let protocol_zko = GENESIS_REWARD_ZEK
-                .saturating_sub(GENESIS_FAUCET_ZKO)
-                .saturating_sub(pool_zko_total);
-
             let protocol_account = AccountState {
                 nonce: 0,
-                zko: protocol_zko.to_string(),
+                zko: GENESIS_REWARD_ZEK.to_string(),
                 usdc: "0".to_owned(),
                 wbtc: "0".to_owned(),
                 tx_ids: Vec::new(),
             };
+
+            let genesis_total_issued = GENESIS_FAUCET_ZKO
+                .saturating_add(GENESIS_POOL_USDC_ZKO)
+                .saturating_add(GENESIS_POOL_WBTC_ZKO)
+                .saturating_add(GENESIS_REWARD_ZEK)
+                .min(MAX_SUPPLY_ZEK);
 
             let pool_usdc = AmmPoolState {
                 pool_id: "ZKO-USDC".to_owned(),
@@ -623,7 +674,7 @@ impl NodeState {
                 height: 0,
                 tip_hash: block_hash,
                 state_root,
-                total_issued_zek: GENESIS_REWARD_ZEK.to_string(),
+                total_issued_zek: genesis_total_issued.to_string(),
                 total_txs: 0,
                 pq_verified_txs: 0,
                 last_block_time_ms: ts_ms,
@@ -646,6 +697,9 @@ impl NodeState {
                     .map_err(|e| NodeError::Storage(format!("open pools write: {e}")))?;
 
                 put_bincode(&mut meta_tbl, META_KEY, &meta)?;
+                meta_tbl
+                    .insert(MIGRATION_FAUCET_1M_KEY, b"1".as_slice())
+                    .map_err(|e| NodeError::Storage(format!("write migration marker: {e}")))?;
                 put_bincode(&mut blocks_tbl, 0u64, &stored_genesis)?;
                 put_bincode(&mut accounts_tbl, faucet_addr.as_str(), &faucet_account)?;
                 put_bincode(&mut accounts_tbl, protocol_addr.as_str(), &protocol_account)?;
@@ -654,6 +708,7 @@ impl NodeState {
             }
         } else {
             migrate_legacy_pools(&write_txn)?;
+            migrate_faucet_1m_v1(&write_txn)?;
         }
 
         write_txn
@@ -1703,6 +1758,125 @@ fn migrate_legacy_pools(write_txn: &redb::WriteTransaction) -> Result<(), NodeEr
     Ok(())
 }
 
+/// One-time idempotent startup migration upgrading legacy pre-1M-drip databases
+/// (`10M ZKO` faucet, `500k ZKO` AMM pools) to the `1,000,000 ZKO + 5,000 USDC`
+/// faucet scale and deep AMM pools.
+///
+/// Guarded by [`MIGRATION_FAUCET_1M_KEY`] in `META_TABLE` so it runs exactly once
+/// and never refills treasuries drained by normal post-upgrade usage.
+fn migrate_faucet_1m_v1(write_txn: &redb::WriteTransaction) -> Result<(), NodeError> {
+    let already_migrated = {
+        let meta_tbl = write_txn
+            .open_table(META_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open meta migrate_1m: {e}")))?;
+        let exists = meta_tbl
+            .get(MIGRATION_FAUCET_1M_KEY)
+            .map_err(|e| NodeError::Storage(format!("read migration marker: {e}")))?
+            .is_some();
+        exists
+    };
+    if already_migrated {
+        return Ok(());
+    }
+
+    let mut meta = {
+        let meta_tbl = write_txn
+            .open_table(META_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open meta migrate_1m read: {e}")))?;
+        let raw = meta_tbl
+            .get(META_KEY)
+            .map_err(|e| NodeError::Storage(format!("read meta migrate_1m: {e}")))?
+            .ok_or_else(|| NodeError::Storage("missing chain meta".to_owned()))?;
+        decode_bincode::<ChainMeta>(raw.value())?
+    };
+
+    let faucet_addr = faucet_treasury_address().to_bech32m();
+    let protocol_addr = protocol_treasury_address().to_bech32m();
+    let mut accounts_cache: HashMap<String, AccountState> = HashMap::new();
+    let mut faucet_acct = load_account_cached(write_txn, &mut accounts_cache, &faucet_addr)?;
+    let mut protocol_acct = load_account_cached(write_txn, &mut accounts_cache, &protocol_addr)?;
+
+    let mut protocol_zko = protocol_acct.get_asset(AssetId::Zko);
+    let mut total_issued_zek: u128 = meta.total_issued_zek.parse().unwrap_or(0);
+
+    let mut fund_zko = |delta: u128| -> u128 {
+        let from_proto = protocol_zko.min(delta);
+        protocol_zko = protocol_zko.saturating_sub(from_proto);
+        let shortfall = delta.saturating_sub(from_proto);
+        let minted = shortfall.min(MAX_SUPPLY_ZEK.saturating_sub(total_issued_zek));
+        total_issued_zek = total_issued_zek.saturating_add(minted);
+        from_proto.saturating_add(minted)
+    };
+
+    let current_faucet_zko = faucet_acct.get_asset(AssetId::Zko);
+    if current_faucet_zko < GENESIS_FAUCET_ZKO {
+        let funded = fund_zko(GENESIS_FAUCET_ZKO.saturating_sub(current_faucet_zko));
+        faucet_acct.set_asset(AssetId::Zko, current_faucet_zko.saturating_add(funded));
+    }
+
+    let mut pools_to_write: Vec<AmmPoolState> = Vec::new();
+    let pool_targets = [
+        ("ZKO-USDC", GENESIS_POOL_USDC_ZKO, GENESIS_POOL_USDC_USDC),
+        ("ZKO-WBTC", GENESIS_POOL_WBTC_ZKO, GENESIS_POOL_WBTC_WBTC),
+    ];
+    {
+        let pools_tbl = write_txn
+            .open_table(POOLS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open pools migrate_1m: {e}")))?;
+        for (pool_id, target_a, target_b) in pool_targets {
+            if let Some(raw) = pools_tbl
+                .get(pool_id)
+                .map_err(|e| NodeError::Storage(format!("read pool {pool_id}: {e}")))?
+            {
+                let mut pool: AmmPoolState = decode_bincode(raw.value())?;
+                let mut changed = false;
+                let res_a: u128 = pool.reserve_a.parse().unwrap_or(0);
+                let res_b: u128 = pool.reserve_b.parse().unwrap_or(0);
+                if res_a < target_a {
+                    let funded = fund_zko(target_a.saturating_sub(res_a));
+                    pool.reserve_a = res_a.saturating_add(funded).to_string();
+                    changed = true;
+                }
+                if res_b < target_b {
+                    pool.reserve_b = target_b.to_string();
+                    changed = true;
+                }
+                if changed {
+                    pools_to_write.push(pool);
+                }
+            }
+        }
+    }
+
+    protocol_acct.set_asset(AssetId::Zko, protocol_zko);
+    meta.total_issued_zek = total_issued_zek.to_string();
+
+    {
+        let mut accounts_tbl = write_txn
+            .open_table(ACCOUNTS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open accounts migrate_1m write: {e}")))?;
+        put_bincode(&mut accounts_tbl, faucet_addr.as_str(), &faucet_acct)?;
+        put_bincode(&mut accounts_tbl, protocol_addr.as_str(), &protocol_acct)?;
+
+        let mut pools_tbl = write_txn
+            .open_table(POOLS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open pools migrate_1m write: {e}")))?;
+        for pool in &pools_to_write {
+            put_bincode(&mut pools_tbl, pool.pool_id.as_str(), pool)?;
+        }
+
+        let mut meta_tbl = write_txn
+            .open_table(META_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open meta migrate_1m write: {e}")))?;
+        put_bincode(&mut meta_tbl, META_KEY, &meta)?;
+        meta_tbl
+            .insert(MIGRATION_FAUCET_1M_KEY, b"1".as_slice())
+            .map_err(|e| NodeError::Storage(format!("write migration marker: {e}")))?;
+    }
+
+    Ok(())
+}
+
 fn load_pool_cached(
     write_txn: &redb::WriteTransaction,
     cache: &mut HashMap<String, AmmPoolState>,
@@ -1928,21 +2102,14 @@ fn apply_swap_action(
     }
 
     let fee_bps = u128::from(pool.fee_bps);
-    let fee_amount = amount_in
-        .checked_mul(fee_bps)
-        .map(|v| v / 10_000)
-        .unwrap_or(0);
+    let fee_amount = mul_div_u128(amount_in, fee_bps, 10_000)
+        .ok_or_else(|| NodeError::SwapFailed("fee calculation overflow".to_owned()))?;
     let amount_in_after_fee = amount_in.saturating_sub(fee_amount);
-    let numerator = amount_in_after_fee
-        .checked_mul(reserve_out)
-        .ok_or_else(|| NodeError::SwapFailed("reserve multiplication overflow".to_owned()))?;
     let denominator = reserve_in
         .checked_add(amount_in_after_fee)
         .ok_or_else(|| NodeError::SwapFailed("reserve addition overflow".to_owned()))?;
-    if denominator == 0 {
-        return Ok(None);
-    }
-    let amount_out = numerator / denominator;
+    let amount_out = mul_div_u128(amount_in_after_fee, reserve_out, denominator)
+        .ok_or_else(|| NodeError::SwapFailed("swap output calculation overflow".to_owned()))?;
     if amount_out == 0 || amount_out < min_amount_out || amount_out >= reserve_out {
         return Ok(None);
     }
@@ -2106,6 +2273,305 @@ mod tests {
         assert_eq!(acct.zko, "5");
         assert_eq!(acct.usdc, "6");
         assert_eq!(acct.wbtc, "7");
+    }
+
+    #[test]
+    fn mul_div_u128_handles_deep_amm_pools_without_overflow() {
+        let pool_zko = GENESIS_POOL_USDC_ZKO; // 500M ZKO = 5e26
+        let pool_usdc = GENESIS_POOL_USDC_USDC; // 2.5M USDC = 2.5e12
+        let pool_wbtc_zko = GENESIS_POOL_WBTC_ZKO; // 500M ZKO = 5e26
+        let pool_wbtc = GENESIS_POOL_WBTC_WBTC; // 50 WBTC = 5e9
+
+        // Confirm naive u128 product truly overflows on the 500M ZKO / 2.5M USDC pool.
+        assert!(pool_zko.checked_mul(pool_usdc).is_none());
+
+        // 1,000,000 ZKO -> USDC (0.30% fee => 997,000 ZKO in after fee)
+        let in_1m_zko = 1_000_000 * ZEK_PER_ZKO;
+        let in_1m_after_fee = in_1m_zko - mul_div_u128(in_1m_zko, 30, 10_000).unwrap();
+        let usdc_out_1m =
+            mul_div_u128(in_1m_after_fee, pool_usdc, pool_zko + in_1m_after_fee).unwrap();
+        // ~4,975.06982... USDC
+        assert!(usdc_out_1m > 4_975 * USDC_UNITS_PER_TOKEN);
+        assert!(usdc_out_1m < 4_976 * USDC_UNITS_PER_TOKEN);
+
+        // 5,000 USDC -> ZKO
+        let in_5k_usdc = 5_000 * USDC_UNITS_PER_TOKEN;
+        let in_5k_after_fee = in_5k_usdc - mul_div_u128(in_5k_usdc, 30, 10_000).unwrap();
+        let zko_out_5k =
+            mul_div_u128(in_5k_after_fee, pool_zko, pool_usdc + in_5k_after_fee).unwrap();
+        // ~995,013.96... ZKO
+        assert!(zko_out_5k > 995_000 * ZEK_PER_ZKO);
+        assert!(zko_out_5k < 996_000 * ZEK_PER_ZKO);
+
+        // 10,000,000 ZKO -> USDC (naive u128 product 9.97e24 * 2.5e12 = 2.49e37, close to max;
+        // test full 500M ZKO -> USDC too where product exceeds u128::MAX!)
+        let in_10m_zko = 10_000_000 * ZEK_PER_ZKO;
+        let in_10m_after_fee = in_10m_zko - mul_div_u128(in_10m_zko, 30, 10_000).unwrap();
+        let usdc_out_10m =
+            mul_div_u128(in_10m_after_fee, pool_usdc, pool_zko + in_10m_after_fee).unwrap();
+        assert!(usdc_out_10m > 48_800 * USDC_UNITS_PER_TOKEN);
+        assert!(usdc_out_10m < 49_000 * USDC_UNITS_PER_TOKEN);
+
+        let huge_out = mul_div_u128(pool_zko, pool_usdc, pool_zko + pool_zko).unwrap();
+        assert_eq!(huge_out, pool_usdc / 2);
+
+        // 1,000,000 ZKO -> WBTC
+        let wbtc_out_1m =
+            mul_div_u128(in_1m_after_fee, pool_wbtc, pool_wbtc_zko + in_1m_after_fee).unwrap();
+        // ~0.09950139 WBTC
+        assert!(wbtc_out_1m > 9_900_000);
+        assert!(wbtc_out_1m < 10_000_000);
+
+        // 1 WBTC -> ZKO
+        let in_1_wbtc = WBTC_UNITS_PER_TOKEN;
+        let in_1_wbtc_after_fee = in_1_wbtc - mul_div_u128(in_1_wbtc, 30, 10_000).unwrap();
+        let zko_out_1_wbtc = mul_div_u128(
+            in_1_wbtc_after_fee,
+            pool_wbtc_zko,
+            pool_wbtc + in_1_wbtc_after_fee,
+        )
+        .unwrap();
+        // ~9,774,693... ZKO
+        assert!(zko_out_1_wbtc > 9_700_000 * ZEK_PER_ZKO);
+        assert!(zko_out_1_wbtc < 9_800_000 * ZEK_PER_ZKO);
+
+        // Edge cases: denom == 0, u128::MAX boundary, and quotient overflow
+        assert_eq!(mul_div_u128(10, 20, 0), None);
+        assert_eq!(
+            mul_div_u128(u128::MAX, u128::MAX, u128::MAX),
+            Some(u128::MAX)
+        );
+        assert_eq!(mul_div_u128(u128::MAX, 2, 1), None);
+        assert_eq!(mul_u128_wide(u128::MAX, u128::MAX), (u128::MAX - 1, 1));
+    }
+
+    #[test]
+    fn open_migrates_legacy_faucet_10m_db_idempotently_and_preserves_state() {
+        use crate::faucet::{FaucetService, FAUCET_DRIP_USDC, FAUCET_DRIP_ZKO};
+        use crate::tx::MIN_TX_FEE_ZEK;
+        use zekko_crypto::agility::AgileKeypair;
+        use zekko_crypto::signer::{AuditedSigner, HybridSigner, InMemoryHybridSigner};
+
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("legacy_10m.redb");
+
+        // Create initial DB then rewrite it to look like a legacy pre-1M-drip live volume.
+        let state = NodeState::open(&db_path).unwrap();
+        drop(state);
+
+        let faucet_addr = faucet_treasury_address().to_bech32m();
+        let protocol_addr = protocol_treasury_address().to_bech32m();
+        let existing_user = Address([0x42; 32]).to_bech32m();
+        let existing_user_acct = AccountState {
+            nonce: 3,
+            zko: (250 * ZEK_PER_ZKO).to_string(),
+            usdc: (750 * USDC_UNITS_PER_TOKEN).to_string(),
+            wbtc: "12345".to_owned(),
+            tx_ids: vec!["aabbcc".to_owned()],
+        };
+        let legacy_faucet_zko = 10_000_000 * ZEK_PER_ZKO;
+        let legacy_faucet_acct = AccountState {
+            nonce: 0,
+            zko: legacy_faucet_zko.to_string(),
+            usdc: GENESIS_FAUCET_USDC.to_string(),
+            wbtc: GENESIS_FAUCET_WBTC.to_string(),
+            tx_ids: vec!["drip0".to_owned()],
+        };
+        let legacy_proto_zko = 39_000_000 * ZEK_PER_ZKO;
+        let legacy_proto_acct = AccountState {
+            nonce: 0,
+            zko: legacy_proto_zko.to_string(),
+            usdc: "0".to_owned(),
+            wbtc: "0".to_owned(),
+            tx_ids: Vec::new(),
+        };
+        let legacy_usdc_pool = AmmPoolState {
+            pool_id: "ZKO-USDC".to_owned(),
+            token_a: "ZKO".to_owned(),
+            token_b: "USDC".to_owned(),
+            reserve_a: (500_000 * ZEK_PER_ZKO).to_string(),
+            reserve_b: (100_000 * USDC_UNITS_PER_TOKEN).to_string(),
+            fee_bps: AMM_FEE_BPS,
+            volume_a: (1_000 * ZEK_PER_ZKO).to_string(),
+            swap_count: 5,
+        };
+        let legacy_wbtc_pool = AmmPoolState {
+            pool_id: "ZKO-WBTC".to_owned(),
+            token_a: "ZKO".to_owned(),
+            token_b: "WBTC".to_owned(),
+            reserve_a: (500_000 * ZEK_PER_ZKO).to_string(),
+            reserve_b: WBTC_UNITS_PER_TOKEN.to_string(),
+            fee_bps: AMM_FEE_BPS,
+            volume_a: (500 * ZEK_PER_ZKO).to_string(),
+            swap_count: 2,
+        };
+        let legacy_meta = ChainMeta {
+            height: 100,
+            tip_hash: "11".repeat(32),
+            state_root: "22".repeat(32),
+            total_issued_zek: (50_000_000 * ZEK_PER_ZKO).to_string(),
+            total_txs: 12,
+            pq_verified_txs: 12,
+            last_block_time_ms: 1_700_000_000_000,
+            avg_block_time_ms: 2_000,
+            interval_samples: 100,
+        };
+        let legacy_block_100 = StoredBlock {
+            summary: BlockSummary {
+                height: 100,
+                hash: "11".repeat(32),
+                prev_hash: "00".repeat(32),
+                state_root: "22".repeat(32),
+                timestamp_unix: 1_700_000_000,
+                tx_count: 1,
+                pq_tx_count: 1,
+                block_reward_zek: GENESIS_REWARD_ZEK.to_string(),
+            },
+            tx_ids: vec!["aabbcc".to_owned()],
+        };
+        let dummy_env = HybridEnvelope {
+            version: 1,
+            scheme: CryptoScheme::HybridEd25519MlDsa65,
+            domain: "zekko-testnet-1:tx:v1".to_owned(),
+            payload: b"{}".to_vec(),
+            classical_pk: vec![1; 32],
+            pq_pk: vec![2; 32],
+            classical_sig: vec![3; 64],
+            pq_sig: vec![4; 64],
+        };
+        let legacy_tx = TxRecord {
+            tx_id: "aabbcc".to_owned(),
+            tx_type: "transfer".to_owned(),
+            status: "confirmed".to_owned(),
+            block_height: Some(100),
+            timestamp_unix: 1_700_000_000,
+            from: existing_user.clone(),
+            to: existing_user.clone(),
+            asset: "ZKO".to_owned(),
+            amount: ZEK_PER_ZKO.to_string(),
+            fee_zek: MIN_TX_FEE_ZEK.to_string(),
+            nonce: 2,
+            scheme: "hybrid-ed25519-mldsa65".to_owned(),
+            pq_verified: true,
+            classical_pk_bytes: 32,
+            pq_pk_bytes: 32,
+            classical_sig_bytes: 64,
+            pq_sig_bytes: 64,
+            envelope: dummy_env,
+            swap_details: None,
+        };
+
+        {
+            let db = Database::create(&db_path).unwrap();
+            let wtx = db.begin_write().unwrap();
+            {
+                let mut meta_tbl = wtx.open_table(META_TABLE).unwrap();
+                meta_tbl.remove(MIGRATION_FAUCET_1M_KEY).unwrap();
+                put_bincode(&mut meta_tbl, META_KEY, &legacy_meta).unwrap();
+                let mut blocks_tbl = wtx.open_table(BLOCKS_TABLE).unwrap();
+                put_bincode(&mut blocks_tbl, 100u64, &legacy_block_100).unwrap();
+                let mut txs_tbl = wtx.open_table(TXS_TABLE).unwrap();
+                put_bincode(&mut txs_tbl, "aabbcc", &legacy_tx).unwrap();
+                let mut accts = wtx.open_table(ACCOUNTS_TABLE).unwrap();
+                put_bincode(&mut accts, faucet_addr.as_str(), &legacy_faucet_acct).unwrap();
+                put_bincode(&mut accts, protocol_addr.as_str(), &legacy_proto_acct).unwrap();
+                put_bincode(&mut accts, existing_user.as_str(), &existing_user_acct).unwrap();
+                let mut pools = wtx.open_table(POOLS_TABLE).unwrap();
+                put_bincode(&mut pools, "ZKO-USDC", &legacy_usdc_pool).unwrap();
+                put_bincode(&mut pools, "ZKO-WBTC", &legacy_wbtc_pool).unwrap();
+            }
+            wtx.commit().unwrap();
+        }
+
+        // First reopen runs migration_faucet_1m_v1.
+        let migrated = NodeState::open(&db_path).unwrap();
+        let info = migrated.chain_info().unwrap();
+        assert_eq!(info.height, 100);
+        assert_eq!(info.total_txs, 12);
+        assert_eq!(info.faucet_treasury_zek, GENESIS_FAUCET_ZKO.to_string());
+
+        // Existing user balance, block 100, and tx history preserved.
+        let user_after = migrated.address_summary(&existing_user).unwrap();
+        assert_eq!(user_after.nonce, 3);
+        assert_eq!(user_after.balances.zko, (250 * ZEK_PER_ZKO).to_string());
+        assert_eq!(
+            user_after.balances.usdc,
+            (750 * USDC_UNITS_PER_TOKEN).to_string()
+        );
+        assert_eq!(user_after.balances.wbtc, "12345");
+        assert_eq!(migrated.block_by_height(100).unwrap().txs.len(), 1);
+        assert_eq!(migrated.get_tx("aabbcc").unwrap().status, "confirmed");
+
+        // Pools topped up while preserving swap_count and volume_a.
+        let usdc_pool = migrated.get_pool("ZKO-USDC").unwrap();
+        assert_eq!(usdc_pool.reserve_a, GENESIS_POOL_USDC_ZKO.to_string());
+        assert_eq!(usdc_pool.reserve_b, GENESIS_POOL_USDC_USDC.to_string());
+        assert_eq!(usdc_pool.swap_count, 5);
+        assert_eq!(usdc_pool.volume_a, (1_000 * ZEK_PER_ZKO).to_string());
+        let wbtc_pool = migrated.get_pool("ZKO-WBTC").unwrap();
+        assert_eq!(wbtc_pool.reserve_a, GENESIS_POOL_WBTC_ZKO.to_string());
+        assert_eq!(wbtc_pool.reserve_b, GENESIS_POOL_WBTC_WBTC.to_string());
+        assert_eq!(wbtc_pool.swap_count, 2);
+
+        // Immediately supports a 1,000,000 ZKO faucet drip + 1,000,000 ZKO swap.
+        let trader =
+            AgileKeypair::from_master_seed(CryptoScheme::HybridEd25519MlDsa65, [0x99; 32]).unwrap();
+        let trader_addr = Address(trader.hybrid_key_id());
+        let faucet = FaucetService::with_limits(0, 0);
+        let drip = faucet
+            .drip(&migrated, &trader_addr.to_bech32m(), "127.0.0.1")
+            .unwrap();
+        assert_eq!(drip.amounts.zko, FAUCET_DRIP_ZKO.to_string());
+        assert_eq!(drip.amounts.usdc, FAUCET_DRIP_USDC.to_string());
+        migrated.seal_block(false).unwrap().unwrap();
+
+        let swap_signer = AuditedSigner::new(
+            InMemoryHybridSigner::generate(CryptoScheme::HybridEd25519MlDsa65).unwrap(),
+        );
+        let swap_env = swap_signer.sign_envelope(FAUCET_DOMAIN, b"swap").unwrap();
+        let swap_amt = 1_000_000 * ZEK_PER_ZKO;
+        migrated
+            .enqueue_verified_swap(
+                swap_env,
+                trader_addr,
+                "ZKO-USDC".to_owned(),
+                AssetId::Zko,
+                swap_amt,
+                AssetId::Usdc,
+                1,
+                1,
+                0,
+                0,
+                0,
+            )
+            .unwrap();
+        migrated.seal_block(false).unwrap().unwrap();
+
+        let trader_after = migrated.address_summary(&trader_addr.to_bech32m()).unwrap();
+        assert_eq!(trader_after.balances.zko, "0");
+        assert!(
+            trader_after.balances.usdc.parse::<u128>().unwrap()
+                > FAUCET_DRIP_USDC + 4_975 * USDC_UNITS_PER_TOKEN
+        );
+
+        let faucet_after_drip: u128 = migrated
+            .chain_info()
+            .unwrap()
+            .faucet_treasury_zek
+            .parse()
+            .unwrap();
+        assert_eq!(faucet_after_drip, GENESIS_FAUCET_ZKO - FAUCET_DRIP_ZKO);
+        drop(migrated);
+
+        // Second reopen MUST NOT refill the drained 1,000,000 ZKO from faucet_treasury.
+        let reopened = NodeState::open(&db_path).unwrap();
+        let faucet_after_reopen: u128 = reopened
+            .chain_info()
+            .unwrap()
+            .faucet_treasury_zek
+            .parse()
+            .unwrap();
+        assert_eq!(faucet_after_reopen, GENESIS_FAUCET_ZKO - FAUCET_DRIP_ZKO);
     }
 
     #[test]

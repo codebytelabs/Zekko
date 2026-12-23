@@ -876,7 +876,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
     let alice_b = alice_addr.to_bech32m();
     let bob_b = bob_addr.to_bech32m();
 
-    // Fund Alice (100 ZKO + 500 USDC)
+    // Fund Alice (1,000,000 ZKO + 5,000 USDC)
     let _ = client
         .post(format!("{}/v1/faucet", node.base_url))
         .json(&json!({ "address": alice_b }))
@@ -1049,7 +1049,7 @@ async fn be_11_be_12_transfer_valid_rejects_and_self_send_policy() {
         &alice_b,
         &bob_b,
         "ZKO",
-        1_000 * ZEK_PER_ZKO,
+        FAUCET_DRIP_ZKO * 10,
         fee,
         1,
         now + 300,
@@ -1256,6 +1256,23 @@ async fn be_14_cors_allow_deny_and_options_preflight() {
 // BE-15: Swap quote/submit both pools both directions, slippage, invariant k, 30 bps
 // ---------------------------------------------------------------------------
 
+/// Exact 256-bit unsigned product `a * b` as `(hi, lo)` for AMM invariant checks.
+fn mul_u256(a: u128, b: u128) -> (u128, u128) {
+    let mask = u128::from(u64::MAX);
+    let a_lo = a & mask;
+    let a_hi = a >> 64;
+    let b_lo = b & mask;
+    let b_hi = b >> 64;
+    let p0 = a_lo * b_lo;
+    let p1 = a_lo * b_hi;
+    let p2 = a_hi * b_lo;
+    let p3 = a_hi * b_hi;
+    let mid = (p0 >> 64) + (p1 & mask) + (p2 & mask);
+    let lo = (p0 & mask) | (mid << 64);
+    let hi = p3 + (p1 >> 64) + (p2 >> 64) + (mid >> 64);
+    (hi, lo)
+}
+
 #[tokio::test]
 async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
     let tmp = TempDir::new().unwrap();
@@ -1321,8 +1338,10 @@ async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
             .find(|p| p.pool.pool_id == pool_id)
             .unwrap();
         assert_eq!(p_before.pool.fee_bps, 30);
-        let k_before: u128 = p_before.pool.reserve_a.parse::<u128>().unwrap()
-            * p_before.pool.reserve_b.parse::<u128>().unwrap();
+        let k_before = mul_u256(
+            p_before.pool.reserve_a.parse::<u128>().unwrap(),
+            p_before.pool.reserve_b.parse::<u128>().unwrap(),
+        );
 
         let quote_ab: SwapQuoteResponse = client
             .get(format!(
@@ -1389,8 +1408,10 @@ async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
         nonce += 1;
 
         let p_mid = node.state.get_pool(pool_id).unwrap();
-        let k_mid =
-            p_mid.reserve_a.parse::<u128>().unwrap() * p_mid.reserve_b.parse::<u128>().unwrap();
+        let k_mid = mul_u256(
+            p_mid.reserve_a.parse::<u128>().unwrap(),
+            p_mid.reserve_b.parse::<u128>().unwrap(),
+        );
         assert!(
             k_mid >= k_before,
             "AMM invariant k decreased on {pool_id} A->B"
@@ -1433,8 +1454,10 @@ async fn be_15_swap_both_pools_directions_slippage_invariant_and_fee() {
         nonce += 1;
 
         let p_after = node.state.get_pool(pool_id).unwrap();
-        let k_after =
-            p_after.reserve_a.parse::<u128>().unwrap() * p_after.reserve_b.parse::<u128>().unwrap();
+        let k_after = mul_u256(
+            p_after.reserve_a.parse::<u128>().unwrap(),
+            p_after.reserve_b.parse::<u128>().unwrap(),
+        );
         assert!(
             k_after >= k_mid,
             "AMM invariant k decreased on {pool_id} B->A"

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Constant-product AMM (`x * y = k`) quoting, pool views, and hybrid-signed swap verification.
 //!
-//! All reserve and output calculations use checked `u128` integer arithmetic with
-//! zero floating-point math in state or quoting logic, matching `NodeState::seal_block`
-//! bit-for-bit.
+//! All reserve and output calculations use exact 256-bit `mul_div_u128` integer
+//! arithmetic with zero floating-point math in state or quoting logic, matching
+//! `NodeState::seal_block` bit-for-bit.
 
-use crate::state::{now_unix, AmmPoolState, NodeError, NodeState};
+use crate::state::{mul_div_u128, now_unix, AmmPoolState, NodeError, NodeState};
 use crate::tx::{
     verify_post_quantum_envelope, AssetId, TxValidationError, CHAIN_ID, MIN_TX_FEE_ZEK, SWAP_DOMAIN,
 };
@@ -329,10 +329,8 @@ fn compute_quote_for_pool(
         return Err(NodeError::SwapFailed("invalid pool fee_bps".to_owned()));
     }
 
-    let fee_amount = amount_in
-        .checked_mul(fee_bps)
-        .ok_or_else(|| NodeError::SwapFailed("fee calculation overflow".to_owned()))?
-        / BPS_DENOMINATOR;
+    let fee_amount = mul_div_u128(amount_in, fee_bps, BPS_DENOMINATOR)
+        .ok_or_else(|| NodeError::SwapFailed("fee calculation overflow".to_owned()))?;
     let amount_in_after_fee = amount_in
         .checked_sub(fee_amount)
         .ok_or_else(|| NodeError::SwapFailed("fee subtraction underflow".to_owned()))?;
@@ -342,38 +340,24 @@ fn compute_quote_for_pool(
         ));
     }
 
-    let numerator = amount_in_after_fee
-        .checked_mul(reserve_out)
-        .ok_or_else(|| NodeError::SwapFailed("reserve multiplication overflow".to_owned()))?;
     let denominator = reserve_in
         .checked_add(amount_in_after_fee)
         .ok_or_else(|| NodeError::SwapFailed("reserve addition overflow".to_owned()))?;
-    if denominator == 0 {
-        return Err(NodeError::SwapFailed("zero AMM denominator".to_owned()));
-    }
-
-    let amount_out = numerator / denominator;
+    let amount_out = mul_div_u128(amount_in_after_fee, reserve_out, denominator)
+        .ok_or_else(|| NodeError::SwapFailed("swap output calculation overflow".to_owned()))?;
     if amount_out == 0 || amount_out >= reserve_out {
         return Err(NodeError::SwapFailed(
             "insufficient pool liquidity for requested swap size".to_owned(),
         ));
     }
 
-    let impact_num = amount_in_after_fee.checked_mul(BPS_DENOMINATOR);
-    let impact_bps_u128 = match impact_num {
-        Some(n) => n / denominator,
-        None => {
-            let scaled_den = denominator / BPS_DENOMINATOR;
-            amount_in_after_fee
-                .checked_div(scaled_den)
-                .map_or(BPS_DENOMINATOR, |v| v.min(BPS_DENOMINATOR))
-        }
-    };
-    let price_impact_bps = u64::try_from(impact_bps_u128.min(BPS_DENOMINATOR)).unwrap_or(10_000);
+    let impact_bps_u128 = mul_div_u128(amount_in_after_fee, BPS_DENOMINATOR, denominator)
+        .unwrap_or(BPS_DENOMINATOR)
+        .min(BPS_DENOMINATOR);
+    let price_impact_bps = u64::try_from(impact_bps_u128).unwrap_or(10_000);
 
-    let min_amount_out_1pct = amount_out
-        .checked_mul(99)
-        .map_or_else(|| amount_out.saturating_sub(amount_out / 100), |v| v / 100);
+    let min_amount_out_1pct = mul_div_u128(amount_out, 99, 100)
+        .unwrap_or_else(|| amount_out.saturating_sub(amount_out / 100));
 
     Ok(ComputedQuote {
         token_out,
@@ -427,15 +411,29 @@ fn format_spot_price(
     let num_pow = u32::from(den_decimals).saturating_add(frac_digits);
     let den_pow = u32::from(num_decimals);
 
-    if num_pow >= den_pow {
+    let scaled = if num_pow >= den_pow {
         let extra = num_pow - den_pow;
-        scale_pair_power10(&mut num, &mut den, extra);
+        if extra <= 38 {
+            if let Some(q) = mul_div_u128(num, 10u128.pow(extra), den) {
+                q
+            } else {
+                scale_pair_power10(&mut num, &mut den, extra);
+                num.checked_div(den).unwrap_or(0)
+            }
+        } else {
+            scale_pair_power10(&mut num, &mut den, extra);
+            num.checked_div(den).unwrap_or(0)
+        }
     } else {
         let extra = den_pow - num_pow;
-        scale_pair_power10(&mut den, &mut num, extra);
-    }
-
-    let scaled = num.checked_div(den).unwrap_or(0);
+        if extra <= 38 {
+            let q = num.checked_div(den).unwrap_or(0);
+            q / 10u128.pow(extra)
+        } else {
+            scale_pair_power10(&mut den, &mut num, extra);
+            num.checked_div(den).unwrap_or(0)
+        }
+    };
     let divisor = 10u128.pow(frac_digits);
     let whole = scaled / divisor;
     let frac = scaled % divisor;

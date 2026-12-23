@@ -4,7 +4,7 @@
 //! Enforces a per-address cooldown (`600` seconds by default, overridable via
 //! `ZEKKO_FAUCET_COOLDOWN_SECS`) plus a per-IP hourly sliding-window quota (`20`
 //! claims/hour by default, overridable via `ZEKKO_FAUCET_IP_MAX_PER_HOUR`).
-//! Dispenses `100 ZKO` + `500 USDC` from the Genesis Faucet Treasury via real
+//! Dispenses `1,000,000 ZKO` + `5,000 USDC` from the Genesis Faucet Treasury via real
 //! post-quantum [`HybridEd25519MlDsa65`](CryptoScheme::HybridEd25519MlDsa65)
 //! attestations.
 //!
@@ -42,11 +42,11 @@ pub const DEFAULT_FAUCET_IP_MAX_PER_HOUR: usize = 20;
 /// Sliding-window duration for the per-IP faucet quota (`1` hour).
 pub const FAUCET_IP_WINDOW_SECS: u64 = 3600;
 
-/// Native testnet amount dispensed per faucet drip (`100 ZKO` in `zek`).
-pub const FAUCET_DRIP_ZKO: u128 = 100 * ZEK_PER_ZKO;
+/// Native testnet amount dispensed per faucet drip (`1,000,000 ZKO` in `zek`).
+pub const FAUCET_DRIP_ZKO: u128 = 1_000_000 * ZEK_PER_ZKO;
 
-/// Stablecoin testnet amount dispensed per faucet drip (`500 USDC` in base units).
-pub const FAUCET_DRIP_USDC: u128 = 500 * USDC_UNITS_PER_TOKEN;
+/// Stablecoin testnet amount dispensed per faucet drip (`5,000 USDC` in base units).
+pub const FAUCET_DRIP_USDC: u128 = 5_000 * USDC_UNITS_PER_TOKEN;
 
 /// Maximum cached rate-limit entries per map before expired records are pruned.
 const MAX_RATE_ENTRIES_BEFORE_PRUNE: usize = 4096;
@@ -76,7 +76,7 @@ pub struct FaucetDripResponse {
     pub tx_id: String,
     /// Hint for the upcoming block height expected to include this drip.
     pub height_hint: u64,
-    /// Base-unit amounts dispensed (`100 ZKO` and `500 USDC`).
+    /// Base-unit amounts dispensed (`1,000,000 ZKO` and `5,000 USDC`).
     pub amounts: FaucetAmounts,
     /// UNIX timestamp (seconds) when the next claim becomes eligible.
     pub next_allowed_unix: u64,

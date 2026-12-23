@@ -62,7 +62,7 @@ test.describe('Wallet Transfers & Validation', () => {
     // Navigate to sender /wallet and wait for funded balance
     await page.getByRole('link', { name: 'Open Web Wallet' }).click();
     await expect(page).toHaveURL(/\/wallet$/);
-    await waitForBalance(page, '[data-testid="wallet-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(page, '[data-testid="wallet-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
 
     const sendSection = page.locator('section[aria-labelledby="wallet-send-heading"]');
     const recipientInput = page.locator('#wallet-send-recipient');
@@ -82,12 +82,12 @@ test.describe('Wallet Transfers & Validation', () => {
     await expect(sendSection.locator('[role="alert"]')).toContainText(/greater than zero/i);
 
     // Validation: amount > balance
-    await amountInput.fill('999');
+    await amountInput.fill('1000001');
     await sendButton.click();
     await expect(sendSection.locator('[role="alert"]')).toContainText(/exceeds your available/i);
 
-    // Validation: fee shortfall (exact full 100 ZKO leaves 0 for 0.001 ZKO fee)
-    await amountInput.fill('100');
+    // Validation: fee shortfall (exact full 1,000,000 ZKO leaves 0 for 0.001 ZKO fee)
+    await amountInput.fill('1000000');
     await sendButton.click();
     await expect(sendSection.locator('[role="alert"]')).toContainText(/fee|exceeds/i);
 
@@ -104,8 +104,8 @@ test.describe('Wallet Transfers & Validation', () => {
     const transferTxId = extractTxIdFromHref(txHref);
     await waitForTxConfirmed(request, transferTxId);
 
-    // Sender balance drops below 90 ZKO (89.999 ZKO after 0.001 fee) without reload
-    await expect(page.locator('[data-testid="wallet-balance-zko"]')).toContainText(/89\.99\d*/, {
+    // Sender balance drops below 999,990 ZKO (999,989.999 ZKO after 0.001 fee) without reload
+    await expect(page.locator('[data-testid="wallet-balance-zko"]')).toContainText(/999,989\.99\d*/, {
       timeout: LIVE_BALANCE_TIMEOUT_MS,
     });
     await assertNoHorizontalOverflow(page, '/wallet');

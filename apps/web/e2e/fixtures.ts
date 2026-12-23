@@ -296,7 +296,7 @@ export async function claimFaucet(
   );
 
   const startMs = Date.now();
-  await page.getByRole('button', { name: 'Request 100 ZKO + 500 USDC' }).click();
+  await page.getByRole('button', { name: 'Request 1,000,000 ZKO + 5,000 USDC' }).click();
   const res = await responsePromise;
   const elapsedMs = Date.now() - startMs;
   const status = res.status();
@@ -328,8 +328,8 @@ export async function claimFaucet(
 }
 
 /**
- * Wait for a balance element to display the expected numeric value (e.g. "100" or "500")
- * without reloading or clicking Refresh.
+ * Wait for a balance element to display the expected numeric value (e.g. "1,000,000" or "5,000")
+ * without reloading or clicking Refresh. Matches both grouped and ungrouped integer formatting.
  */
 export async function waitForBalance(
   page: Page,
@@ -338,10 +338,18 @@ export async function waitForBalance(
   timeoutMs: number = LIVE_BALANCE_TIMEOUT_MS
 ): Promise<void> {
   const locator = typeof target === 'string' ? page.locator(target) : target;
-  const pattern =
-    typeof expectedValue === 'string'
-      ? new RegExp(`(?:^|[^\\d.,])${expectedValue.replace('.', '\\.')}(?:\\.0+)?(?:$|[^\\d])`)
-      : expectedValue;
+  let pattern: RegExp;
+  if (typeof expectedValue === 'string') {
+    const [rawWhole = '', rawFrac] = expectedValue.split('.');
+    const digitsOnly = rawWhole.replace(/,/g, '');
+    const wholePattern = /^\d+$/.test(digitsOnly)
+      ? digitsOnly.replace(/\B(?=(\d{3})+(?!\d))/g, ',?')
+      : expectedValue.replace('.', '\\.');
+    const fracPattern = rawFrac !== undefined ? `\\.${rawFrac}` : '(?:\\.0+)?';
+    pattern = new RegExp(`(?:^|[^\\d.,])${wholePattern}${fracPattern}(?:$|[^\\d])`);
+  } else {
+    pattern = expectedValue;
+  }
 
   await expect(locator, `Expected balance matching ${String(pattern)} within ${timeoutMs}ms`).toContainText(
     pattern,

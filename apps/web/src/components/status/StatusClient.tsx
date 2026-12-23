@@ -48,10 +48,10 @@ const WS_TIMEOUT_MS = 6_000;
 const DEGRADED_RTT_MS = 1_500;
 const LOCALHOST_RPC_URL = 'http://127.0.0.1:26657';
 
-const GENESIS_FAUCET_ZKO_ZEK = 10_000_000n * ZEK_PER_ZKO;
+const GENESIS_FAUCET_ZKO_ZEK = 10_000_000_000n * ZEK_PER_ZKO;
 const GENESIS_FAUCET_USDC_UNITS = 50_000_000n * 1_000_000n;
-const FAUCET_DRIP_ZKO_ZEK = 100n * ZEK_PER_ZKO;
-const FAUCET_DRIP_USDC_UNITS = 500n * 1_000_000n;
+const FAUCET_DRIP_ZKO_ZEK = 1_000_000n * ZEK_PER_ZKO;
+const FAUCET_DRIP_USDC_UNITS = 5_000n * 1_000_000n;
 
 const GITHUB_REPO_URL = 'https://github.com/codebytelabs/Zekko';
 const GITHUB_REPO_BASE = 'https://github.com/codebytelabs/Zekko/blob/main';
@@ -1131,7 +1131,7 @@ export function StatusClient(): React.ReactElement {
                   />
                 </div>
                 <p className="font-mono text-xs text-ink-muted tabular-nums">
-                  Genesis cap: 10,000,000 ZKO · Drip: 100 ZKO
+                  Genesis cap: 10,000,000,000 ZKO · Drip: 1,000,000 ZKO
                 </p>
               </div>
 
@@ -1159,7 +1159,7 @@ export function StatusClient(): React.ReactElement {
                   />
                 </div>
                 <p className="font-mono text-xs text-ink-muted tabular-nums">
-                  Genesis cap: 50,000,000 USDC · Drip: 500 USDC
+                  Genesis cap: 50,000,000 USDC · Drip: 5,000 USDC
                 </p>
               </div>
             </div>

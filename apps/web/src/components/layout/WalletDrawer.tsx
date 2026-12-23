@@ -28,6 +28,7 @@ import {
 } from '@zekko/provider';
 import { useAppShell } from './AppProviders';
 import { DualSealBadge } from './DualSealBadge';
+import { formatGroupedDecimal } from '@/components/wallet/walletHelpers';
 
 type DrawerTab = 'web-vault' | 'extension';
 type VaultFormMode = 'create' | 'import';
@@ -365,13 +366,13 @@ export function WalletDrawer(): React.ReactElement | null {
                       data-testid="drawer-balance-zko"
                       className="font-mono text-sm font-semibold tabular-nums text-ink-primary"
                     >
-                      {formatAssetAmount(balances.ZKO, 'ZKO', 4)} ZKO
+                      {formatGroupedDecimal(formatAssetAmount(balances.ZKO, 'ZKO', 4))} ZKO
                     </dd>
                   </div>
                   <div className="flex items-center justify-between border-b border-hairline pb-2">
                     <dt className="font-mono text-xs text-ink-secondary">USDC</dt>
                     <dd className="font-mono text-sm font-semibold tabular-nums text-ink-primary">
-                      {formatAssetAmount(balances.USDC, 'USDC', 2)} USDC
+                      {formatGroupedDecimal(formatAssetAmount(balances.USDC, 'USDC', 2))} USDC
                     </dd>
                   </div>
                   <div className="flex items-center justify-between border-b border-hairline pb-2">

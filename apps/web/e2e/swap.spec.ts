@@ -60,7 +60,7 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
 
     await page.getByRole('link', { name: 'Swap on AMM' }).click();
     await expect(page).toHaveURL(/\/swap$/);
-    await waitForBalance(page, '[data-testid="nav-balance-zko"]', '100', LIVE_BALANCE_TIMEOUT_MS);
+    await waitForBalance(page, '[data-testid="nav-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
 
     // Default pool must be ZKO-USDC and ZKO-WBTC must live inside Experimental pools optgroup
     const poolSelect = page.locator('#swap-pool-select');
@@ -151,14 +151,14 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
         pool_id: 'ZKO-USDC',
         token_a: 'ZKO',
         token_b: 'USDC',
-        reserve_a: '1000000000000000000000000',
-        reserve_b: '500000000000',
+        reserve_a: '500000000000000000000000000',
+        reserve_b: '2500000000000',
         fee_bps: 30,
         swap_count: 4,
         volume_a: '200000000000000000000',
         volume_b: '100000000',
-        spot_price_b_per_a: '0.50000000',
-        spot_price_a_per_b: '2.00000000',
+        spot_price_b_per_a: '0.00500000',
+        spot_price_a_per_b: '200.00000000',
       },
       {
         pool_id: 'ZKO-WBTC',
@@ -201,8 +201,8 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
           address: addr,
           nonce: 0,
           balances: {
-            ZKO: '500000000000000000000',
-            USDC: '500000000',
+            ZKO: '1000000000000000000000000',
+            USDC: '5000000000',
             WBTC: '0',
           },
         }),
@@ -246,8 +246,8 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
             fee_bps: 30,
             price_impact_bps: 420,
             min_amount_out_1pct: '989010000',
-            reserve_in: '1000000000000000000000000',
-            reserve_out: '500000000000',
+            reserve_in: '500000000000000000000000000',
+            reserve_out: '2500000000000',
           }),
         });
         return;
@@ -270,8 +270,8 @@ test.describe('AMM Swap DEX (Both Pools & Directions)', () => {
           fee_bps: 30,
           price_impact_bps: bps,
           min_amount_out_1pct: '4930200',
-          reserve_in: '1000000000000000000000000',
-          reserve_out: '500000000000',
+          reserve_in: '500000000000000000000000000',
+          reserve_out: '2500000000000',
         }),
       });
     });

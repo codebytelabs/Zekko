@@ -384,12 +384,12 @@ export function FaucetClient(): React.ReactElement {
 
   const dispensedZko = receipt
     ? formatGroupedDecimal(formatAssetAmount(receipt.response.amounts.ZKO, 'ZKO', 4))
-    : '100';
+    : '1,000,000';
   const dispensedUsdc = receipt
     ? formatGroupedDecimal(
         formatAssetAmount(receipt.response.amounts.USDC, 'USDC', 2)
       )
-    : '500';
+    : '5,000';
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:py-14">
@@ -436,7 +436,7 @@ export function FaucetClient(): React.ReactElement {
                 Request Testnet Drip
               </h2>
               <span className="rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs tabular-nums text-ink-secondary">
-                100 ZKO + 500 USDC
+                1,000,000 ZKO + 5,000 USDC
               </span>
             </div>
 
@@ -602,7 +602,7 @@ export function FaucetClient(): React.ReactElement {
                     ? 'Submitting Dual-Signed Drip...'
                     : cooldownRemainingSecs > 0
                       ? `Available in ${formatCooldownTimer(cooldownRemainingSecs)}`
-                      : 'Request 100 ZKO + 500 USDC'}
+                      : 'Request 1,000,000 ZKO + 5,000 USDC'}
                 </span>
               </button>
             </form>
@@ -882,7 +882,7 @@ export function FaucetClient(): React.ReactElement {
                   <div className="font-mono text-xs text-ink-secondary">
                     Available ZKO Reserve
                   </div>
-                  <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-ink-primary">
+                  <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-ink-primary sm:text-2xl">
                     {formattedTreasury ? `${formattedTreasury} ZKO` : '—'}
                   </div>
                 </div>
@@ -952,11 +952,11 @@ export function FaucetClient(): React.ReactElement {
                 <span>
                   Fixed allocation of{' '}
                   <span className="font-mono tabular-nums text-ink-primary">
-                    100 ZKO
+                    1,000,000 ZKO
                   </span>{' '}
                   (for fees, transfers, and pools) plus{' '}
                   <span className="font-mono tabular-nums text-ink-primary">
-                    500 USDC
+                    5,000 USDC
                   </span>{' '}
                   for AMM swaps.
                 </span>

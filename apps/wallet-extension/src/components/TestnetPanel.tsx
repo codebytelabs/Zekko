@@ -85,7 +85,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
     try {
       const res = await rpcClient.requestFaucet(zkAddress);
       setLastTxId(res.tx_id);
-      toast('Faucet drip submitted (100 ZKO + 500 USDC)');
+      toast('Faucet drip submitted (1,000,000 ZKO + 5,000 USDC)');
       await refreshAccount();
     } catch (err: unknown) {
       if (err instanceof ZekkoRpcError && err.retryAfterSecs !== undefined) {
@@ -213,7 +213,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
         disabled={faucetBusy}
         style={{ ...styles.faucetBtn, ...(faucetBusy ? styles.btnDisabled : {}) }}
       >
-        {faucetBusy ? 'Requesting Faucet...' : 'Claim Testnet Faucet (100 ZKO)'}
+        {faucetBusy ? 'Requesting Faucet...' : 'Claim Testnet Faucet (1M ZKO)'}
       </button>
 
       {rpcError && (
