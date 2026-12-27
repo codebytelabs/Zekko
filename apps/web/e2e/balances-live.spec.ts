@@ -87,7 +87,7 @@ test.describe('Live Post-Faucet Balances & Explorer Propagation', () => {
 
     // 6. Wallet drawer MUST show 1,000,000 ZKO + 5,000 USDC without reload or Refresh click
     await page.getByRole('button', { name: /zk1/ }).click();
-    const drawerDialog = page.getByRole('dialog', { name: 'Zekko Post-Quantum Wallet Connector' });
+    const drawerDialog = page.getByRole('dialog', { name: 'Zekko Wallet' });
     await expect(drawerDialog).toBeVisible();
     await waitForBalance(page, '[data-testid="drawer-balance-zko"]', '1,000,000', LIVE_BALANCE_TIMEOUT_MS);
     await expect(drawerDialog).toContainText(/5,?000(?:\.0+)?\s*USDC/);
