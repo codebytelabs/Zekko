@@ -25,8 +25,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin zekko \
-    && mkdir -p /data \
-    && chown 10001:10001 /data
+    && mkdir -p /data /etc/zekko/genesis \
+    && chown 10001:10001 /data \
+    && chmod 0755 /etc/zekko /etc/zekko/genesis
 
 COPY --from=builder --chmod=0555 /build/target/release/zekko-testnet-node /usr/local/bin/zekko-testnet-node
 COPY --chmod=0444 genesis/zekko-testnet-2.json /etc/zekko/genesis/zekko-testnet-2.json
