@@ -6,9 +6,7 @@
 //! `NodeState::seal_block` bit-for-bit.
 
 use crate::state::{mul_div_u128, now_unix, AmmPoolState, NodeError, NodeState};
-use crate::tx::{
-    verify_post_quantum_envelope, AssetId, TxValidationError, CHAIN_ID, MIN_TX_FEE_ZEK, SWAP_DOMAIN,
-};
+use crate::tx::{verify_post_quantum_envelope, AssetId, TxValidationError, MIN_TX_FEE_ZEK};
 use serde::{Deserialize, Serialize};
 use zekko_types::{Address, HybridEnvelope};
 
@@ -21,7 +19,7 @@ const SPOT_PRICE_PRECISION: u32 = 8;
 /// Canonical JSON swap payload signed inside a client [`HybridEnvelope`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwapIntent {
-    /// Target chain ID (must equal [`CHAIN_ID`]).
+    /// Target chain ID (must match the node's active genesis `chain_id`).
     pub chain_id: String,
     /// Trader Bech32m address (`zk1...`, must match envelope public key derivation).
     pub from: String,
@@ -210,33 +208,53 @@ pub fn quote_swap(
     })
 }
 
-/// Verify a client-signed [`HybridEnvelope`] wrapping a [`SwapIntent`] and admit it
-/// to the node mempool if quote, slippage, nonce, and balance checks pass.
-pub fn verify_and_submit_swap(
-    state: &NodeState,
-    envelope: HybridEnvelope,
-) -> Result<SubmitSwapResponse, NodeError> {
-    let ts = now_unix();
-    let derived_addr = verify_post_quantum_envelope(&envelope, SWAP_DOMAIN)?;
+/// Validated swap fields extracted from a verified [`HybridEnvelope`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedSwap {
+    /// Verified trader address.
+    pub from_addr: Address,
+    /// Canonical Bech32m trader address.
+    pub from_bech32: String,
+    /// Target pool identifier.
+    pub pool_id: String,
+    /// Input asset.
+    pub token_in: AssetId,
+    /// Input amount in base units.
+    pub amount_in: u128,
+    /// Minimum acceptable output amount in base units.
+    pub min_amount_out: u128,
+    /// Transaction fee in `zek`.
+    pub fee_zek: u128,
+    /// Trader monotonic nonce.
+    pub nonce: u64,
+}
+
+/// Verify a [`HybridEnvelope`] wrapping a [`SwapIntent`] for an explicit `expected_chain_id`
+/// and `expected_swap_domain` at timestamp `now_unix`.
+pub fn verify_and_parse_swap_intent(
+    envelope: &HybridEnvelope,
+    now_unix: u64,
+    expected_chain_id: &str,
+    expected_swap_domain: &str,
+) -> Result<VerifiedSwap, TxValidationError> {
+    let derived_addr = verify_post_quantum_envelope(envelope, expected_swap_domain)?;
     let derived_bech32 = derived_addr.to_bech32m();
 
     let intent: SwapIntent = serde_json::from_slice(&envelope.payload)
         .map_err(|e| TxValidationError::InvalidPayload(e.to_string()))?;
 
-    if intent.chain_id != CHAIN_ID {
+    if intent.chain_id != expected_chain_id {
         return Err(TxValidationError::WrongChainId {
-            expected: CHAIN_ID.to_owned(),
+            expected: expected_chain_id.to_owned(),
             actual: intent.chain_id,
-        }
-        .into());
+        });
     }
 
-    if intent.expires_at_unix < ts {
+    if intent.expires_at_unix < now_unix {
         return Err(TxValidationError::Expired {
             expires_at_unix: intent.expires_at_unix,
-            now_unix: ts,
-        }
-        .into());
+            now_unix,
+        });
     }
 
     let from_addr =
@@ -248,44 +266,92 @@ pub fn verify_and_submit_swap(
         return Err(TxValidationError::SignerMismatch {
             derived: derived_bech32,
             claimed: intent.from,
-        }
-        .into());
+        });
     }
 
     let token_in = AssetId::parse(&intent.token_in)?;
-    let amount_in = parse_positive_u128(&intent.amount_in, "amount_in")?;
-    let min_amount_out = parse_u128_field(&intent.min_amount_out, "min_amount_out")?;
-    let fee_zek = parse_u128_field(&intent.fee_zek, "fee_zek")?;
+    let amount_in =
+        intent
+            .amount_in
+            .trim()
+            .parse::<u128>()
+            .map_err(|_| TxValidationError::InvalidAmount {
+                field: "amount_in",
+                value: intent.amount_in.clone(),
+            })?;
+    if amount_in == 0 {
+        return Err(TxValidationError::InvalidAmount {
+            field: "amount_in",
+            value: intent.amount_in,
+        });
+    }
+    let min_amount_out = intent.min_amount_out.trim().parse::<u128>().map_err(|_| {
+        TxValidationError::InvalidAmount {
+            field: "min_amount_out",
+            value: intent.min_amount_out.clone(),
+        }
+    })?;
+    let fee_zek =
+        intent
+            .fee_zek
+            .trim()
+            .parse::<u128>()
+            .map_err(|_| TxValidationError::InvalidAmount {
+                field: "fee_zek",
+                value: intent.fee_zek.clone(),
+            })?;
     if fee_zek < MIN_TX_FEE_ZEK {
         return Err(TxValidationError::FeeTooLow {
             actual: fee_zek,
             min: MIN_TX_FEE_ZEK,
-        }
-        .into());
+        });
     }
 
-    let pool = state.get_pool(intent.pool_id.trim())?;
-    let computed = compute_quote_for_pool(&pool, token_in, amount_in)?;
+    Ok(VerifiedSwap {
+        from_addr,
+        from_bech32: derived_bech32,
+        pool_id: intent.pool_id.trim().to_owned(),
+        token_in,
+        amount_in,
+        min_amount_out,
+        fee_zek,
+        nonce: intent.nonce,
+    })
+}
 
-    if computed.amount_out < min_amount_out {
+/// Verify a client-signed [`HybridEnvelope`] wrapping a [`SwapIntent`] and admit it
+/// to the node mempool if quote, slippage, nonce, and balance checks pass.
+pub fn verify_and_submit_swap(
+    state: &NodeState,
+    envelope: HybridEnvelope,
+) -> Result<SubmitSwapResponse, NodeError> {
+    let ts = now_unix();
+    let chain_id = state.chain_id();
+    let swap_domain = state.swap_domain();
+    let verified = verify_and_parse_swap_intent(&envelope, ts, chain_id, &swap_domain)?;
+
+    let pool = state.get_pool(&verified.pool_id)?;
+    let computed = compute_quote_for_pool(&pool, verified.token_in, verified.amount_in)?;
+
+    if computed.amount_out < verified.min_amount_out {
         return Err(NodeError::SwapFailed(format!(
             "slippage limit exceeded: quoted {} < min_amount_out {}",
-            computed.amount_out, min_amount_out
+            computed.amount_out, verified.min_amount_out
         )));
     }
 
     let rec = state.enqueue_verified_swap(
         envelope,
-        from_addr,
+        verified.from_addr,
         pool.pool_id,
-        token_in,
-        amount_in,
+        verified.token_in,
+        verified.amount_in,
         computed.token_out,
-        min_amount_out,
+        verified.min_amount_out,
         computed.amount_out,
         computed.fee_amount,
-        fee_zek,
-        intent.nonce,
+        verified.fee_zek,
+        verified.nonce,
     )?;
 
     Ok(SubmitSwapResponse {
@@ -377,17 +443,6 @@ fn parse_u128_field(raw: &str, field: &'static str) -> Result<u128, NodeError> {
             value: raw.to_owned(),
         })
     })
-}
-
-fn parse_positive_u128(raw: &str, field: &'static str) -> Result<u128, NodeError> {
-    let val = parse_u128_field(raw, field)?;
-    if val == 0 {
-        return Err(NodeError::Validation(TxValidationError::InvalidAmount {
-            field,
-            value: raw.to_owned(),
-        }));
-    }
-    Ok(val)
 }
 
 /// Format `(num_reserve / 10^num_decimals) / (den_reserve / 10^den_decimals)`

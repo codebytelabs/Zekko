@@ -10,26 +10,18 @@ import {
   Download,
   Droplets,
   ExternalLink,
-  Eye,
-  EyeOff,
   Loader2,
   Lock,
   LogOut,
   RefreshCw,
-  ShieldAlert,
   Wallet,
 } from 'lucide-react';
-import {
-  formatAssetAmount,
-  shortenZkAddress,
-  useZekko,
-  type TestnetHybridScheme,
-} from '@zekko/provider';
-import { DualSealBadge } from '@/components/layout/DualSealBadge';
+import { formatAssetAmount, useZekko } from '@zekko/provider';
 import { AddTestnetCard } from '@/components/docs/AddTestnetCard';
 import { AddressQrMatrix } from '@/components/explorer/AddressQrMatrix';
 import {
   TESTNET_ASSET_OPTIONS,
+  downloadJsonFile,
   formatGroupedDecimal,
 } from './walletHelpers';
 import { WalletOnboardingPanel } from './WalletOnboardingPanel';
@@ -38,12 +30,7 @@ import {
   WalletActivityTable,
   WalletRpcPanel,
 } from './WalletRpcAndActivity';
-
-interface PendingSeedBackup {
-  readonly seedHex: string;
-  readonly address: string;
-  readonly scheme: TestnetHybridScheme;
-}
+import { TechnicalDetailsDisclosure } from './TechnicalDetailsDisclosure';
 
 export function WalletClient(): React.ReactElement {
   const {
@@ -62,22 +49,10 @@ export function WalletClient(): React.ReactElement {
     webVault,
   } = useZekko();
 
-  const [pendingSeed, setPendingSeed] = useState<PendingSeedBackup | null>(null);
-  const [revealSeed, setRevealSeed] = useState<boolean>(false);
-  const [copiedSeed, setCopiedSeed] = useState<boolean>(false);
-  const [savedConfirmed, setSavedConfirmed] = useState<boolean>(false);
-
+  const [holdingReadyStep, setHoldingReadyStep] = useState<boolean>(false);
   const [copiedZkAddr, setCopiedZkAddr] = useState<boolean>(false);
-  const [copiedEthAddr, setCopiedEthAddr] = useState<boolean>(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [activityTick, setActivityTick] = useState<number>(0);
-
-  // Scrub any transient seed hex from component state on unmount
-  useEffect(() => {
-    return () => {
-      setPendingSeed(null);
-    };
-  }, []);
 
   const accountAddress = account?.address ?? null;
   useEffect(() => {
@@ -91,35 +66,6 @@ export function WalletClient(): React.ReactElement {
     setActivityTick((prev) => prev + 1);
   }, [lastConfirmedTxId]);
 
-  const handleSeedCreated = useCallback(
-    (seedHex: string, address: string, scheme: TestnetHybridScheme): void => {
-      setPendingSeed({ seedHex, address, scheme });
-      setRevealSeed(false);
-      setCopiedSeed(false);
-      setSavedConfirmed(false);
-    },
-    []
-  );
-
-  const handleCopySeed = useCallback(async (): Promise<void> => {
-    if (!pendingSeed) return;
-    try {
-      await navigator.clipboard.writeText(pendingSeed.seedHex);
-      setCopiedSeed(true);
-      window.setTimeout(() => setCopiedSeed(false), 1800);
-    } catch {
-      // Clipboard unavailable in restricted browser context
-    }
-  }, [pendingSeed]);
-
-  const handleFinishBackup = useCallback((): void => {
-    if (!savedConfirmed) return;
-    setPendingSeed(null);
-    setRevealSeed(false);
-    setCopiedSeed(false);
-    setSavedConfirmed(false);
-  }, [savedConfirmed]);
-
   const handleCopyZkAddress = useCallback(async (): Promise<void> => {
     if (!account) return;
     try {
@@ -131,32 +77,13 @@ export function WalletClient(): React.ReactElement {
     }
   }, [account]);
 
-  const handleCopyEthAddress = useCallback(async (): Promise<void> => {
-    if (!account?.ethAddress) return;
-    try {
-      await navigator.clipboard.writeText(account.ethAddress);
-      setCopiedEthAddr(true);
-      window.setTimeout(() => setCopiedEthAddr(false), 1800);
-    } catch {
-      // Clipboard unavailable
-    }
-  }, [account]);
-
   const handleExportEncryptedBackup = useCallback((): void => {
     if (!account) return;
     try {
       const json = webVault.exportEncryptedBackup();
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `zekko-vault-${account.address.slice(0, 12)}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(url);
+      downloadJsonFile(`zekko-wallet-${account.address.slice(0, 12)}.json`, json);
       setBackupNotice(
-        'Encrypted vault JSON backup downloaded. Keep it alongside your passphrase.'
+        'Encrypted backup (.json) downloaded. Keep it alongside your wallet password and 24 recovery words.'
       );
       window.setTimeout(() => setBackupNotice(null), 5000);
     } catch (err) {
@@ -184,12 +111,11 @@ export function WalletClient(): React.ReactElement {
             <span>Post-Quantum Web Wallet</span>
           </div>
           <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
-            Hybrid Wallet
+            Wallet
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Create or unlock a local AES-256-GCM Web Vault, or connect the Zekko
-            Chrome Extension to sign NIST FIPS 204 ML-DSA hybrid transfers
-            entirely on your device.
+            Create, restore, or unlock Zekko Wallet (this browser), or connect the
+            Zekko Chrome Extension to sign transfers locally on your device.
           </p>
         </div>
 
@@ -216,110 +142,8 @@ export function WalletClient(): React.ReactElement {
         </div>
       </div>
 
-      {pendingSeed ? (
-        <section
-          aria-labelledby="seed-backup-heading"
-          className="mx-auto max-w-2xl rounded-md border border-brand-signal/50 bg-surface p-6 shadow-panel sm:p-8"
-        >
-          <div className="flex items-start gap-3">
-            <ShieldAlert
-              className="mt-0.5 h-6 w-6 shrink-0 text-brand-signal"
-              aria-hidden="true"
-            />
-            <div>
-              <h2
-                id="seed-backup-heading"
-                className="font-display text-xl font-semibold text-ink-primary"
-              >
-                Save Your One-Time Recovery Seed
-              </h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
-                This 32-byte (64-character hex) seed deterministically derives
-                your hybrid wallet keypair for{' '}
-                <code className="text-ink-primary">
-                  {shortenZkAddress(pendingSeed.address, 10, 8)}
-                </code>
-                . It is cleared from screen memory once you continue and is
-                never sent over the network.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-5 rounded-md border border-hairline bg-void p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="font-mono text-xs text-ink-secondary">
-                64-Hex Recovery Seed ({pendingSeed.scheme})
-              </span>
-              <button
-                type="button"
-                onClick={() => setRevealSeed((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-xs border border-hairline bg-raised px-2.5 py-1 font-mono text-xs text-ink-secondary hover:text-ink-primary"
-              >
-                {revealSeed ? (
-                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{revealSeed ? 'Hide' : 'Reveal'}</span>
-              </button>
-            </div>
-            <p className="break-all rounded-sm border border-hairline bg-surface px-3 py-3 font-mono text-sm tabular-nums text-ink-primary">
-              {revealSeed
-                ? pendingSeed.seedHex
-                : '••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••'}
-            </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handleCopySeed()}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-raised px-3 py-2 font-mono text-xs font-medium text-ink-primary hover:border-brand-primary/60"
-              >
-                {copiedSeed ? (
-                  <Check
-                    className="h-3.5 w-3.5 text-semantic-ok"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{copiedSeed ? 'Seed Copied' : 'Copy Seed Hex'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportEncryptedBackup}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-hairline bg-raised px-3 py-2 font-mono text-xs font-medium text-ink-primary hover:border-brand-primary/60"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Download Encrypted JSON</span>
-              </button>
-            </div>
-          </div>
-
-          <label className="mt-5 flex cursor-pointer items-start gap-2.5 rounded-sm border border-hairline bg-void p-3.5 text-xs leading-relaxed text-ink-primary">
-            <input
-              type="checkbox"
-              checked={savedConfirmed}
-              onChange={(ev) => setSavedConfirmed(ev.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-brand-primary"
-            />
-            <span>
-              I saved my recovery seed securely offline and understand that
-              losing both my seed and encrypted vault passphrase permanently
-              locks this wallet.
-            </span>
-          </label>
-
-          <button
-            type="button"
-            disabled={!savedConfirmed}
-            onClick={handleFinishBackup}
-            className="mt-5 inline-flex w-full items-center justify-center rounded-sm bg-brand-primary px-5 py-3 font-mono text-sm font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Continue to Wallet Dashboard
-          </button>
-        </section>
-      ) : !account ? (
-        <WalletOnboardingPanel onSeedCreated={handleSeedCreated} />
+      {!account || holdingReadyStep ? (
+        <WalletOnboardingPanel onSetupReadyChange={setHoldingReadyStep} />
       ) : (
         <div className="space-y-6">
           <section
@@ -332,9 +156,13 @@ export function WalletClient(): React.ReactElement {
                   <span className="rounded-xs border border-semantic-ok/40 bg-semantic-ok-subtle px-2 py-0.5 font-mono text-xs text-semantic-ok">
                     {mode === 'extension'
                       ? 'Chrome Extension (window.zekko)'
-                      : 'Encrypted Web Vault'}
+                      : 'Zekko Wallet (this browser)'}
                   </span>
-                  <DualSealBadge scheme={account.scheme} compact />
+                  {account.label && (
+                    <span className="rounded-xs border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink-primary">
+                      {account.label}
+                    </span>
+                  )}
                   <span className="rounded-xs border border-hairline bg-void px-2 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
                     Nonce: {nonce}
                   </span>
@@ -362,30 +190,9 @@ export function WalletClient(): React.ReactElement {
                   </button>
                 </div>
 
-                {account.ethAddress && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-                    <span className="font-medium">EVM Binding:</span>
-                    <code className="break-all font-mono tabular-nums text-ink-primary">
-                      {account.ethAddress}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyEthAddress()}
-                      aria-label="Copy EVM 0x address"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-xs border border-hairline bg-raised px-2 py-0.5 font-mono text-xs text-ink-secondary hover:text-ink-primary"
-                    >
-                      {copiedEthAddr ? (
-                        <Check
-                          className="h-3 w-3 text-semantic-ok"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Copy className="h-3 w-3" aria-hidden="true" />
-                      )}
-                      <span>{copiedEthAddr ? 'Copied' : 'Copy 0x'}</span>
-                    </button>
-                  </div>
-                )}
+                <div className="max-w-md">
+                  <TechnicalDetailsDisclosure account={account} />
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">

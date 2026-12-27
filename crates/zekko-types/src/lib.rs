@@ -330,20 +330,22 @@ pub enum TxKind {
         /// Opaque calldata. May be encrypted in the mempool layer.
         calldata: Vec<u8>,
     },
-    /// Shielded transaction — amounts and parties hidden via zero-knowledge proofs.
-    /// The `payload` is the serialized `ShieldedTx` from `zekko-shielded`.
+    /// RESERVED, NOT IMPLEMENTED — Zekko has no privacy or zero-knowledge proof features.
+    /// Retained solely to preserve bincode enum discriminant stability.
     Shielded {
-        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        /// Opaque reserved bytes (unused; no `zekko-shielded` crate exists).
         payload: Vec<u8>,
     },
-    /// Shield transaction — transfers funds from transparent to shielded pool.
+    /// RESERVED, NOT IMPLEMENTED — Zekko has no privacy or zero-knowledge proof features.
+    /// Retained solely to preserve bincode enum discriminant stability.
     Shield {
-        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        /// Opaque reserved bytes (unused; no `zekko-shielded` crate exists).
         payload: Vec<u8>,
     },
-    /// Spend transaction — transfers funds within the shielded pool.
+    /// RESERVED, NOT IMPLEMENTED — Zekko has no privacy or zero-knowledge proof features.
+    /// Retained solely to preserve bincode enum discriminant stability.
     Spend {
-        /// Opaque shielded transaction bytes (bincode-encoded `ShieldedTx`).
+        /// Opaque reserved bytes (unused; no `zekko-shielded` crate exists).
         payload: Vec<u8>,
     },
     /// Unshield transaction — transfers funds from shielded back to transparent pool.

@@ -8,7 +8,7 @@ export const CORE_DOC_GUIDES: readonly DocGuide[] = [
     shortTitle: 'Quickstart',
     category: 'Getting Started',
     summary:
-      'Generate dual-curve post-quantum signatures in Rust or browser WebAssembly, scan a repository for quantum exposure, and query zekko-testnet-1.',
+      'Generate dual-curve post-quantum signatures in Rust or browser WebAssembly, scan a repository for quantum exposure, and query zekko-testnet-2.',
     readingTime: '5 min read',
     sourcePath: 'README.md',
     keywords: [
@@ -30,13 +30,13 @@ export const CORE_DOC_GUIDES: readonly DocGuide[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Zekko ships pure-Rust post-quantum cryptography (zero C-FFI), a browser/Node WebAssembly SDK (`@zekko/pq-sdk`), an offline CycloneDX CBOM scanner (`zekko-scan`), and a public reference testnet (`zekko-testnet-1`). Pick the integration surface that matches your stack.',
+            text: 'Zekko ships pure-Rust post-quantum cryptography (zero C-FFI), a browser/Node WebAssembly SDK (`@zekko/pq-sdk`), an offline CycloneDX CBOM scanner (`zekko-scan`), and a public reference testnet (`zekko-testnet-2`). Pick the integration surface that matches your stack.',
           },
           {
             type: 'callout',
             tone: 'warning',
             title: 'Independent Audit Status: Pending',
-            text: 'ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is pending. Use Zekko for evaluation, R&D, and non-production fixtures only.',
+            text: 'ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party cryptographic audit is pending. Use Zekko for evaluation, R&D, and non-production fixtures only. Read [What Zekko Is (and Is Not)](/docs/what-zekko-is) and [If zekko.network Goes Away](/docs/if-zekko-disappears) before relying on the testnet.',
           },
         ],
       },
@@ -108,7 +108,7 @@ cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
 await initPqSdk();
 
 const kp = generateKeypair('hybrid-ed25519-mldsa65');
-const payload = new TextEncoder().encode('zekko-testnet-1 intent');
+const payload = new TextEncoder().encode('zekko-testnet-2 intent');
 const envelope = signEnvelope(kp, 'zekko-custody-v1', payload);
 
 const ok = verifyEnvelope(envelope);
@@ -141,7 +141,7 @@ zekko-scan repo . --format sarif --out sarif.json`,
       },
       {
         id: 'public-testnet-rpc',
-        heading: '4. Query the Public Testnet (`zekko-testnet-1`)',
+        heading: '4. Query the Public Testnet (`zekko-testnet-2`)',
         blocks: [
           {
             type: 'paragraph',
@@ -168,7 +168,7 @@ curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq`,
     shortTitle: 'Architecture',
     category: 'Core Protocol & APIs',
     summary:
-      'Pure-Rust NIST FIPS 204 stack, ZEKKO_ENV_V1 HybridEnvelope wire format, public-key-bound signing_preimage(), domain-separated KDFs, and zekko-testnet-1 node architecture.',
+      'Pure-Rust NIST FIPS 204 stack, ZEKKO_ENV_V1 HybridEnvelope wire format, public-key-bound signing_preimage(), domain-separated KDFs, and zekko-testnet-2 node architecture.',
     readingTime: '8 min read',
     sourcePath: 'crates/zekko-types/src/envelope.rs',
     keywords: [
@@ -269,7 +269,7 @@ curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq`,
             type: 'list',
             items: [
               'Conjunction (AND) verification: hybrid envelopes pass only when both the classical signature and the ML-DSA signature verify strictly.',
-              'Domain isolation: a signature produced for `"zekko-testnet-1:tx:v1"` cannot be replayed under `"zekko-testnet-1:swap:v1"` or any other domain.',
+              'Domain isolation: a signature produced for `"zekko-testnet-2:tx:v1"` cannot be replayed under `"zekko-testnet-2:swap:v1"` or any other domain.',
               'Key identity: `key_id = BLAKE3("ZEKKO_HYBRID_ID_v1" || scheme.id() || classical_pk || pq_pk)` and bech32m addresses use HRP `"zk"` (`zk1...`).',
             ],
           },
@@ -309,7 +309,7 @@ pub fn derive_pq_seed(scheme: CryptoScheme, master_seed: &[u8; 32]) -> [u8; 32] 
       },
       {
         id: 'testnet-architecture',
-        heading: '`zekko-testnet-1` Node Architecture',
+        heading: '`zekko-testnet-2` Node Architecture',
         blocks: [
           {
             type: 'paragraph',
@@ -319,7 +319,7 @@ pub fn derive_pq_seed(scheme: CryptoScheme, master_seed: &[u8; 32]) -> [u8; 32] 
             type: 'list',
             items: [
               'Zero private-key custody on server: users sign `TransferIntent` and `SwapIntent` JSON payloads locally in WASM or the Chrome MV3 extension.',
-              'Domain separation per action: `zekko-testnet-1:tx:v1`, `zekko-testnet-1:swap:v1`, and `zekko-testnet-1:faucet:v1`.',
+              'Domain separation per action: `zekko-testnet-2:tx:v1`, `zekko-testnet-2:swap:v1`, and `zekko-testnet-2:faucet:v1`.',
               'Real-time push feed: `/ws` streams `block` and `tx` JSON events for the Explorer, Wallet, and Status pages.',
             ],
           },
@@ -448,7 +448,7 @@ cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
         blocks: [
           {
             type: 'paragraph',
-            text: '`@zekko/provider` standardizes the EIP-1193/6963-style `window.zekko` interface (`version: "1.0.0"`, `isZekko: true`), ships a typed RPC/WebSocket client, local AES-256-GCM Web Vault, and React `<ZekkoProvider>` / `useZekko()` hooks.',
+            text: '`@zekko/provider` standardizes the EIP-1193/6963-style `window.zekko` interface (`version: "1.0.0"`, `isZekko: true`), ships a typed RPC/WebSocket client, **Zekko Wallet (this browser)** (local AES-256-GCM encryption protected by your wallet password, with 24 recovery words rolling out in this release wave), and React `<ZekkoProvider>` / `useZekko()` hooks.',
           },
           {
             type: 'code',
@@ -464,7 +464,7 @@ cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
   const envelope = await window.zekko.request({
     method: 'zekko_signEnvelope',
     params: {
-      domain: 'zekko-testnet-1:tx:v1',
+      domain: 'zekko-testnet-2:tx:v1',
       payloadHex: '7b7d',
     },
   });
@@ -489,7 +489,7 @@ cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
     shortTitle: 'Testnet RPC',
     category: 'Core Protocol & APIs',
     summary:
-      'Complete endpoint reference for zekko-testnet-1: copyable curl and TypeScript examples for REST, JSON-RPC 2.0, Prometheus metrics, and live WebSockets.',
+      'Complete endpoint reference for zekko-testnet-2: copyable curl and TypeScript examples for REST, JSON-RPC 2.0, Prometheus metrics, and live WebSockets.',
     readingTime: '7 min read',
     sourcePath: 'crates/zekko-testnet-node/src/rpc.rs',
     keywords: [
@@ -504,12 +504,12 @@ cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
       'pools',
       'metrics',
       'health',
-      'zekko-testnet-1',
+      'zekko-testnet-2',
     ],
     sections: [
       {
         id: 'network-config',
-        heading: 'Add Zekko Testnet (`zekko-testnet-1`)',
+        heading: 'Add Zekko Testnet (`zekko-testnet-2`)',
         blocks: [
           {
             type: 'paragraph',

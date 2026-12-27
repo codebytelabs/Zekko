@@ -350,7 +350,7 @@ export function WalletSendForm({
           </div>
           <div className="flex items-center gap-2">
             <dt className="text-ink-secondary">Domain</dt>
-            <dd className="font-mono text-ink-secondary">zekko-testnet-1:tx:v1</dd>
+            <dd className="font-mono text-ink-secondary">zekko-testnet-2:tx:v1</dd>
           </div>
         </dl>
 

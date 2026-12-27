@@ -30,7 +30,7 @@ use zekko_types::CryptoScheme;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kp = AgileKeypair::generate(CryptoScheme::HybridEd25519MlDsa65)?;
-    let envelope = kp.sign_envelope("zekko-testnet-1:tx:v1", b"example-intent")?;
+    let envelope = kp.sign_envelope("zekko-testnet-2:tx:v1", b"example-intent")?;
     verify_envelope(&envelope)?; // Signature verification only (both legs required)
     Ok(())
 }`,
@@ -52,7 +52,7 @@ import {
 
 await initPqSdk();
 const kp = generateKeypair('hybrid-ed25519-mldsa65');
-const envelope = signEnvelope(kp, 'zekko-testnet-1:tx:v1', 'example-intent');
+const envelope = signEnvelope(kp, 'zekko-testnet-2:tx:v1', 'example-intent');
 const verified = verifyEnvelope(envelope); // Signature verification only`,
     note: 'Source preview only — @zekko/pq-sdk and @zekko/provider are not published on npm.',
   },

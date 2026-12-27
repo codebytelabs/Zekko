@@ -50,7 +50,7 @@ function makeTx(overrides: Partial<TxRecord> = {}): TxRecord {
     envelope: {
       version: 1,
       scheme: 'hybrid-ed25519-mldsa65',
-      domain: 'zekko-testnet-1:faucet:v1',
+      domain: 'zekko-testnet-2:faucet:v1',
       payload: [1],
       classical_pk: [1],
       pq_pk: [2],

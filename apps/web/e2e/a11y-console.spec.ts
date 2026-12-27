@@ -21,7 +21,7 @@ test.describe('Landing, Accessibility & Zero-Error Route Sweep', () => {
 
     const ticker = page.locator('section[aria-label="Live Testnet Telemetry"]');
     await expect(ticker).toBeVisible();
-    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-1)', { timeout: 20_000 });
+    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-2)', { timeout: 20_000 });
     await expect(ticker).not.toContainText('Node Offline');
     await assertNoHorizontalOverflow(page, `/ (${testInfo.project.name})`);
 
@@ -47,17 +47,18 @@ test.describe('Landing, Accessibility & Zero-Error Route Sweep', () => {
       ).toEqual([]);
     }
 
-    // Keyboard-only wallet create + focus traversal into faucet
+    // Keyboard-only wallet create + focus traversal
     await page.goto('/wallet', { waitUntil: 'domcontentloaded' });
     await page.locator('#wallet-create-passphrase').focus();
     await page.keyboard.type('zekko-kbd-passphrase');
     await page.keyboard.press('Tab');
     await page.keyboard.type('zekko-kbd-passphrase');
-    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab'); // Advanced account options toggle
+    await page.keyboard.press('Tab'); // Continue button
     await page.keyboard.press('Enter');
 
     await expect(
-      page.getByRole('heading', { name: 'Save Your One-Time Recovery Seed' })
+      page.getByRole('heading', { name: 'Save Your 24 Recovery Words' })
     ).toBeVisible({ timeout: 25_000 });
 
     // Confirm reduced-motion media query matches

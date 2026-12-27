@@ -203,6 +203,7 @@ export interface CreatedWallet {
   address: string;
   scheme: HybridSchemeOption;
   seedHex: string | null;
+  mnemonic: string | null;
   ethAddress: string | null;
 }
 
@@ -211,6 +212,7 @@ export async function newWallet(
   options: {
     passphrase?: string;
     scheme?: HybridSchemeOption;
+    label?: string;
     captureSeed?: boolean;
   } = {}
 ): Promise<CreatedWallet> {
@@ -218,41 +220,80 @@ export async function newWallet(
   const scheme = options.scheme ?? 'hybrid-ed25519-mldsa65';
 
   await page.goto('/wallet', { waitUntil: 'domcontentloaded' });
-  await expect(page.locator('#wallet-create-scheme')).toBeVisible({ timeout: 20_000 });
-  await page.selectOption('#wallet-create-scheme', scheme);
-  await page.fill('#wallet-create-passphrase', passphrase);
-  await page.fill('#wallet-create-confirm', passphrase);
-  await page.getByRole('button', { name: 'Create Hybrid Wallet' }).click();
+  await expect(page.locator('#wallet-create-passphrase')).toBeVisible({ timeout: 20_000 });
 
-  await expect(
-    page.getByRole('heading', { name: 'Save Your One-Time Recovery Seed' })
-  ).toBeVisible({ timeout: 25_000 });
-
-  let seedHex: string | null = null;
-  if (options.captureSeed) {
-    await page.getByRole('button', { name: 'Reveal' }).click();
-    const rawSeed = (await page.locator('section[aria-labelledby="seed-backup-heading"] p.break-all').textContent())?.trim() ?? '';
-    if (/^[0-9a-fA-F]{64}$/.test(rawSeed)) {
-      seedHex = rawSeed.toLowerCase();
-    }
+  if (options.label) {
+    await page.fill('#wallet-create-label', options.label);
   }
 
-  const continueBtn = page.getByRole('button', { name: 'Continue to Wallet Dashboard' });
-  await expect(continueBtn).toBeDisabled();
-  await page.getByRole('checkbox').check();
-  await expect(continueBtn).toBeEnabled();
-  await continueBtn.click();
+  if (scheme !== 'hybrid-ed25519-mldsa65') {
+    await page.locator('[data-testid="wallet-advanced-toggle"]').click();
+    await page.locator(`input[name="wallet-scheme"][value="${scheme}"]`).check();
+  }
+
+  await page.fill('#wallet-create-passphrase', passphrase);
+  await page.fill('#wallet-create-confirm', passphrase);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+
+  await expect(
+    page.getByRole('heading', { name: 'Save Your 24 Recovery Words' })
+  ).toBeVisible({ timeout: 25_000 });
+
+  const wordEls = page.locator('[data-testid="wallet-backup-words-grid"] [data-word-value]');
+  await expect(wordEls).toHaveCount(24, { timeout: 10_000 });
+  const words: string[] = [];
+  for (let i = 0; i < 24; i++) {
+    const val = (await wordEls.nth(i).getAttribute('data-word-value'))?.trim() ?? '';
+    words.push(val);
+  }
+  const mnemonic = words.join(' ');
+
+  const wroteDownBtn = page.getByRole('button', { name: /I wrote them down/ });
+  await expect(wroteDownBtn).toBeDisabled();
+  await expect(wroteDownBtn).toBeEnabled({ timeout: 8_000 });
+  await wroteDownBtn.click();
+
+  await expect(
+    page.getByRole('heading', { name: 'Confirm 3 Recovery Words' })
+  ).toBeVisible({ timeout: 10_000 });
+
+  for (let idx = 0; idx < 3; idx++) {
+    const input = page.locator(`[data-testid="confirm-word-input-${idx}"]`);
+    const posAttr = await input.getAttribute('data-word-position');
+    const pos = Number.parseInt(posAttr ?? '1', 10) - 1;
+    await input.fill(words[pos] ?? '');
+  }
+
+  await page.getByRole('button', { name: 'Confirm & Activate Wallet' }).click();
+
+  await expect(
+    page.getByRole('heading', { name: 'Your wallet is ready' })
+  ).toBeVisible({ timeout: 25_000 });
+  const readyAddress =
+    (await page.locator('[data-testid="ready-wallet-address"]').textContent())?.trim() ?? '';
+  expect(readyAddress).toMatch(ZK_ADDRESS_RE);
+
+  await page.getByRole('button', { name: 'Go to Wallet Dashboard' }).click();
 
   const portfolio = page.locator('section[aria-label="Wallet portfolio summary"]');
   await expect(portfolio).toBeVisible({ timeout: 15_000 });
-  const address = (await portfolio.locator('p').first().textContent())?.trim() ?? '';
-  expect(address).toMatch(ZK_ADDRESS_RE);
 
-  const ethLocator = portfolio.locator('code').first();
-  const ethCount = await ethLocator.count();
-  const ethAddress = ethCount > 0 ? ((await ethLocator.textContent())?.trim() ?? null) : null;
+  let ethAddress: string | null = null;
+  if (scheme.includes('secp256k1')) {
+    await portfolio.getByRole('button', { name: 'Technical Details' }).click();
+    const text = (await portfolio.textContent()) ?? '';
+    const ethMatch = /0x[0-9a-fA-F]{40}/.exec(text);
+    ethAddress = ethMatch?.[0] ?? null;
+    await portfolio.getByRole('button', { name: 'Technical Details' }).click();
+  }
 
-  return { address, scheme, seedHex, ethAddress };
+  return {
+    address: readyAddress,
+    scheme,
+    seedHex: null,
+    mnemonic: options.captureSeed === false ? null : mnemonic,
+    ethAddress,
+  };
 }
 
 export interface FaucetClaimResult {

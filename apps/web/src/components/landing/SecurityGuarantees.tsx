@@ -47,10 +47,10 @@ const ENGINEERING_CONTROLS: readonly EngineeringControlItem[] = [
     icon: <Binary className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
   },
   {
-    title: 'Local Evaluation Keys',
+    title: 'Zekko Wallet (this browser)',
     spec: 'PBKDF2-600k + AES-256-GCM',
     detail:
-      'Evaluation wallet keys are generated and encrypted in browser storage and not sent to testnet RPC endpoints. Do not use seeds holding real assets.',
+      'Keys are generated locally, encrypted with your wallet password on this device only, and backed up with 24 recovery words (never sent to testnet RPC endpoints). Do not use seeds holding real assets.',
     icon: (
       <KeyRound className="h-4 w-4 text-brand-primary" aria-hidden="true" />
     ),
@@ -66,8 +66,9 @@ export function SecurityGuarantees(): React.ReactElement {
             Engineering controls &amp; audit status
           </h2>
           <p className="mt-3 text-base text-ink-secondary">
-            Evidence-linked engineering checks only — no compliance certification
-            or audit sign-off is claimed.
+            Evidence-linked engineering checks only, with no compliance certification
+            or audit sign-off claimed. No privacy features, not EVM-compatible, and
+            single-operator consensus today.
           </p>
         </div>
 
@@ -110,6 +111,22 @@ export function SecurityGuarantees(): React.ReactElement {
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap gap-3 font-mono text-xs">
+            <Link
+              href="/docs/what-zekko-is"
+              prefetch={false}
+              className="inline-flex items-center gap-1 font-semibold text-brand-primary hover:underline"
+            >
+              <span>What Zekko Is</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/docs/if-zekko-disappears"
+              prefetch={false}
+              className="inline-flex items-center gap-1 font-semibold text-brand-primary hover:underline"
+            >
+              <span>If zekko.network Goes Away</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
             <a
               href={GITHUB_SECURITY_URL}
               target="_blank"

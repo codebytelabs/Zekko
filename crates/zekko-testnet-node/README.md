@@ -2,7 +2,7 @@
 
 # `zekko-testnet-node`
 
-Lean post-quantum public testnet node (`zekko-testnet-1`) built in pure Rust with
+Lean post-quantum public testnet node (`zekko-testnet-2`) built in pure Rust with
 `redb` persistent storage, NIST FIPS 204 ML-DSA + classical hybrid envelope
 verification (`zekko-crypto`), REST + JSON-RPC 2.0 APIs, Prometheus metrics, and
 a live WebSocket event stream.
@@ -12,7 +12,9 @@ a live WebSocket event stream.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `ZEKKO_LISTEN` | `0.0.0.0:26657` | TCP socket address for HTTP/JSON-RPC/WS traffic. |
-| `ZEKKO_DATA_DIR` | `./data` | Directory holding persistent `testnet.redb`. |
+| `ZEKKO_DATA_DIR` | `./data` | Directory holding persistent `testnet.redb` and (leader only) `sealer.key` (`0600`). |
+| `ZEKKO_GENESIS_PATH` | (built-in `zekko-testnet-2`) | Optional path to a canonical `genesis.json` (e.g. `genesis/zekko-testnet-2.json`). |
+| `ZEKKO_FOLLOW_URL` | (unset = leader) | Leader RPC URL to run in read-only verifying follower mode. |
 | `ZEKKO_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated CORS origin allowlist (or `*`). |
 | `ZEKKO_FAUCET_COOLDOWN_SECS` | `600` | Per-address faucet cooldown in seconds (`0` disables). |
 | `ZEKKO_FAUCET_IP_MAX_PER_HOUR` | `20` | Per-IP sliding-window hourly faucet claim quota (`0` disables). |
@@ -59,7 +61,10 @@ JSON-RPC `zekko_requestFaucet` returns code `-32029` with `error.data.{retry_aft
 - Idle chains emit a heartbeat block every `ZEKKO_HEARTBEAT_SECS` (default `30s`, min `2s`).
 - `avg_block_time_ms` in `/v1/info` and `/v1/metrics` is the rolling average interval
   across **all** sealed blocks (including idle heartbeat blocks).
-- **Faucet signer key (RC6):** The in-memory `AuditedSigner` attestation keypair is
-  regenerated on every node boot, so the envelope public key on faucet attestations
-  changes across restarts. The on-chain `from` address remains the deterministic
-  `faucet_treasury_address()`.
+- **Persistent sealer & faucet signer:** On leader nodes, the 32-byte hybrid sealer
+  key is persisted at `<data_dir>/sealer.key` (mode `0600`) and reused across restarts
+  for both block signatures and faucet attestations. Followers never create or require
+  a local `sealer.key`.
+- **Snapshots:** Run `zekko-testnet-node export --data-dir <dir> --out chain.jsonl`
+  (works offline on both leader and follower data dirs without touching `sealer.key`)
+  and `zekko-testnet-node import --data-dir <fresh_dir> --in chain.jsonl`.

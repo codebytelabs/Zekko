@@ -229,7 +229,7 @@ export function parseHumanReadablePayload(
           kind: 'transfer',
           summaryLines: [
             { label: 'Action', value: 'Transfer Intent' },
-            { label: 'Chain', value: String(parsed.chain_id ?? 'zekko-testnet-1') },
+            { label: 'Chain', value: String(parsed.chain_id ?? 'zekko-testnet-2') },
             { label: 'From', value: parsed.from },
             { label: 'To', value: parsed.to },
             { label: 'Asset', value: String(parsed.asset ?? 'ZKO') },
@@ -249,7 +249,7 @@ export function parseHumanReadablePayload(
           kind: 'swap',
           summaryLines: [
             { label: 'Action', value: 'AMM Swap Intent' },
-            { label: 'Chain', value: String(parsed.chain_id ?? 'zekko-testnet-1') },
+            { label: 'Chain', value: String(parsed.chain_id ?? 'zekko-testnet-2') },
             { label: 'Pool', value: parsed.pool_id },
             { label: 'Token In', value: parsed.token_in },
             { label: 'Amount In (base)', value: parsed.amount_in },

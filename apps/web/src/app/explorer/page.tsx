@@ -9,7 +9,7 @@ import {
 
 const PAGE_TITLE = 'Block Explorer — Live PQ Testnet Transactions';
 const PAGE_DESCRIPTION =
-  'Explore live blocks, transfers, faucet drips, and AMM swaps on zekko-testnet-1 with local browser WebAssembly verification of FIPS 204 hybrid signatures.';
+  'Explore live blocks, transfers, faucet drips, and AMM swaps on zekko-testnet-2 with local browser WebAssembly verification of FIPS 204 hybrid signatures.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,

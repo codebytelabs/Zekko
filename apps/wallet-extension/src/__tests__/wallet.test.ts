@@ -319,14 +319,14 @@ describe('storage AAD verification & legacy migration trust model', () => {
     expect(loaded[0]!.scheme).toBe('hybrid-secp256k1-mldsa65');
   });
 
-  test('15-code-point creation floor preserves spaces/unicode and never locks out legacy short vaults', async () => {
-    expect(MIN_NEW_VAULT_PASSPHRASE_LENGTH).toBe(15);
-    expect(countCodePoints('🔐'.repeat(14))).toBe(14);
-    expect(countCodePoints('🔐'.repeat(15))).toBe(15);
-    expect(validateNewVaultPassphrase('a'.repeat(14))).not.toBeNull();
-    expect(validateNewVaultPassphrase('a'.repeat(15))).toBeNull();
-    expect(validateNewVaultPassphrase('🔐'.repeat(14))).not.toBeNull();
-    expect(validateNewVaultPassphrase('🔐'.repeat(15))).toBeNull();
+  test('12-code-point creation floor preserves spaces/unicode and never locks out legacy short vaults', async () => {
+    expect(MIN_NEW_VAULT_PASSPHRASE_LENGTH).toBe(12);
+    expect(countCodePoints('🔐'.repeat(11))).toBe(11);
+    expect(countCodePoints('🔐'.repeat(12))).toBe(12);
+    expect(validateNewVaultPassphrase('a'.repeat(11))).not.toBeNull();
+    expect(validateNewVaultPassphrase('a'.repeat(12))).toBeNull();
+    expect(validateNewVaultPassphrase('🔐'.repeat(11))).not.toBeNull();
+    expect(validateNewVaultPassphrase('🔐'.repeat(12))).toBeNull();
 
     const secrets: WalletSecrets = {
       scheme: 'hybrid-ed25519-mldsa65',
@@ -337,13 +337,13 @@ describe('storage AAD verification & legacy migration trust model', () => {
       keyIdHex: 'e'.repeat(64),
     };
 
-    // New wallet creation rejects 14 code points (ASCII & emoji)
+    // New wallet creation rejects 11 code points (ASCII & emoji)
     await expect(
-      saveWalletToStorage('short-ascii', secrets.keyIdHex, secrets, 'a'.repeat(14))
-    ).rejects.toThrow(/15/);
+      saveWalletToStorage('short-ascii', secrets.keyIdHex, secrets, 'a'.repeat(11))
+    ).rejects.toThrow(/12/);
     await expect(
-      saveWalletToStorage('short-emoji', secrets.keyIdHex, secrets, '🔐'.repeat(14))
-    ).rejects.toThrow(/15/);
+      saveWalletToStorage('short-emoji', secrets.keyIdHex, secrets, '🔐'.repeat(11))
+    ).rejects.toThrow(/12/);
 
     // Long pasted passphrase with leading/trailing spaces survives verbatim
     const spacedPass = '  zekko long passphrase with spaces  ';
@@ -359,7 +359,7 @@ describe('storage AAD verification & legacy migration trust model', () => {
     expect(unlockedSpaced).toHaveLength(1);
     expect(unlockedSpaced[0]!.name).toBe('spaced-vault');
 
-    // Legacy encrypted v3 & v4 wallets with short (<15 char) passphrases still unlock cleanly
+    // Legacy encrypted v3 & v4 wallets with short (<12 char) passwords still unlock cleanly
     const shortLegacyPass = 'old-pw';
     const legacyEnc = await encryptSeed(secrets, shortLegacyPass, MIN_PBKDF2_ITERATIONS);
     const legacyRecord: StoredWallet = {

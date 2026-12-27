@@ -13,7 +13,7 @@ import {
 
 const PAGE_TITLE = 'Developer Documentation & PQ Protocol Guides';
 const PAGE_DESCRIPTION =
-  'Technical guides for pure-Rust NIST FIPS 204 ML-DSA signing, ZEKKO_ENV_V1 envelopes, @zekko/pq-sdk, zekko-scan CBOM scanning, and zekko-testnet-1 RPC.';
+  'Technical guides for pure-Rust NIST FIPS 204 ML-DSA signing, ZEKKO_ENV_V1 envelopes, @zekko/pq-sdk, zekko-scan CBOM scanning, and zekko-testnet-2 RPC.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,
@@ -58,7 +58,7 @@ export default function DocsIndexPage(): React.ReactElement {
           </code>{' '}
           wire format, browser WASM SDK, offline CycloneDX 1.6 CBOM scanning, and live{' '}
           <code className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-sm text-brand-primary">
-            zekko-testnet-1
+            zekko-testnet-2
           </code>{' '}
           endpoints. Press <kbd className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-xs text-ink-primary">⌘K</kbd> or{' '}
           <kbd className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-xs text-ink-primary">/</kbd> anytime to search.

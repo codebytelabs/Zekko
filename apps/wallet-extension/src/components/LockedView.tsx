@@ -31,9 +31,9 @@ export const LockedView: React.FC<Props> = ({
         <div style={styles.welcomeMark}>
           <ZekkoMark size={32} />
         </div>
-        <h2 style={styles.panelTitle}>Unlock Sovereign Vault</h2>
+        <h2 style={styles.panelTitle}>Unlock Zekko Wallet</h2>
         <p style={styles.panelDesc}>
-          Enter your passphrase to decrypt local FIPS 204 hybrid keys stored on this device.
+          Enter your wallet password to unlock the keys stored on this device.
         </p>
         {pendingApprovalOrigin && (
           <div role="status" style={{ ...styles.signalBox, width: '100%', marginBottom: '10px', textAlign: 'left' }}>
@@ -49,24 +49,24 @@ export const LockedView: React.FC<Props> = ({
         )}
         <form onSubmit={onUnlock} style={styles.form}>
           <label htmlFor="unlock-pass" style={{ ...styles.label, textAlign: 'left' }}>
-            Passphrase
+            Wallet Password
           </label>
           <input
             id="unlock-pass"
             type="password"
             autoComplete="current-password"
-            placeholder="Enter passphrase"
+            placeholder="Enter wallet password"
             value={passphrase}
             onChange={(e) => setPassphrase(e.target.value)}
             style={styles.input}
           />
           <button type="submit" style={styles.primaryBtn}>
-            Unlock Vault
+            Unlock Wallet
           </button>
         </form>
         <div style={styles.divider}>or</div>
         <button type="button" onClick={onRestore} style={styles.secondaryBtn}>
-          Restore from 32-byte seed
+          Restore with 24 recovery words
         </button>
       </div>
     );
@@ -77,11 +77,10 @@ export const LockedView: React.FC<Props> = ({
       <div style={styles.welcomeMark}>
         <ZekkoMark size={36} />
       </div>
-      <h2 style={styles.panelTitle}>Zekko Sovereign Vault</h2>
+      <h2 style={styles.panelTitle}>Zekko Wallet</h2>
       <p style={styles.panelDesc}>
-        Post-quantum hybrid wallet powered by pure-Rust NIST FIPS 204 ML-DSA-65
-        WASM. Supports Ed25519 + secp256k1 with 100% local signing and live
-        Testnet sync.
+        Post-quantum testnet wallet with local signing in your browser. Backed up by
+        24 recovery words — encrypted on this device only.
       </p>
       <div role="note" style={{ ...styles.signalBox, width: '100%', marginBottom: '12px', textAlign: 'left' }}>
         {TESTNET_ONLY_WALLET_WARNING}
@@ -93,14 +92,14 @@ export const LockedView: React.FC<Props> = ({
         </div>
       )}
       <button type="button" onClick={onCreate} style={styles.primaryBtn}>
-        Create PQ hybrid wallet
+        Create Wallet
       </button>
       <button
         type="button"
         onClick={onRestore}
         style={{ ...styles.secondaryBtn, marginTop: '8px' }}
       >
-        Restore from 32-byte seed
+        Restore with 24 recovery words
       </button>
     </div>
   );

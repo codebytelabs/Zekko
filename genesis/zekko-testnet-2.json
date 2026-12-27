@@ -1,0 +1,37 @@
+{
+  "chain_id": "zekko-testnet-2",
+  "chain_name": "Zekko PQ Public Testnet 2",
+  "genesis_timestamp_unix": 1798329600,
+  "faucet_treasury": {
+    "address": "zk1h089es0qeakq9qymxpyrlw0yx20t6vyhgzj68jt8e9j6ztjm5mgqgwtgkm",
+    "zko": "10000000000000000000000000000",
+    "usdc": "50000000000000",
+    "wbtc": "100000000000"
+  },
+  "protocol_treasury": {
+    "address": "zk108u33fp4fmmwq6wln5vlzfvkngslzcrl3d909ssnckq97png5qmqvst9qc",
+    "zko": "50000000000000000000000000",
+    "usdc": "0",
+    "wbtc": "0"
+  },
+  "extra_allocations": [],
+  "pools": [
+    {
+      "pool_id": "ZKO-USDC",
+      "token_a": "ZKO",
+      "token_b": "USDC",
+      "reserve_a": "500000000000000000000000000",
+      "reserve_b": "2500000000000",
+      "fee_bps": 30
+    },
+    {
+      "pool_id": "ZKO-WBTC",
+      "token_a": "ZKO",
+      "token_b": "WBTC",
+      "reserve_a": "500000000000000000000000000",
+      "reserve_b": "5000000000",
+      "fee_bps": 30
+    }
+  ],
+  "sealer_pubkey": null
+}

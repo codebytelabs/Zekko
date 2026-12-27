@@ -9,7 +9,7 @@ import {
 
 const PAGE_TITLE = 'Post-Quantum Web Wallet & Local WASM Key Vault';
 const PAGE_DESCRIPTION =
-  'Create or import an Ed25519 or secp256k1 plus NIST FIPS 204 ML-DSA hybrid wallet locally in browser WASM and send dual-signed zekko-testnet-1 transfers.';
+  'Create or import an Ed25519 or secp256k1 plus NIST FIPS 204 ML-DSA hybrid wallet locally in browser WASM and send dual-signed zekko-testnet-2 transfers.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,

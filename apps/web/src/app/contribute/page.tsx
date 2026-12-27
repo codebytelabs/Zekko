@@ -9,7 +9,7 @@ import {
 
 const PAGE_TITLE = 'Contribute — Zekko PQ Open Source Developer Hub';
 const PAGE_DESCRIPTION =
-  'Contribute to Zekko PQ and zekko-testnet-1: GitHub links, crate ownership matrix, CI verification gates, contribution tracks, and security disclosure.';
+  'Contribute to Zekko PQ and zekko-testnet-2: GitHub links, crate ownership matrix, CI verification gates, contribution tracks, and security disclosure.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,

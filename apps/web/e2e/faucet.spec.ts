@@ -204,7 +204,7 @@ test.describe('Faucet Validation & Rate-Limit Scope UX', () => {
           envelope: {
             version: 1,
             scheme: 'hybrid-ed25519-mldsa65',
-            domain: 'zekko-testnet-1:faucet:v1',
+            domain: 'zekko-testnet-2:faucet:v1',
             payload: [],
             classical_pk: [],
             pq_pk: [],

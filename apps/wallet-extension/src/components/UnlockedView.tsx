@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { shortenAddress } from '../lib/address';
+import { errMessage } from '../lib/format';
+import {
+  getSchemeOption,
+  isSecp256k1Scheme,
+  seedHexToMnemonic,
+  splitMnemonicWords,
+} from '../lib/recovery';
 import {
   DEFAULT_RPC_PRESETS,
   isAllowedRpcUrl,
   keyIdHexToZkAddress,
 } from '../lib/testnet';
-import type { DecryptedWallet } from '../lib/wallet';
+import {
+  type DecryptedWallet,
+  DecryptError,
+  loadWalletSeedHexByName,
+} from '../lib/wallet';
+import { RecoveryWordsGrid } from './RecoveryWordsGrid';
 import { SignPanel } from './SignPanel';
 import { TestnetPanel } from './TestnetPanel';
 import { VerifyPanel } from './VerifyPanel';
@@ -43,6 +55,14 @@ export const UnlockedView: React.FC<Props> = ({
   const [verifyDraft, setVerifyDraft] = useState('');
   const [customRpcInput, setCustomRpcInput] = useState(rpcUrl);
   const [rpcError, setRpcError] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  // "Show recovery words" modal state (re-authenticates with wallet password; scrubbed on close/switch/lock)
+  const [revealOpen, setRevealOpen] = useState(false);
+  const [revealPassword, setRevealPassword] = useState('');
+  const [revealedWords, setRevealedWords] = useState<string[] | null>(null);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  const [revealBusy, setRevealBusy] = useState(false);
 
   const current = wallets[selectedIndex];
   const zkAddress = useMemo(
@@ -50,12 +70,43 @@ export const UnlockedView: React.FC<Props> = ({
     [current]
   );
 
+  const closeAndScrubReveal = useCallback(() => {
+    setRevealOpen(false);
+    setRevealPassword('');
+    setRevealedWords(null);
+    setRevealError(null);
+    setRevealBusy(false);
+  }, []);
+
+  // Always wipe plaintext recovery words on unmount (e.g., idle/manual lock) or wallet change.
+  useEffect(() => {
+    return () => {
+      setRevealPassword('');
+      setRevealedWords(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    closeAndScrubReveal();
+    setDetailsOpen(false);
+  }, [current?.name, closeAndScrubReveal]);
+
+  useEffect(() => {
+    if (!revealOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAndScrubReveal();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [revealOpen, closeAndScrubReveal]);
+
   if (!current) return null;
 
-  const isSecp256k1 = current.scheme === 'hybrid-secp256k1-mldsa65';
-  const schemeLabel = isSecp256k1
-    ? 'Hybrid secp256k1 + ML-DSA-65'
-    : 'Hybrid Ed25519 + ML-DSA-65';
+  const schemeMeta = getSchemeOption(current.scheme);
+  const hasCompanion0x = isSecp256k1Scheme(current.scheme) && Boolean(current.ethAddress);
 
   const applyCustomRpc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +120,31 @@ export const UnlockedView: React.FC<Props> = ({
       toast('RPC endpoint updated');
     } catch (err: unknown) {
       setRpcError(err instanceof Error ? err.message : 'Failed to update RPC endpoint');
+    }
+  };
+
+  const handleRevealSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRevealError(null);
+    if (!revealPassword) {
+      setRevealError('Enter your wallet password to show recovery words.');
+      return;
+    }
+    setRevealBusy(true);
+    try {
+      const seedHex = await loadWalletSeedHexByName(current.name, revealPassword);
+      const phrase = seedHexToMnemonic(seedHex);
+      const words = splitMnemonicWords(phrase);
+      setRevealPassword('');
+      setRevealedWords(words);
+    } catch (err: unknown) {
+      if (err instanceof DecryptError) {
+        setRevealError('Incorrect wallet password.');
+      } else {
+        setRevealError(errMessage(err, 'Could not unlock recovery words.'));
+      }
+    } finally {
+      setRevealBusy(false);
     }
   };
 
@@ -93,7 +169,7 @@ export const UnlockedView: React.FC<Props> = ({
       </div>
 
       <div style={styles.addressBox}>
-        <div style={styles.addressLabel}>Zekko Testnet Address (Bech32m)</div>
+        <div style={styles.addressLabel}>Zekko Address</div>
         <button
           type="button"
           style={{
@@ -105,7 +181,7 @@ export const UnlockedView: React.FC<Props> = ({
           }}
           onClick={() => {
             void navigator.clipboard.writeText(zkAddress);
-            toast('Zekko zk1 address copied');
+            toast('Zekko address copied');
           }}
         >
           <span>{shortenAddress(zkAddress, 14, 10)}</span>
@@ -113,51 +189,86 @@ export const UnlockedView: React.FC<Props> = ({
         </button>
       </div>
 
-      {current.ethAddress && (
-        <div style={styles.addressBox}>
-          <div style={styles.addressLabel}>Derived EVM Address (secp256k1)</div>
-          <button
-            type="button"
-            style={{
-              ...styles.addressText,
-              color: 'var(--ink-primary)',
-              background: 'none',
-              border: 'none',
-              width: '100%',
-              textAlign: 'left' as const,
-            }}
-            onClick={() => {
-              void navigator.clipboard.writeText(current.ethAddress!);
-              toast('EVM address copied');
-            }}
-          >
-            <span>{shortenAddress(current.ethAddress, 12, 10)}</span>
-            <span style={{ fontSize: '10px', color: 'var(--ink-secondary)' }}>Copy</span>
-          </button>
-        </div>
-      )}
-
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-        <span style={styles.schemeBadge}>{schemeLabel}</span>
+        <span style={styles.schemeBadge}>
+          {current.scheme === 'hybrid-ed25519-mldsa65'
+            ? 'Standard account'
+            : schemeMeta.label}
+        </span>
         <button
           type="button"
+          onClick={() => setDetailsOpen((prev) => !prev)}
+          aria-expanded={detailsOpen}
           style={{
             background: 'none',
             border: 'none',
             color: 'var(--ink-secondary)',
             fontFamily: 'var(--font-mono)',
-            fontVariantNumeric: 'tabular-nums',
             fontSize: '10px',
             cursor: 'pointer',
-          }}
-          onClick={() => {
-            void navigator.clipboard.writeText(current.keyIdHex);
-            toast('PQ key fingerprint copied');
+            textDecoration: 'underline',
           }}
         >
-          KeyID: {shortenAddress(current.keyIdHex, 6, 4)}
+          {detailsOpen ? 'Hide details' : 'Details'}
         </button>
       </div>
+
+      {detailsOpen && (
+        <div style={styles.walletManagerBox}>
+          <div style={{ fontSize: '11px', color: 'var(--ink-secondary)' }}>
+            <strong style={{ color: 'var(--ink-primary)' }}>{schemeMeta.technicalLabel}</strong>{' '}
+            · {schemeMeta.technicalDetail}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--ink-secondary)' }}>
+              Key fingerprint
+            </span>
+            <button
+              type="button"
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--ink-primary)',
+                fontFamily: 'var(--font-mono)',
+                fontVariantNumeric: 'tabular-nums',
+                fontSize: '10px',
+                cursor: 'pointer',
+              }}
+              onClick={() => {
+                void navigator.clipboard.writeText(current.keyIdHex);
+                toast('Key fingerprint copied');
+              }}
+            >
+              {shortenAddress(current.keyIdHex, 8, 6)} · Copy
+            </button>
+          </div>
+          {hasCompanion0x && current.ethAddress && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '10px', color: 'var(--ink-secondary)' }}>
+                Companion 0x ID (not MetaMask)
+              </span>
+              <button
+                type="button"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--ink-primary)',
+                  fontFamily: 'var(--font-mono)',
+                  fontVariantNumeric: 'tabular-nums',
+                  fontSize: '10px',
+                  cursor: 'pointer',
+                }}
+                onClick={() => {
+                  void navigator.clipboard.writeText(current.ethAddress!);
+                  toast('Companion 0x ID copied');
+                }}
+              >
+                {shortenAddress(current.ethAddress, 8, 6)} · Copy
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={styles.tabsRow} role="tablist">
         {(['testnet', 'sign', 'verify', 'vault'] as const).map((t) => (
@@ -175,7 +286,7 @@ export const UnlockedView: React.FC<Props> = ({
                 ? 'Sign'
                 : t === 'verify'
                   ? 'Verify'
-                  : 'Vault'}
+                  : 'Settings'}
           </button>
         ))}
       </div>
@@ -205,6 +316,26 @@ export const UnlockedView: React.FC<Props> = ({
 
         {tab === 'vault' && (
           <div style={styles.settingsPanel}>
+            <div style={styles.walletManagerBox}>
+              <div style={styles.managerHeader}>Recovery Backup</div>
+              <div style={{ fontSize: '11px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                Your 24 recovery words restore this wallet on any Zekko app.
+                Re-enter your wallet password to view them.
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRevealError(null);
+                  setRevealPassword('');
+                  setRevealedWords(null);
+                  setRevealOpen(true);
+                }}
+                style={styles.secondaryBtn}
+              >
+                Show recovery words
+              </button>
+            </div>
+
             <div style={styles.walletManagerBox}>
               <div style={styles.managerHeader}>Testnet RPC Endpoint</div>
               <div style={styles.toggleRow}>
@@ -287,13 +418,13 @@ export const UnlockedView: React.FC<Props> = ({
             </div>
 
             <div style={styles.walletManagerBox}>
-              <div style={styles.managerHeader}>Encrypted Accounts (Local)</div>
+              <div style={styles.managerHeader}>Wallets on This Device</div>
               {wallets.map((w) => (
                 <div key={w.name} style={styles.managerItem}>
                   <div style={{ minWidth: 0 }}>
                     <div style={styles.managerName}>{w.name}</div>
                     <div style={styles.managerAddr}>
-                      <span>{w.scheme}</span>
+                      <span>{getSchemeOption(w.scheme).technicalLabel}</span>
                       <span>{shortenAddress(keyIdHexToZkAddress(w.keyIdHex), 8, 6)}</span>
                     </div>
                   </div>
@@ -309,18 +440,94 @@ export const UnlockedView: React.FC<Props> = ({
             </div>
 
             <button type="button" onClick={onCreate} style={styles.primaryBtn}>
-              Create another PQ wallet
+              Create another wallet
             </button>
             <button
               type="button"
               onClick={onRestore}
               style={styles.secondaryBtn}
             >
-              Restore from 32-byte seed
+              Restore with 24 recovery words
             </button>
           </div>
         )}
       </div>
+
+      {revealOpen && (
+        <div
+          className="zekko-modal-fade-in"
+          style={styles.modalOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reveal-title"
+        >
+          <div style={styles.modalContent}>
+            <h3 id="reveal-title" style={styles.modalTitle}>
+              Show recovery words
+            </h3>
+            {!revealedWords ? (
+              <form onSubmit={(e) => void handleRevealSubmit(e)} style={styles.form}>
+                <p style={styles.modalDesc}>
+                  Enter your wallet password for <strong>{current.name}</strong> to
+                  reveal your 24 recovery words.
+                </p>
+                {revealError && (
+                  <div role="alert" style={styles.errorBox}>
+                    {revealError}
+                  </div>
+                )}
+                <div style={styles.inputGroup}>
+                  <label htmlFor="reveal-wallet-password" style={styles.label}>
+                    Wallet Password
+                  </label>
+                  <input
+                    id="reveal-wallet-password"
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Enter wallet password"
+                    value={revealPassword}
+                    onChange={(e) => setRevealPassword(e.target.value)}
+                    style={styles.input}
+                  />
+                </div>
+                <div style={styles.modalActions}>
+                  <button
+                    type="button"
+                    onClick={closeAndScrubReveal}
+                    style={styles.modalCancelBtn}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={revealBusy}
+                    style={{
+                      ...styles.modalSubmitBtn,
+                      ...(revealBusy ? styles.btnDisabled : {}),
+                    }}
+                  >
+                    {revealBusy ? 'Unlocking...' : 'Reveal words'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div role="note" style={styles.signalBox}>
+                  Never share these 24 words. Anyone with them controls this wallet.
+                </div>
+                <RecoveryWordsGrid words={revealedWords} defaultRevealed={false} />
+                <button
+                  type="button"
+                  onClick={closeAndScrubReveal}
+                  style={styles.primaryBtn}
+                >
+                  Hide & close
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 };

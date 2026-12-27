@@ -86,51 +86,51 @@ async function buildLegacyShortPassphraseVaultJson(passphrase: string): Promise<
   return { json: JSON.stringify(stored), address };
 }
 
-describe('WebVault 15-code-point passphrase creation policy', () => {
+describe('WebVault 12-code-point password creation policy', () => {
   it('counts Unicode code points instead of UTF-16 code units', () => {
-    expect(MIN_NEW_VAULT_PASSPHRASE_LENGTH).toBe(15);
+    expect(MIN_NEW_VAULT_PASSPHRASE_LENGTH).toBe(12);
     expect(TESTNET_ONLY_WALLET_WARNING).toBe(
       'Testnet only. Do not use a wallet or seed that holds real assets.'
     );
 
-    const emoji14 = '🔐'.repeat(14);
-    const emoji15 = '🔐'.repeat(15);
-    expect(emoji14.length).toBe(28); // UTF-16 code units must NOT fool the check
-    expect(countCodePoints(emoji14)).toBe(14);
-    expect(countCodePoints(emoji15)).toBe(15);
+    const emoji11 = '🔐'.repeat(11);
+    const emoji12 = '🔐'.repeat(12);
+    expect(emoji11.length).toBe(22); // UTF-16 code units must NOT fool the check
+    expect(countCodePoints(emoji11)).toBe(11);
+    expect(countCodePoints(emoji12)).toBe(12);
 
-    expect(countCodePoints('a'.repeat(14))).toBe(14);
-    expect(countCodePoints('a'.repeat(15))).toBe(15);
-    expect(countCodePoints('日本語テスト文字列一二三四五')).toBe(14);
-    expect(countCodePoints('日本語テスト文字列一二三四五六')).toBe(15);
+    expect(countCodePoints('a'.repeat(11))).toBe(11);
+    expect(countCodePoints('a'.repeat(12))).toBe(12);
+    expect(countCodePoints('日本語テスト文字列一二')).toBe(11);
+    expect(countCodePoints('日本語テスト文字列一二三')).toBe(12);
 
     expect(validateNewVaultPassphrase('')).not.toBeNull();
-    expect(validateNewVaultPassphrase('a'.repeat(14))).not.toBeNull();
-    expect(validateNewVaultPassphrase(emoji14)).not.toBeNull();
-    expect(validateNewVaultPassphrase('日本語テスト文字列一二三四五')).not.toBeNull();
+    expect(validateNewVaultPassphrase('a'.repeat(11))).not.toBeNull();
+    expect(validateNewVaultPassphrase(emoji11)).not.toBeNull();
+    expect(validateNewVaultPassphrase('日本語テスト文字列一二')).not.toBeNull();
 
-    expect(validateNewVaultPassphrase('a'.repeat(15))).toBeNull();
-    expect(validateNewVaultPassphrase(emoji15)).toBeNull();
-    expect(validateNewVaultPassphrase('日本語テスト文字列一二三四五六')).toBeNull();
-    expect(validateNewVaultPassphrase('               ')).toBeNull(); // 15 spaces allowed, no char-class rules
+    expect(validateNewVaultPassphrase('a'.repeat(12))).toBeNull();
+    expect(validateNewVaultPassphrase(emoji12)).toBeNull();
+    expect(validateNewVaultPassphrase('日本語テスト文字列一二三')).toBeNull();
+    expect(validateNewVaultPassphrase('            ')).toBeNull(); // 12 spaces allowed, no char-class rules
   });
 
-  it('rejects 14 code points and accepts 15 code points on createWallet and importSeedHex', async () => {
+  it('rejects 11 code points and accepts 12 code points on createWallet and importSeedHex', async () => {
     const storage = createMemoryStorage();
     const vault = new ZekkoWebVault({ storage, iterations: TEST_ITERATIONS });
     const seedHex = '42'.repeat(32);
 
-    await expect(vault.createWallet('a'.repeat(14))).rejects.toThrow(/15/);
-    await expect(vault.createWallet('🔐'.repeat(14))).rejects.toThrow(/15/);
-    await expect(vault.importSeedHex(seedHex, 'a'.repeat(14))).rejects.toThrow(/15/);
-    await expect(vault.importSeedHex(seedHex, '🔐'.repeat(14))).rejects.toThrow(/15/);
+    await expect(vault.createWallet('a'.repeat(11))).rejects.toThrow(/12/);
+    await expect(vault.createWallet('🔐'.repeat(11))).rejects.toThrow(/12/);
+    await expect(vault.importSeedHex(seedHex, 'a'.repeat(11))).rejects.toThrow(/12/);
+    await expect(vault.importSeedHex(seedHex, '🔐'.repeat(11))).rejects.toThrow(/12/);
     expect(vault.hasVault()).toBe(false);
 
-    const created = await vault.createWallet('a'.repeat(15));
+    const created = await vault.createWallet('a'.repeat(12));
     expect(vault.hasVault()).toBe(true);
     expect(created.address).toMatch(/^zk1/);
 
-    const imported = await vault.importSeedHex(seedHex, '🔐'.repeat(15));
+    const imported = await vault.importSeedHex(seedHex, '🔐'.repeat(12));
     expect(imported.address).toMatch(/^zk1/);
   }, 30_000);
 

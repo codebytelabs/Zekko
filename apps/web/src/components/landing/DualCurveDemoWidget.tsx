@@ -35,7 +35,7 @@ interface DemoResult {
 }
 
 const SAMPLE_PAYLOAD = JSON.stringify({
-  chain_id: 'zekko-testnet-1',
+  chain_id: 'zekko-testnet-2',
   action: 'transfer',
   asset: 'ZKO',
   amount: '25.0000',
@@ -74,7 +74,7 @@ export function DualCurveDemoWidget(): React.ReactElement {
         const t1 = performance.now();
         const envelope = signEnvelope(
           keypair,
-          'zekko-testnet-1:tx:v1',
+          'zekko-testnet-2:tx:v1',
           SAMPLE_PAYLOAD
         );
         const signMs = Number((performance.now() - t1).toFixed(2));
@@ -134,7 +134,7 @@ export function DualCurveDemoWidget(): React.ReactElement {
             Interactive Browser WASM Signature Verification
           </h2>
           <p className="mt-0.5 text-xs text-ink-secondary">
-            Signature verification only (no wallet or RPC) — not consensus, finality, or audit evidence
+            Signature verification only (no wallet or RPC), not consensus, finality, network TPS, or audit evidence
           </p>
         </div>
         <span className="rounded-xs border border-hairline bg-void px-2 py-1 font-mono text-xs text-brand-primary">
@@ -170,7 +170,7 @@ export function DualCurveDemoWidget(): React.ReactElement {
 
         <div className="mt-4 rounded-sm border border-hairline bg-void p-3 font-mono text-xs text-ink-secondary">
           <div className="flex items-center justify-between gap-2 text-ink-primary">
-            <span>Payload (zekko-testnet-1:tx:v1)</span>
+            <span>Payload (zekko-testnet-2:tx:v1)</span>
             <span className="tabular-nums text-ink-secondary">
               {SAMPLE_PAYLOAD.length} B
             </span>

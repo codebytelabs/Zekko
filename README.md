@@ -5,7 +5,7 @@
 <h1 align="center">Zekko Scan Developer Preview (<code>zekko-pq</code>)</h1>
 
 <p align="center">
-  <strong>Offline cryptography inventory CLI (CycloneDX 1.6 CBOM &amp; SARIF 2.1.0), browser WASM hybrid signature verification, and an optional resettable public reference testnet (<code>zekko-testnet-1</code>).</strong>
+  <strong>Offline cryptography inventory CLI (CycloneDX 1.6 CBOM &amp; SARIF 2.1.0), browser WASM hybrid signature verification, offline CLI wallet (<code>zekko-wallet</code>), and an optional resettable public reference testnet (<code>zekko-testnet-2</code>).</strong>
 </p>
 
 <p align="center">
@@ -17,7 +17,8 @@
 </p>
 
 > **Developer Preview &amp; Audit Disclosure:**
-> - **Audit status:** Independent third-party cryptographic audit is **pending**. Use for evaluation, R&amp;D, and non-production fixtures only — **do not** use for production custody, real assets, or customer secrets.
+> - **What Zekko is (and is not):** Open-source post-quantum signature toolkit, offline CBOM scanner, offline CLI wallet, and a single-operator reference testnet with verifying followers. **No privacy / zk-SNARK features** exist, **not EVM-compatible** (MetaMask cannot natively sign ML-DSA-65), **single-node loopback load only** (`485.44 tx/s` transfers, `268.00 tx/s` swaps in [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md) — not WAN consensus TPS), and **not decentralized or immutable today**. See [`What Zekko Is (and Is Not)`](https://zekko.network/docs/what-zekko-is) and [`If zekko.network Goes Away`](docs/IF_ZEKKO_DISAPPEARS.md) ([web](https://zekko.network/docs/if-zekko-disappears)).
+> - **Audit status:** Independent third-party cryptographic audit is **pending**. Use for evaluation, R&amp;D, and non-production fixtures only; **do not** use for production custody, real assets, or customer secrets.
 > - **Standards:** ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module.
 > - **Registry status:** Source preview on registries (`zekko-scan`, `zekko-types`, `zekko-crypto`, and `zekko-wasm` are **not** yet published on crates.io; `@zekko/pq-sdk`, `@zekko/provider`, and `@zekko/design-tokens` are **not** yet published on npm). `zekko-scan` ships today via prebuilt binaries (zero Rust required) and verified Git tag [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (`352b3f72`, Rust 1.85+).
 > - **Optional testnet:** Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
@@ -95,10 +96,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ---
 
-## Optional Public Reference Testnet (`zekko-testnet-1`)
+## Optional Public Reference Testnet (`zekko-testnet-2`)
 
 > Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
-> Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).
+> Single-operator block sealer for evaluation only (no external validator set or decentralized consensus yet). Verifying followers (`ZEKKO_FOLLOW_URL`), published `genesis/zekko-testnet-2.json`, deterministic BLAKE3 state commitments ([`docs/STATE_COMMITMENT.md`](docs/STATE_COMMITMENT.md)), and offline snapshot `export`/`import` are supported.
 
 ```bash
 # Run a disposable local testnet node (REST, JSON-RPC 2.0, WebSocket /ws)
@@ -123,7 +124,7 @@ cd apps/web && NEXT_PUBLIC_ZEKKO_RPC_URL=http://127.0.0.1:26657 npm run dev
 
 Criterion native benchmarks (`rustc 1.100.1 (20ddd0171 2026-11-25)`) and Node.js `v22.20.0` WASM timings on **Apple M3 Pro (11 cores, 18 GiB RAM, macOS 15.6.1)**. Full details: [`docs/BENCHMARKS_PQ.md`](docs/BENCHMARKS_PQ.md).
 
-**Scope note:** Measurements cover standalone signature verification / keygen / sign only — **not** consensus, finality, or audit evidence.
+**Scope note:** Measurements cover standalone signature verification, keygen, and sign only: **not** network TPS, consensus, finality, or audit evidence.
 
 | Scheme | Role | Public Key (B) | Signature (B) | Native Keygen (µs) | Native Sign (µs) | Native Verify (µs) | WASM Verify (µs) |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -149,9 +150,10 @@ Criterion native benchmarks (`rustc 1.100.1 (20ddd0171 2026-11-25)`) and Node.js
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview (not on crates.io) | `wasm-bindgen` bindings for `wasm32-unknown-unknown` |
 | `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Release [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (prebuilt + Rust 1.85+ source; not on crates.io) | Offline crypto inventory CLI (CycloneDX 1.6 `cbom`, `sarif` 2.1.0, Markdown/JSON) |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness |
-| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-1` (`redb`, REST, JSON-RPC 2.0, `/ws`, faucet, AMM pools) |
+| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-2` (`redb`, signed blocks, verifying follower, snapshot CLI, REST, JSON-RPC 2.0, `/ws`, faucet, AMM pools) |
+| `zekko-wallet` | [`crates/zekko-wallet`](crates/zekko-wallet) | Source preview (not on crates.io) | Offline Rust CLI wallet (24 BIP-39 words, Argon2id + AES-256-GCM keystore, `zeroize`, offline sign/broadcast) |
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | Source preview (not on npm) | TypeScript wrapper over `zekko-wasm` |
-| `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | Internal preview (not on npm; uses `file:../pq-sdk`) | `window.zekko` connector, RPC/WS client, AES-256-GCM evaluation Web Vault |
+| `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | Internal preview (not on npm; uses `file:../pq-sdk`) | `window.zekko` connector, RPC/WS client, Zekko Wallet (this browser) with AES-256-GCM encryption |
 | `@zekko/design-tokens` | [`packages/design-tokens`](packages/design-tokens) | Internal | Brand tokens and Tailwind preset |
 | `apps/web` | [`apps/web`](apps/web) | Deployed preview | Next.js 15 docs, playground, status, and optional testnet demo pages |
 | `wallet-extension` | [`apps/wallet-extension`](apps/wallet-extension) | Source preview | Chrome MV3 local-signing extension for testnet evaluation |
@@ -171,6 +173,11 @@ Criterion native benchmarks (`rustc 1.100.1 (20ddd0171 2026-11-25)`) and Node.js
 
 ## Documentation &amp; License
 
+- [`docs/IF_ZEKKO_DISAPPEARS.md`](docs/IF_ZEKKO_DISAPPEARS.md) ([`/docs/if-zekko-disappears`](https://zekko.network/docs/if-zekko-disappears)): Key recovery (24 recovery words), `zekko-wallet` CLI, verifying follower mode, and single-operator disclosure
+- [`docs/STATE_COMMITMENT.md`](docs/STATE_COMMITMENT.md): Deterministic BLAKE3 state commitment specification for `zekko-testnet-2`
+- [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md): Honest single-node loopback load measurements (`485.44 tx/s` transfers, `268.00 tx/s` swaps)
+- [`docs/KILL_SWITCH_DRILL.md`](docs/KILL_SWITCH_DRILL.md): Scripted offline kill-switch sovereignty drill (`scripts/drill/kill_switch_drill.mjs`)
+- [`/docs/what-zekko-is`](https://zekko.network/docs/what-zekko-is): Capability truth table (no privacy/zk-SNARKs, not EVM-compatible, audit pending, single-operator sealer)
 - [`STATUS.md`](STATUS.md) — Current implementation, toolchain pin, and registry status
 - [`docs/plans/ZEKKO_DEVELOPER_PREVIEW_LAUNCH.md`](docs/plans/ZEKKO_DEVELOPER_PREVIEW_LAUNCH.md) — Launch decision record and tickets L00–L08
 - [`docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md`](docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md) — Release evidence sheet, staging verification, restore rehearsal, canary, and L08 Go/No-Go

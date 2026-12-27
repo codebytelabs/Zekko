@@ -123,7 +123,7 @@ zekko-scan repo . --format sarif --out results.sarif`,
           {
             type: 'callout',
             tone: 'info',
-            title: 'Verified release binaries & immutable tag (v0.1.1-scanner)',
+            title: 'Verified release binaries & pinned tag (v0.1.1-scanner)',
             text: 'Download prebuilt binaries with `SHA256SUMS.txt` at `https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner` (zero Rust required), or build from verified Git tag `v0.1.1-scanner` (`352b3f729a1dca23fc0049530f319ff3d12ef5f7`, Rust **1.85+**). `zekko-scan` is not yet published on crates.io.',
           },
           {
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
 
-      # Verified immutable Git tag v0.1.1-scanner (Rust 1.85+; https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner)
+      # Verified pinned Git tag v0.1.1-scanner (Rust 1.85+; https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner)
       - name: Install pinned zekko-scan
         run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
 
@@ -188,7 +188,7 @@ jobs:
     shortTitle: 'Benchmarks & KAT',
     category: 'Tooling & Security',
     summary:
-      'Reproducible Criterion native benchmarks on Apple M3 Pro, Browser/Node WASM latency comparison, batch verification throughput, and hybrid_envelope_v1.json interop.',
+      'Reproducible Criterion native benchmarks on Apple M3 Pro, Browser/Node WASM latency comparison, batch verification throughput (signature verification only, not network TPS), and hybrid_envelope_v1.json interop.',
     readingTime: '6 min read',
     sourcePath: 'docs/BENCHMARKS_PQ.md',
     keywords: [
@@ -209,6 +209,12 @@ jobs:
         id: 'environment',
         heading: 'Measured Environment & Reproduction',
         blocks: [
+          {
+            type: 'callout',
+            tone: 'info',
+            title: 'Scope: Crypto Microbenchmarks vs. Single-Node Loopback Load',
+            text: 'The tables below separate standalone cryptographic keygen/sign/verify microbenchmarks (`docs/BENCHMARKS_PQ.md`) from measured single-node loopback load (`docs/BENCHMARKS_NETWORK.md`). Neither is multi-validator WAN consensus TPS.',
+          },
           {
             type: 'list',
             items: [
@@ -283,6 +289,31 @@ cargo bench -p zekko-crypto --bench pq_bench -- --quick`,
         ],
       },
       {
+        id: 'network-load-loopback',
+        heading: 'Measured Single-Node Loopback Load (`zekko-testnet-2`)',
+        blocks: [
+          {
+            type: 'callout',
+            tone: 'warning',
+            title: 'Caveat: One Local Loopback Node (Not WAN Consensus TPS)',
+            text: 'Measured on Apple M3 Pro (`127.0.0.1` loopback, `2s` active sealer, `10` concurrent senders, inline WASM `hybrid-ed25519-mldsa65` signing). No WAN latency, P2P block gossip, or multi-validator consensus round is included. Full report and harness: `docs/BENCHMARKS_NETWORK.md` (`scripts/bench/network_load_test.mjs`).',
+          },
+          {
+            type: 'table',
+            caption: 'Sustained multi-block run: 2,000 transfers + 500 AMM swaps (zekko-testnet-2)',
+            headers: ['Workload', 'Confirmed / Blocks', 'Sustained tx/s', 'E2E confirm p50 / p99 (ms)', 'Peak RSS (MiB)'],
+            rows: [
+              ['Transfers (`/v1/tx/submit`)', '2,000 / 2 (`h 1 -> 3`)', '485.44 tx/s', '1,897.96 / 3,062.15', '111.95'],
+              ['AMM Swaps (`/v1/swap/submit`)', '500 / 1 (`h 3 -> 4`)', '268.00 tx/s', '1,538.43 / 1,857.30', '180.22'],
+            ],
+          },
+          {
+            type: 'paragraph',
+            text: 'Standard single-block run (240 transfers + 50 swaps): `114.54 tx/s` transfers and `27.74 tx/s` swaps (confirm latency dominated by the `2s` active sealer tick floor). Idle node RSS starts at `~12.9 MiB`.',
+          },
+        ],
+      },
+      {
         id: 'cross-lang-kat',
         heading: 'Cross-Language Test Vectors (`test-vectors/hybrid_envelope_v1.json`)',
         blocks: [
@@ -352,7 +383,7 @@ cargo bench -p zekko-crypto --bench pq_bench -- --quick`,
             type: 'callout',
             tone: 'info',
             title: 'Public reference testnet · test assets have no monetary value',
-            text: '`ZKO`, `USDC`, and `WBTC` on `zekko-testnet-1` are disposable testnet tokens for evaluating signatures, swaps, and explorer indexing. Service may reset and independent audit is pending. Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus). This page is technical documentation of node constants, **not** a token plan.',
+            text: '`ZKO`, `USDC`, and `WBTC` on `zekko-testnet-2` are disposable testnet tokens for evaluating signatures, swaps, and explorer indexing. Service may reset and independent audit is pending. Single-operator block sealer for evaluation only (verifying followers supported; no external validator set or decentralized consensus yet). This page is technical documentation of node constants, **not** a token plan. See [What Zekko Is (and Is Not)](/docs/what-zekko-is).',
           },
           {
             type: 'paragraph',
@@ -501,7 +532,7 @@ fn supply_cap_never_exceeded() {
       },
       {
         id: 'memory-and-vault',
-        heading: 'Memory Safety, Key Hygiene & Browser Vault',
+        heading: 'Memory Safety, Key Hygiene & Browser Wallet',
         blocks: [
           {
             type: 'table',
@@ -510,7 +541,7 @@ fn supply_cap_never_exceeded() {
               ['Rust Workspace Lints', '#![deny(unsafe_code)], unwrap_used = "deny", expect_used = "deny", panic = "deny" in non-test code.'],
               ['Zeroize on Drop', 'Secret structs wrap keys and KDF inputs in ZeroizeOnDrop / Zeroizing and redact fmt::Debug output.'],
               ['Unix Key Permissions', 'Written private key files enforce mode 0o600 permissions.'],
-              ['Browser Extension Vault', 'PBKDF2-SHA256 (600,000 iterations, bounded 100k–2M) + AES-256-GCM with AAD binding name, address, scheme, schema, and iterations.'],
+              ['Zekko Wallet (this browser) / Extension', 'PBKDF2-SHA256 (600,000 iterations, bounded 100k–2M) + AES-256-GCM encrypted with your wallet password on this device only (24 recovery words are the real backup).'],
               ['Extension CSP', "MV3 extension enforces connect-src 'none' so keys cannot leave the browser sandbox."],
             ],
           },

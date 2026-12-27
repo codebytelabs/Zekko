@@ -2,6 +2,8 @@
 
 export type DocSlug =
   | 'quickstart'
+  | 'what-zekko-is'
+  | 'if-zekko-disappears'
   | 'architecture'
   | 'sdk-reference'
   | 'testnet-rpc'

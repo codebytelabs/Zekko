@@ -397,7 +397,7 @@ export function FaucetClient(): React.ReactElement {
         <div>
           <div className="mb-3 inline-flex items-center gap-2 rounded-xs border border-brand-primary/40 bg-brand-primary-subtle px-2.5 py-1 font-mono text-xs font-medium text-brand-primary">
             <Droplets className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>zekko-testnet-1 Coin Dispenser</span>
+            <span>zekko-testnet-2 Coin Dispenser</span>
           </div>
           <h1 className="font-display text-3xl font-bold tracking-tight text-ink-primary sm:text-4xl">
             Testnet Faucet
@@ -891,7 +891,7 @@ export function FaucetClient(): React.ReactElement {
                   <div className="flex items-center justify-between border-b border-hairline pb-2">
                     <dt className="text-ink-secondary">Chain ID</dt>
                     <dd className="font-mono tabular-nums text-ink-primary">
-                      {chainInfo?.chain_id ?? 'zekko-testnet-1'}
+                      {chainInfo?.chain_id ?? 'zekko-testnet-2'}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between border-b border-hairline pb-2">

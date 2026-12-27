@@ -9,7 +9,7 @@ import {
 
 const PAGE_TITLE = 'Testnet status';
 const PAGE_DESCRIPTION =
-  'Observed availability, last sample time, block height, confirmed demo transactions, and deployment identity for the zekko-testnet-1 public reference testnet. Audit pending.';
+  'Observed availability, last sample time, block height, confirmed demo transactions, and deployment identity for the zekko-testnet-2 public reference testnet. Audit pending.';
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,

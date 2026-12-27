@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { CORE_DOC_GUIDES } from './guides-core';
+import { HONESTY_DOC_GUIDES } from './guides-honesty';
 import { OPS_DOC_GUIDES } from './guides-ops';
 import type { DocCategory, DocGuide, DocSearchHit, DocSlug } from './types';
 
@@ -7,7 +8,9 @@ export * from './types';
 export * from './contribute';
 
 export const DOC_GUIDES: readonly DocGuide[] = [
-  ...CORE_DOC_GUIDES,
+  ...CORE_DOC_GUIDES.slice(0, 1),
+  ...HONESTY_DOC_GUIDES,
+  ...CORE_DOC_GUIDES.slice(1),
   ...OPS_DOC_GUIDES,
 ];
 
@@ -57,7 +60,7 @@ function flattenBlockText(guide: DocGuide, sectionIndex: number): string {
       parts.push(block.filename ?? '');
       parts.push(block.code);
     } else if (block.type === 'add-testnet-card') {
-      parts.push('zekko-testnet-1 RPC URL WebSocket chain id ZKO');
+      parts.push('zekko-testnet-2 RPC URL WebSocket chain id ZKO');
     }
   }
   return parts.join(' ');

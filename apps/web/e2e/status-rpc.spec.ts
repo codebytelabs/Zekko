@@ -52,7 +52,7 @@ test.describe('Status Probes & RPC Switcher', () => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     const rpcTrigger = page.getByRole('button', { name: 'Select Zekko Testnet RPC endpoint' });
     const ticker = page.locator('section[aria-label="Live Testnet Telemetry"]');
-    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-1)', { timeout: 20_000 });
+    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-2)', { timeout: 20_000 });
 
     // Switch to an unreachable RPC -> should surface RPC unavailable (after 2 consecutive failures)
     await rpcTrigger.click();
@@ -90,7 +90,7 @@ test.describe('Status Probes & RPC Switcher', () => {
     expect(storedAfterRestore).toBe(RPC_URL);
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-1)', { timeout: 20_000 });
+    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-2)', { timeout: 20_000 });
     expect(errors.pageErrors).toEqual([]);
   });
 
@@ -115,7 +115,7 @@ test.describe('Status Probes & RPC Switcher', () => {
     await expect(ticker).not.toContainText(/Offline|unavailable/i);
     await expect(rpcTrigger).not.toContainText(/Offline|unavailable/i);
 
-    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-1)', { timeout: 15_000 });
+    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-2)', { timeout: 15_000 });
     await page.unroute('**/v1/info');
     errors.assertClean();
   });
@@ -129,7 +129,7 @@ test.describe('Status Probes & RPC Switcher', () => {
 
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     const ticker = page.locator('section[aria-label="Live Testnet Telemetry"]');
-    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-1)', { timeout: 20_000 });
+    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-2)', { timeout: 20_000 });
 
     let failCount = 0;
     await page.route('**/v1/info', async (route) => {
@@ -151,7 +151,7 @@ test.describe('Status Probes & RPC Switcher', () => {
     // Recover
     await page.unroute('**/v1/info');
     await ticker.getByRole('button', { name: 'Retry' }).click();
-    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-1)', { timeout: 15_000 });
+    await expect(ticker).toContainText('Live Telemetry (zekko-testnet-2)', { timeout: 15_000 });
     expect(errors.pageErrors).toEqual([]);
   });
 });

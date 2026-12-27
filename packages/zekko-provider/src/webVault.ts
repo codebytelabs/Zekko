@@ -7,12 +7,12 @@
 
 import {
   deriveKeypairFromSeed,
-  generateKeypair,
   initPqSdk,
   signEnvelope as pqSignEnvelope,
   type HybridKeypair,
 } from '@zekko/pq-sdk';
 import { isValidZkAddress, keyIdHexToZkAddress } from './address.js';
+import { mnemonicToSeedHex, seedHexToMnemonic } from './mnemonic.js';
 import {
   type HybridEnvelope,
   type SwapIntent,
@@ -33,12 +33,12 @@ export const WEB_VAULT_STORAGE_KEY = 'zekko_web_vault_v1';
 /** Schema version for persisted Web Vault payloads. */
 export const WEB_VAULT_SCHEMA_VERSION = 1;
 
-/** Minimum passphrase length (in Unicode code points) for creating new vaults. */
-export const MIN_NEW_VAULT_PASSPHRASE_LENGTH = 15;
+/** Minimum wallet password length (in Unicode code points) for creating new wallets. */
+export const MIN_NEW_VAULT_PASSPHRASE_LENGTH = 12;
 
-/** Shared guidance copy for new vault passphrase entry points. */
+/** Shared guidance copy for new wallet password entry points. */
 export const NEW_VAULT_PASSPHRASE_GUIDANCE =
-  'Minimum 15 characters (Unicode code points). Paste, spaces, and long passphrases are allowed and preserved verbatim. Use a unique, long passphrase and keep an encrypted backup; this minimum is a creation floor, not a claim about offline vault security.';
+  'Encrypts your wallet on this device only. Your 24 recovery words are your real backup. If you lose them and clear this browser, funds are gone.';
 
 /** Required warning displayed before wallet creation, seed import, and backup import. */
 export const TESTNET_ONLY_WALLET_WARNING =
@@ -50,16 +50,16 @@ export function countCodePoints(value: string): number {
 }
 
 /**
- * Validate a passphrase for creating a new vault or restoring from a raw seed.
+ * Validate a wallet password for creating a new wallet or restoring from a recovery phrase/seed.
  * Returns `null` when valid, or an actionable error message when too short.
  * Never trims, normalizes, truncates, or imposes character-class rules.
  */
 export function validateNewVaultPassphrase(passphrase: string): string | null {
   if (!passphrase) {
-    return 'Passphrase cannot be empty.';
+    return 'Wallet password cannot be empty.';
   }
   if (countCodePoints(passphrase) < MIN_NEW_VAULT_PASSPHRASE_LENGTH) {
-    return `Use a passphrase of at least ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (Unicode code points). Spaces and pasted phrases are allowed.`;
+    return `Use a wallet password of at least ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters. Spaces and pasted phrases are allowed.`;
   }
   return null;
 }
@@ -89,6 +89,7 @@ export interface StoredWebVault {
   scheme: TestnetHybridScheme;
   keyIdHex: string;
   ethAddress?: string;
+  label?: string;
   encrypted: StoredWebVaultEncrypted;
   createdAtUnix: number;
 }
@@ -102,6 +103,7 @@ interface DecryptedVaultSecrets {
   keyIdHex: string;
   ethAddress?: string;
   seedHex?: string;
+  label?: string;
 }
 
 export interface WebVaultOptions {
@@ -131,9 +133,9 @@ export interface SignSwapIntentParams {
   expiresAtUnix?: number;
 }
 
-/** Error thrown when Web Vault decryption fails (wrong passphrase or AAD/ciphertext tampering). */
+/** Error thrown when Web Vault decryption fails (wrong password or AAD/ciphertext tampering). */
 export class VaultDecryptError extends Error {
-  constructor(message = 'Incorrect passphrase or tampered vault ciphertext') {
+  constructor(message = 'Incorrect wallet password or tampered wallet data') {
     super(message);
     this.name = 'VaultDecryptError';
   }
@@ -226,17 +228,97 @@ async function deriveAesKey(
   );
 }
 
+function normalizeOptionalLabel(label: string | undefined): string | undefined {
+  if (typeof label !== 'string') {
+    return undefined;
+  }
+  const trimmed = label.trim().slice(0, 64);
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function generateRandomSeedHexInternal(): string {
+  const webCrypto = getWebCrypto();
+  const bytes = new Uint8Array(32);
+  webCrypto.getRandomValues(bytes);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i];
+    if (byte !== undefined) {
+      hex += byte.toString(16).padStart(2, '0');
+    }
+  }
+  bytes.fill(0);
+  return hex;
+}
+
+function scrubSecrets(secrets: DecryptedVaultSecrets): void {
+  secrets.classicalSkHex = '';
+  secrets.pqSkHex = '';
+  secrets.classicalPkHex = '';
+  secrets.pqPkHex = '';
+  secrets.keyIdHex = '';
+  secrets.seedHex = '';
+}
+
+function cleanSeedHexInput(seedHex: string): string {
+  const trimmed = seedHex.trim();
+  const cleanSeed =
+    trimmed.startsWith('0x') || trimmed.startsWith('0X') ? trimmed.slice(2) : trimmed;
+  if (!/^[0-9a-fA-F]{64}$/.test(cleanSeed)) {
+    throw new Error('Seed must be a 64-character (32-byte) hex string');
+  }
+  return cleanSeed.toLowerCase();
+}
+
 function toZekkoAccount(
   address: string,
   scheme: string,
   keyIdHex: string,
-  ethAddress?: string
+  ethAddress?: string,
+  label?: string
 ): ZekkoAccount {
   const account: ZekkoAccount = { address, scheme, keyIdHex };
   if (ethAddress !== undefined) {
     account.ethAddress = ethAddress;
   }
+  const cleanLabel = normalizeOptionalLabel(label);
+  if (cleanLabel !== undefined) {
+    account.label = cleanLabel;
+  }
   return account;
+}
+
+/**
+ * Derive the public `ZekkoAccount` preview (`zk1...` address and optional companion
+ * `0x...` address) from a 32-byte hex seed without saving or activating a wallet.
+ */
+export async function previewAccountFromSeedHex(
+  seedHex: string,
+  scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+): Promise<ZekkoAccount> {
+  if (!isSupportedScheme(scheme)) {
+    throw new Error(`Unsupported hybrid scheme: ${String(scheme)}`);
+  }
+  const cleanSeed = cleanSeedHexInput(seedHex);
+  await initPqSdk();
+  const kp = deriveKeypairFromSeed(scheme, cleanSeed);
+  const address = keyIdHexToZkAddress(kp.keyIdHex);
+  const account = toZekkoAccount(address, scheme, kp.keyIdHex, kp.ethAddress);
+  kp.classicalSkHex = '';
+  kp.pqSkHex = '';
+  return account;
+}
+
+/**
+ * Derive the public `ZekkoAccount` preview from a 24-word BIP-39 recovery phrase
+ * without saving or activating a wallet.
+ */
+export async function previewAccountFromMnemonic(
+  phrase: string,
+  scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+): Promise<ZekkoAccount> {
+  const seedHex = mnemonicToSeedHex(phrase);
+  return previewAccountFromSeedHex(seedHex, scheme);
 }
 
 function parsePositiveBigInt(value: string | bigint, label: string): bigint {
@@ -329,6 +411,12 @@ function parseDecryptedSecrets(raw: string): DecryptedVaultSecrets {
     if (typeof parsed.seedHex === 'string') {
       secrets.seedHex = parsed.seedHex;
     }
+    if (typeof parsed.label === 'string') {
+      const cleanLabel = normalizeOptionalLabel(parsed.label);
+      if (cleanLabel !== undefined) {
+        secrets.label = cleanLabel;
+      }
+    }
     return secrets;
   } catch {
     throw new VaultDecryptError('Corrupt decrypted vault secrets');
@@ -370,7 +458,13 @@ export class ZekkoWebVault {
     if (raw === null) return null;
     try {
       const stored = validateStoredVaultShape(JSON.parse(raw) as unknown);
-      return toZekkoAccount(stored.address, stored.scheme, stored.keyIdHex, stored.ethAddress);
+      return toZekkoAccount(
+        stored.address,
+        stored.scheme,
+        stored.keyIdHex,
+        stored.ethAddress,
+        stored.label
+      );
     } catch {
       return null;
     }
@@ -385,16 +479,17 @@ export class ZekkoWebVault {
       this.unlockedAddress,
       this.unlockedSecrets.scheme,
       this.unlockedSecrets.keyIdHex,
-      this.unlockedSecrets.ethAddress
+      this.unlockedSecrets.ethAddress,
+      this.unlockedSecrets.label
     );
   }
 
-  private async encryptAndPersist(
+  private async buildStoredVault(
     secrets: DecryptedVaultSecrets,
     passphrase: string
-  ): Promise<ZekkoAccount> {
+  ): Promise<{ stored: StoredWebVault; address: string }> {
     if (!passphrase) {
-      throw new Error('Passphrase cannot be empty');
+      throw new Error('Wallet password cannot be empty');
     }
     const address = keyIdHexToZkAddress(secrets.keyIdHex);
     const webCrypto = getWebCrypto();
@@ -430,13 +525,30 @@ export class ZekkoWebVault {
     if (secrets.ethAddress !== undefined) {
       stored.ethAddress = secrets.ethAddress;
     }
+    const cleanLabel = normalizeOptionalLabel(secrets.label);
+    if (cleanLabel !== undefined) {
+      stored.label = cleanLabel;
+    }
+    return { stored, address };
+  }
 
+  private async encryptAndPersist(
+    secrets: DecryptedVaultSecrets,
+    passphrase: string
+  ): Promise<ZekkoAccount> {
+    const { stored, address } = await this.buildStoredVault(secrets, passphrase);
     this.storage.setItem(this.storageKey, JSON.stringify(stored));
     this.lock();
     this.unlockedSecrets = secrets;
     this.unlockedAddress = address;
 
-    return toZekkoAccount(address, secrets.scheme, secrets.keyIdHex, secrets.ethAddress);
+    return toZekkoAccount(
+      address,
+      secrets.scheme,
+      secrets.keyIdHex,
+      secrets.ethAddress,
+      secrets.label
+    );
   }
 
   private async decryptStoredVault(
@@ -473,10 +585,11 @@ export class ZekkoWebVault {
     return { secrets, address: derivedAddress };
   }
 
-  /** Generate a fresh post-quantum hybrid keypair locally in WASM, encrypt with AES-256-GCM, and unlock. */
+  /** Generate a fresh 32-byte seed-backed hybrid wallet locally in WASM, encrypt with AES-256-GCM, and unlock. */
   async createWallet(
     passphrase: string,
-    scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+    scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+    label?: string
   ): Promise<ZekkoAccount> {
     const passphraseError = validateNewVaultPassphrase(passphrase);
     if (passphraseError !== null) {
@@ -485,27 +598,16 @@ export class ZekkoWebVault {
     if (!isSupportedScheme(scheme)) {
       throw new Error(`Unsupported hybrid scheme: ${String(scheme)}`);
     }
-    await initPqSdk();
-    const kp = generateKeypair(scheme);
-    const secrets: DecryptedVaultSecrets = {
-      scheme,
-      classicalPkHex: kp.classicalPkHex,
-      pqPkHex: kp.pqPkHex,
-      classicalSkHex: kp.classicalSkHex,
-      pqSkHex: kp.pqSkHex,
-      keyIdHex: kp.keyIdHex,
-    };
-    if (kp.ethAddress !== undefined) {
-      secrets.ethAddress = kp.ethAddress;
-    }
-    return this.encryptAndPersist(secrets, passphrase);
+    const seedHex = generateRandomSeedHexInternal();
+    return this.importSeedHex(seedHex, passphrase, scheme, label);
   }
 
   /** Deterministically derive a hybrid keypair from a 32-byte hex seed, encrypt, and unlock. */
   async importSeedHex(
     seedHex: string,
     passphrase: string,
-    scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+    scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+    label?: string
   ): Promise<ZekkoAccount> {
     const passphraseError = validateNewVaultPassphrase(passphrase);
     if (passphraseError !== null) {
@@ -514,12 +616,7 @@ export class ZekkoWebVault {
     if (!isSupportedScheme(scheme)) {
       throw new Error(`Unsupported hybrid scheme: ${String(scheme)}`);
     }
-    const trimmed = seedHex.trim();
-    const cleanSeed =
-      trimmed.startsWith('0x') || trimmed.startsWith('0X') ? trimmed.slice(2) : trimmed;
-    if (!/^[0-9a-fA-F]{64}$/.test(cleanSeed)) {
-      throw new Error('Seed must be a 64-character (32-byte) hex string');
-    }
+    const cleanSeed = cleanSeedHexInput(seedHex);
     await initPqSdk();
     const kp = deriveKeypairFromSeed(scheme, cleanSeed);
     const secrets: DecryptedVaultSecrets = {
@@ -529,45 +626,145 @@ export class ZekkoWebVault {
       classicalSkHex: kp.classicalSkHex,
       pqSkHex: kp.pqSkHex,
       keyIdHex: kp.keyIdHex,
-      seedHex: cleanSeed.toLowerCase(),
+      seedHex: cleanSeed,
     };
     if (kp.ethAddress !== undefined) {
       secrets.ethAddress = kp.ethAddress;
     }
+    const cleanLabel = normalizeOptionalLabel(label);
+    if (cleanLabel !== undefined) {
+      secrets.label = cleanLabel;
+    }
     return this.encryptAndPersist(secrets, passphrase);
+  }
+
+  /** Deterministically derive a hybrid wallet from a 24-word BIP-39 phrase, encrypt, and unlock. */
+  async importMnemonic(
+    phrase: string,
+    passphrase: string,
+    scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+    label?: string
+  ): Promise<ZekkoAccount> {
+    const seedHex = mnemonicToSeedHex(phrase);
+    return this.importSeedHex(seedHex, passphrase, scheme, label);
+  }
+
+  /**
+   * Build an encrypted `.json` backup string from a 32-byte hex seed WITHOUT persisting
+   * to storage or activating the wallet (used during Step 2 of wallet creation).
+   */
+  async exportEncryptedBackupFromSeed(
+    seedHex: string,
+    passphrase: string,
+    scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+    label?: string
+  ): Promise<string> {
+    const passphraseError = validateNewVaultPassphrase(passphrase);
+    if (passphraseError !== null) {
+      throw new Error(passphraseError);
+    }
+    if (!isSupportedScheme(scheme)) {
+      throw new Error(`Unsupported hybrid scheme: ${String(scheme)}`);
+    }
+    const cleanSeed = cleanSeedHexInput(seedHex);
+    await initPqSdk();
+    const kp = deriveKeypairFromSeed(scheme, cleanSeed);
+    const secrets: DecryptedVaultSecrets = {
+      scheme,
+      classicalPkHex: kp.classicalPkHex,
+      pqPkHex: kp.pqPkHex,
+      classicalSkHex: kp.classicalSkHex,
+      pqSkHex: kp.pqSkHex,
+      keyIdHex: kp.keyIdHex,
+      seedHex: cleanSeed,
+    };
+    if (kp.ethAddress !== undefined) {
+      secrets.ethAddress = kp.ethAddress;
+    }
+    const cleanLabel = normalizeOptionalLabel(label);
+    if (cleanLabel !== undefined) {
+      secrets.label = cleanLabel;
+    }
+    try {
+      const { stored } = await this.buildStoredVault(secrets, passphrase);
+      return JSON.stringify(stored);
+    } finally {
+      scrubSecrets(secrets);
+      kp.classicalSkHex = '';
+      kp.pqSkHex = '';
+    }
+  }
+
+  /**
+   * Re-verify the wallet password against the stored encrypted vault, decrypt the
+   * stored 32-byte seed, and return the 24-word BIP-39 recovery phrase without
+   * persisting or logging plaintext.
+   */
+  async revealMnemonic(passphrase: string): Promise<string> {
+    if (!passphrase) {
+      throw new Error('Enter your wallet password to show recovery words.');
+    }
+    const raw = this.storage.getItem(this.storageKey);
+    if (raw === null) {
+      throw new Error('No wallet found in this browser.');
+    }
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(raw) as unknown;
+    } catch {
+      throw new VaultDecryptError('Corrupt wallet data');
+    }
+    const stored = validateStoredVaultShape(parsedJson);
+    const { secrets } = await this.decryptStoredVault(stored, passphrase);
+    try {
+      if (!secrets.seedHex) {
+        throw new Error(
+          'This older wallet was created without a recovery seed. Export an encrypted backup or move funds to a new 24-word wallet.'
+        );
+      }
+      return seedHexToMnemonic(secrets.seedHex);
+    } finally {
+      scrubSecrets(secrets);
+    }
   }
 
   /** Decrypt the stored vault with `passphrase` and hold the keypair in memory until `lock()`. */
   async unlock(passphrase: string): Promise<ZekkoAccount> {
     const raw = this.storage.getItem(this.storageKey);
     if (raw === null) {
-      throw new Error('No Web Vault found in storage');
+      throw new Error('No wallet found in this browser.');
     }
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(raw) as unknown;
     } catch {
-      throw new VaultDecryptError('Corrupt vault JSON');
+      throw new VaultDecryptError('Corrupt wallet data');
     }
     const stored = validateStoredVaultShape(parsedJson);
     const { secrets, address } = await this.decryptStoredVault(stored, passphrase);
+
+    const resolvedLabel = secrets.label ?? stored.label;
+    if (resolvedLabel !== undefined && secrets.label === undefined) {
+      secrets.label = resolvedLabel;
+    }
 
     this.lock();
     this.unlockedSecrets = secrets;
     this.unlockedAddress = address;
 
-    return toZekkoAccount(address, secrets.scheme, secrets.keyIdHex, secrets.ethAddress);
+    return toZekkoAccount(
+      address,
+      secrets.scheme,
+      secrets.keyIdHex,
+      secrets.ethAddress,
+      resolvedLabel
+    );
   }
 
   /** Scrub all secret key strings from in-memory vault state and lock the wallet. */
   lock(): void {
     if (this.unlockedSecrets !== null) {
-      this.unlockedSecrets.classicalSkHex = '';
-      this.unlockedSecrets.pqSkHex = '';
-      this.unlockedSecrets.classicalPkHex = '';
-      this.unlockedSecrets.pqPkHex = '';
-      this.unlockedSecrets.keyIdHex = '';
-      this.unlockedSecrets.seedHex = '';
+      scrubSecrets(this.unlockedSecrets);
       this.unlockedSecrets = null;
     }
     this.unlockedAddress = null;
@@ -604,7 +801,7 @@ export class ZekkoWebVault {
     return pqSignEnvelope(kp, domain, payloadUtf8);
   }
 
-  /** Construct and locally sign a `TransferIntent` under `zekko-testnet-1:tx:v1`. */
+  /** Construct and locally sign a `TransferIntent` under `zekko-testnet-2:tx:v1`. */
   async signTransferIntent(
     params: SignTransferIntentParams
   ): Promise<{ intent: TransferIntent; envelope: HybridEnvelope }> {
@@ -639,7 +836,7 @@ export class ZekkoWebVault {
     return { intent, envelope };
   }
 
-  /** Construct and locally sign a `SwapIntent` under `zekko-testnet-1:swap:v1`. */
+  /** Construct and locally sign a `SwapIntent` under `zekko-testnet-2:swap:v1`. */
   async signSwapIntent(
     params: SignSwapIntentParams
   ): Promise<{ intent: SwapIntent; envelope: HybridEnvelope }> {
@@ -696,11 +893,22 @@ export class ZekkoWebVault {
     const stored = validateStoredVaultShape(parsedJson);
     const { secrets, address } = await this.decryptStoredVault(stored, passphrase);
 
+    const resolvedLabel = secrets.label ?? stored.label;
+    if (resolvedLabel !== undefined && secrets.label === undefined) {
+      secrets.label = resolvedLabel;
+    }
+
     this.storage.setItem(this.storageKey, JSON.stringify(stored));
     this.lock();
     this.unlockedSecrets = secrets;
     this.unlockedAddress = address;
 
-    return toZekkoAccount(address, secrets.scheme, secrets.keyIdHex, secrets.ethAddress);
+    return toZekkoAccount(
+      address,
+      secrets.scheme,
+      secrets.keyIdHex,
+      secrets.ethAddress,
+      resolvedLabel
+    );
   }
 }

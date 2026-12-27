@@ -16,7 +16,7 @@ export const SignPanel: React.FC<SignPanelProps> = ({
   onSendToVerify,
   toast,
 }) => {
-  const [domain, setDomain] = useState('zekko-testnet-1:tx:v1');
+  const [domain, setDomain] = useState('zekko-testnet-2:tx:v1');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

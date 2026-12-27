@@ -218,7 +218,7 @@ function buildOgCardHtml() {
     <div class="frame"></div>
     <div class="top-row">
       <div class="lockup">${lockupDarkSvg}</div>
-      <div class="net-pill"><span class="dot"></span>zekko-testnet-1 (FIPS 204)</div>
+      <div class="net-pill"><span class="dot"></span>zekko-testnet-2 (FIPS 204)</div>
     </div>
     <div class="hero">
       <div class="headline-col">
@@ -644,7 +644,7 @@ function buildBrandkitBoardHtml() {
         <span class="board-title-badge">Zekko v1.0 Brand System</span>
         <h1>Sovereign Lattice Vault — Visual Identity Board</h1>
       </div>
-      <div class="board-meta">zekko-testnet-1 · NIST FIPS 204 ML-DSA-65 + Classical Hybrid</div>
+      <div class="board-meta">zekko-testnet-2 · NIST FIPS 204 ML-DSA-65 + Classical Hybrid</div>
     </div>
 
     <div class="grid">
@@ -765,7 +765,7 @@ function buildBrandkitBoardHtml() {
             <div class="ui-wallet">zk1q9x...4m2p</div>
           </div>
           <div class="ui-metrics">
-            <div class="ui-stat"><div class="ui-stat-k">Network</div><div class="ui-stat-v">zekko-testnet-1</div></div>
+            <div class="ui-stat"><div class="ui-stat-k">Network</div><div class="ui-stat-v">zekko-testnet-2</div></div>
             <div class="ui-stat"><div class="ui-stat-k">Block Cadence</div><div class="ui-stat-v">2.0 s target</div></div>
             <div class="ui-stat"><div class="ui-stat-k">PQ Envelope</div><div class="ui-stat-v" style="color:#10B981">FIPS 204</div></div>
           </div>

@@ -2,6 +2,8 @@
 
 import {
   ASSET_DECIMALS,
+  countCodePoints,
+  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
   type TestnetAsset,
   type TestnetHybridScheme,
 } from '@zekko/provider';
@@ -9,41 +11,146 @@ import {
 export interface HybridSchemeOption {
   readonly value: TestnetHybridScheme;
   readonly label: string;
-  readonly shortLabel: string;
-  readonly detail: string;
-  readonly nistLevel: string;
+  readonly plainDescription: string;
+  readonly technicalLabel: string;
+  readonly technicalDetail: string;
+  readonly publicKeyBytes: string;
+  readonly signatureBytes: string;
 }
 
 export const HYBRID_SCHEME_OPTIONS: readonly HybridSchemeOption[] = [
   {
     value: 'hybrid-ed25519-mldsa65',
-    label: 'Ed25519 + ML-DSA-65 (Recommended)',
-    shortLabel: 'Ed25519 + ML-DSA-65',
-    detail: 'NIST Cat 3, 1,984 B public key, 3,373 B hybrid signature',
-    nistLevel: 'Cat 3',
-  },
-  {
-    value: 'hybrid-secp256k1-mldsa65',
-    label: 'secp256k1 + ML-DSA-65 (EVM-Compatible)',
-    shortLabel: 'secp256k1 + ML-DSA-65',
-    detail: 'Derives 0x EVM address + zk1 address, 3,373 B signature',
-    nistLevel: 'Cat 3',
+    label: 'Standard (recommended)',
+    plainDescription: 'Balanced post-quantum account for everyday testnet use.',
+    technicalLabel: 'Ed25519 + ML-DSA-65',
+    technicalDetail: '1,984 B public key, 3,373 B hybrid signature',
+    publicKeyBytes: '1,984 B',
+    signatureBytes: '3,373 B',
   },
   {
     value: 'hybrid-ed25519-mldsa87',
-    label: 'Ed25519 + ML-DSA-87 (Cat 5 Maximum)',
-    shortLabel: 'Ed25519 + ML-DSA-87',
-    detail: 'NIST Cat 5, 2,624 B public key, 4,691 B hybrid signature',
-    nistLevel: 'Cat 5',
+    label: 'Maximum security, larger signatures (ML-DSA-87)',
+    plainDescription: 'Larger post-quantum signatures; higher transaction size.',
+    technicalLabel: 'Ed25519 + ML-DSA-87',
+    technicalDetail: '2,624 B public key, 4,691 B hybrid signature',
+    publicKeyBytes: '2,624 B',
+    signatureBytes: '4,691 B',
+  },
+  {
+    value: 'hybrid-secp256k1-mldsa65',
+    label: 'Ethereum-style key (experimental, does not work in MetaMask)',
+    plainDescription:
+      'Also derives a companion 0x identifier. Zekko is not an Ethereum chain and MetaMask cannot sign ML-DSA.',
+    technicalLabel: 'secp256k1 + ML-DSA-65',
+    technicalDetail: '1,985 B public key, 3,373 B hybrid signature, companion 0x hash',
+    publicKeyBytes: '1,985 B',
+    signatureBytes: '3,373 B',
   },
   {
     value: 'hybrid-secp256k1-mldsa87',
-    label: 'secp256k1 + ML-DSA-87 (EVM Cat 5)',
-    shortLabel: 'secp256k1 + ML-DSA-87',
-    detail: 'NIST Cat 5 with secp256k1 EVM key binding',
-    nistLevel: 'Cat 5',
+    label:
+      'Ethereum-style key, maximum security (experimental, does not work in MetaMask)',
+    plainDescription:
+      'Larger signatures plus a companion 0x identifier. Does not work in MetaMask.',
+    technicalLabel: 'secp256k1 + ML-DSA-87',
+    technicalDetail: '2,625 B public key, 4,691 B hybrid signature, companion 0x hash',
+    publicKeyBytes: '2,625 B',
+    signatureBytes: '4,691 B',
   },
 ];
+
+export function getSchemeOption(scheme: string): HybridSchemeOption {
+  const found = HYBRID_SCHEME_OPTIONS.find((opt) => opt.value === scheme);
+  if (found) {
+    return found;
+  }
+  const fallback = HYBRID_SCHEME_OPTIONS[0];
+  if (!fallback) {
+    throw new Error('HYBRID_SCHEME_OPTIONS cannot be empty');
+  }
+  return fallback;
+}
+
+export interface PasswordStrength {
+  readonly score: 0 | 1 | 2 | 3 | 4;
+  readonly label: 'Empty' | 'Weak' | 'Fair' | 'Good' | 'Strong';
+}
+
+/**
+ * Heuristic strength meter for wallet passwords.
+ * Respects the 12-code-point minimum without enforcing character-class rules.
+ */
+export function evaluatePasswordStrength(password: string): PasswordStrength {
+  const len = countCodePoints(password);
+  if (len === 0) {
+    return { score: 0, label: 'Empty' };
+  }
+  if (len < MIN_NEW_VAULT_PASSPHRASE_LENGTH) {
+    return { score: 1, label: 'Weak' };
+  }
+
+  let variety = 0;
+  if (/[a-z]/.test(password)) variety += 1;
+  if (/[A-Z]/.test(password)) variety += 1;
+  if (/\d/.test(password)) variety += 1;
+  if (/[^a-zA-Z0-9\s]/.test(password)) variety += 1;
+  if (/\s/.test(password.trim())) variety += 1;
+
+  const uniqueChars = new Set(Array.from(password)).size;
+
+  if (uniqueChars <= 3) {
+    return { score: 1, label: 'Weak' };
+  }
+  if (len >= 20 || (len >= 16 && variety >= 2) || (len >= 14 && variety >= 3)) {
+    return { score: 4, label: 'Strong' };
+  }
+  if (len >= 15 || variety >= 3) {
+    return { score: 3, label: 'Good' };
+  }
+  return { score: 2, label: 'Fair' };
+}
+
+/**
+ * Pick 3 distinct sorted 0-based positions in `[0, 23]` using WebCrypto randomness.
+ */
+export function pickConfirmPositions(): [number, number, number] {
+  const chosen = new Set<number>();
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    const buf = new Uint32Array(8);
+    while (chosen.size < 3) {
+      globalThis.crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && chosen.size < 3; i++) {
+        const val = buf[i];
+        if (val !== undefined) {
+          chosen.add(val % 24);
+        }
+      }
+    }
+  } else {
+    chosen.add(3);
+    chosen.add(11);
+    chosen.add(20);
+  }
+  const sorted = Array.from(chosen).sort((a, b) => a - b);
+  return [sorted[0] ?? 3, sorted[1] ?? 11, sorted[2] ?? 20];
+}
+
+/** Trigger a browser download for an encrypted JSON wallet backup. */
+export function downloadJsonFile(filename: string, jsonContent: string): void {
+  const blob = new Blob([jsonContent], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
 
 export const TESTNET_ASSET_OPTIONS: readonly {
   readonly symbol: TestnetAsset;
@@ -75,6 +182,7 @@ export function generateRandomSeedHex(): string {
       hex += byte.toString(16).padStart(2, '0');
     }
   }
+  bytes.fill(0);
   return hex;
 }
 
@@ -126,7 +234,7 @@ export function formatCooldownTimer(totalSeconds: number): string {
 }
 
 /**
- * Truncate a hex string (tx ID, hash, or EVM address) cleanly for table cells.
+ * Truncate a hex string (tx ID, hash, or companion key hash) cleanly for table cells.
  */
 export function shortenHex(value: string, head = 10, tail = 8): string {
   const trimmed = value.trim();

@@ -15,7 +15,7 @@ export async function generateMetadata({
   const { height } = await params;
   const canonicalPath = `/explorer/block/${encodeURIComponent(height)}`;
   const title = `Block #${height} — Explorer`;
-  const description = `Inspect block #${height} state root, reward, and post-quantum hybrid transactions on zekko-testnet-1.`;
+  const description = `Inspect block #${height} state root, reward, and post-quantum hybrid transactions on zekko-testnet-2.`;
   return {
     title,
     description,

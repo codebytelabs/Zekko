@@ -243,7 +243,7 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
         return new Response(
           JSON.stringify({
             status: 'ok',
-            chain_id: 'zekko-testnet-1',
+            chain_id: 'zekko-testnet-2',
             height: 42,
             uptime_secs: 120,
             version: '0.1.0',
@@ -255,7 +255,7 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
       if (url.endsWith('/v1/info')) {
         return new Response(
           JSON.stringify({
-            chain_id: 'zekko-testnet-1',
+            chain_id: 'zekko-testnet-2',
             chain_name: 'Zekko PQ Public Testnet',
             height: 42,
             state_root: 'ab'.repeat(32),
@@ -322,11 +322,11 @@ describe('ZekkoRpcClient REST, JSON-RPC & WebSocket client', () => {
 
     const ping = await client.pingRpc();
     expect(ping.ok).toBe(true);
-    expect(ping.chainId).toBe('zekko-testnet-1');
+    expect(ping.chainId).toBe('zekko-testnet-2');
     expect(ping.height).toBe(42);
 
     const info = await client.getInfo();
-    expect(info.chain_id).toBe('zekko-testnet-1');
+    expect(info.chain_id).toBe('zekko-testnet-2');
     expect(info.height).toBe(42);
 
     const faucetOk = await client.requestFaucet('zk1validaddr');

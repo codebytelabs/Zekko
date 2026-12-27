@@ -10,19 +10,19 @@ const HERO_PILLARS = [
     icon: ShieldCheck,
     title: 'Dual-curve conjunction (AND) custody',
     detail:
-      'Every envelope requires both classical (Ed25519 / secp256k1) and NIST FIPS 204 ML-DSA-65 signatures — breaking one leg never breaks custody.',
+      'Every envelope requires both classical (Ed25519 / secp256k1) and NIST FIPS 204 ML-DSA-65 signatures: breaking one leg never breaks custody.',
   },
   {
     icon: Zap,
-    title: 'Measured sub-millisecond throughput',
+    title: 'Measured sub-millisecond signature verification',
     detail:
-      '114.63 µs native verification (~8,702 envelopes/sec on one M3 Pro core) and 162.00 µs inside a 246.36 KiB gzipped browser WASM runtime.',
+      '114.63 µs native verification (~8,702 envelopes/sec on one M3 Pro core) and 162.00 µs inside a 246.36 KiB gzipped browser WASM runtime (signature verification only, not network TPS).',
   },
   {
     icon: Cpu,
     title: 'Full PQ migration stack, live today',
     detail:
-      'Scan repos offline for vulnerable crypto (CBOM + SARIF), verify proofs in-browser, and exercise signed transfers & swaps on zekko-testnet-1.',
+      'Scan repos offline for vulnerable crypto (CBOM + SARIF), verify proofs in-browser, and exercise signed transfers & swaps on zekko-testnet-2.',
   },
 ] as const;
 
@@ -59,7 +59,7 @@ export function Hero(): React.ReactElement {
               <strong className="font-semibold text-ink-primary">
                 ML-DSA-65 hybrid signatures
               </strong>{' '}
-              (~8,702 verifications/sec/core), and a live WASM &amp; testnet
+              (~8,702 signature verifications/sec/core, not network TPS), and a live WASM &amp; testnet
               sandbox to migrate before quantum breaks assumptions.
             </p>
 
@@ -173,8 +173,25 @@ export function Hero(): React.ReactElement {
         <HeroInstallBox />
 
         <p className="mt-3 font-mono text-[11px] text-ink-secondary">
-          Measured on Apple M3 Pro (11 cores, rustc 1.100.1, Criterion signature verification only — not network TPS). ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party audit pending.
+          Measured on Apple M3 Pro (11 cores, rustc 1.100.1, Criterion signature verification only, not network TPS). ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module. Independent third-party audit pending.
         </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-ink-secondary">
+          <Link
+            href="/docs/what-zekko-is"
+            prefetch={false}
+            className="text-brand-primary underline decoration-brand-primary/40 underline-offset-4 hover:decoration-brand-primary"
+          >
+            What Zekko Is (and Is Not)
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link
+            href="/docs/if-zekko-disappears"
+            prefetch={false}
+            className="text-brand-primary underline decoration-brand-primary/40 underline-offset-4 hover:decoration-brand-primary"
+          >
+            If zekko.network Goes Away
+          </Link>
+        </div>
       </div>
     </section>
   );

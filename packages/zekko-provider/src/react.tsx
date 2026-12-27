@@ -139,13 +139,22 @@ export interface ZekkoContextValue {
   connectExtension: () => Promise<ZekkoAccount>;
   createWebWallet: (
     passphrase: string,
-    scheme?: TestnetHybridScheme
+    scheme?: TestnetHybridScheme,
+    label?: string
   ) => Promise<ZekkoAccount>;
   importWebWallet: (
     seedHex: string,
     passphrase: string,
-    scheme?: TestnetHybridScheme
+    scheme?: TestnetHybridScheme,
+    label?: string
   ) => Promise<ZekkoAccount>;
+  importMnemonicWallet: (
+    phrase: string,
+    passphrase: string,
+    scheme?: TestnetHybridScheme,
+    label?: string
+  ) => Promise<ZekkoAccount>;
+  revealMnemonic: (passphrase: string) => Promise<string>;
   unlockWebWallet: (passphrase: string) => Promise<ZekkoAccount>;
   lockWallet: () => void;
   disconnect: () => void;
@@ -602,12 +611,13 @@ export function ZekkoProvider({
   const createWebWallet = useCallback(
     async (
       passphrase: string,
-      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+      label?: string
     ): Promise<ZekkoAccount> => {
       setError(null);
       setIsLoading(true);
       try {
-        const created = await webVault.createWallet(passphrase, scheme);
+        const created = await webVault.createWallet(passphrase, scheme, label);
         setHasWebVault(true);
         setIsLocked(false);
         accountAddressRef.current = created.address;
@@ -617,7 +627,7 @@ export function ZekkoProvider({
         await refreshBalancesForAddress(created.address);
         return created;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to create web wallet';
+        const msg = err instanceof Error ? err.message : 'Failed to create wallet';
         setError(msg);
         throw err;
       } finally {
@@ -631,12 +641,13 @@ export function ZekkoProvider({
     async (
       seedHex: string,
       passphrase: string,
-      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME
+      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+      label?: string
     ): Promise<ZekkoAccount> => {
       setError(null);
       setIsLoading(true);
       try {
-        const imported = await webVault.importSeedHex(seedHex, passphrase, scheme);
+        const imported = await webVault.importSeedHex(seedHex, passphrase, scheme, label);
         setHasWebVault(true);
         setIsLocked(false);
         accountAddressRef.current = imported.address;
@@ -654,6 +665,44 @@ export function ZekkoProvider({
       }
     },
     [webVault, refreshBalancesForAddress, resetAccountChainState]
+  );
+
+  const importMnemonicWallet = useCallback(
+    async (
+      phrase: string,
+      passphrase: string,
+      scheme: TestnetHybridScheme = ZEKKO_DEFAULT_SCHEME,
+      label?: string
+    ): Promise<ZekkoAccount> => {
+      setError(null);
+      setIsLoading(true);
+      try {
+        const imported = await webVault.importMnemonic(phrase, passphrase, scheme, label);
+        setHasWebVault(true);
+        setIsLocked(false);
+        accountAddressRef.current = imported.address;
+        setAccount(imported);
+        setMode('web-vault');
+        resetAccountChainState();
+        await refreshBalancesForAddress(imported.address);
+        return imported;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Failed to restore from recovery phrase';
+        setError(msg);
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [webVault, refreshBalancesForAddress, resetAccountChainState]
+  );
+
+  const revealMnemonic = useCallback(
+    async (passphrase: string): Promise<string> => {
+      return webVault.revealMnemonic(passphrase);
+    },
+    [webVault]
   );
 
   const unlockWebWallet = useCallback(
@@ -973,6 +1022,8 @@ export function ZekkoProvider({
       connectExtension,
       createWebWallet,
       importWebWallet,
+      importMnemonicWallet,
+      revealMnemonic,
       unlockWebWallet,
       lockWallet,
       disconnect,
@@ -1013,6 +1064,8 @@ export function ZekkoProvider({
       connectExtension,
       createWebWallet,
       importWebWallet,
+      importMnemonicWallet,
+      revealMnemonic,
       unlockWebWallet,
       lockWallet,
       disconnect,

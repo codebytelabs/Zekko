@@ -17,7 +17,7 @@ export async function generateMetadata({
   const short = decoded.length > 16 ? `${decoded.slice(0, 10)}...${decoded.slice(-6)}` : decoded;
   const canonicalPath = `/explorer/address/${encodeURIComponent(decoded)}`;
   const title = `Address ${short} — Explorer`;
-  const description = `Balances, nonce, quantum exposure tier, and hybrid transaction history for ${decoded} on zekko-testnet-1.`;
+  const description = `Balances, nonce, quantum exposure tier, and hybrid transaction history for ${decoded} on zekko-testnet-2.`;
   return {
     title,
     description,

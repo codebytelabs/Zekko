@@ -11,7 +11,7 @@ import {
   type ValidatedProviderRequest,
 } from './providerBridge';
 
-export const ZEKKO_TESTNET_CHAIN_ID = 'zekko-testnet-1';
+export const ZEKKO_TESTNET_CHAIN_ID = 'zekko-testnet-2';
 export const APPROVAL_TIMEOUT_MS = 120_000;
 
 export type PendingApprovalRequest =

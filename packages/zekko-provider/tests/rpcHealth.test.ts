@@ -16,7 +16,7 @@ const RPC_B = 'https://rpc-b.zekko.network';
 
 function makeInfo(overrides: Partial<ChainInfo> = {}): ChainInfo {
   return {
-    chain_id: 'zekko-testnet-1',
+    chain_id: 'zekko-testnet-2',
     chain_name: 'Zekko PQ Public Testnet',
     height: 120,
     state_root: '11'.repeat(32),
@@ -53,7 +53,7 @@ function makeConfirmedTx(txId: string, blockHeight: number | null = 42): TxRecor
     envelope: {
       version: 1,
       scheme: 'hybrid-ed25519-mldsa65',
-      domain: 'zekko-testnet-1:faucet:v1',
+      domain: 'zekko-testnet-2:faucet:v1',
       payload: [1],
       classical_pk: [1],
       pq_pk: [2],
@@ -261,7 +261,7 @@ describe('RpcHealthMonitor (L03)', () => {
 
   it('flags chain ID mismatch as unavailable without misreporting live', async () => {
     const monitor = new RpcHealthMonitor(RPC_A, {
-      expectedChainId: 'zekko-testnet-1',
+      expectedChainId: 'zekko-testnet-2',
       probeInfo: vi.fn(async () => makeInfo({ chain_id: 'wrong-chain-99' })),
     });
 

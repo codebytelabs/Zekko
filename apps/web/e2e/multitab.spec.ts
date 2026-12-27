@@ -38,7 +38,7 @@ test.describe('Multi-Tab Live Balance Synchronization', () => {
     await pageB.goto('/wallet', { waitUntil: 'domcontentloaded' });
     await expect(pageB.locator('#wallet-unlock-passphrase')).toBeVisible({ timeout: 15_000 });
     await pageB.fill('#wallet-unlock-passphrase', passphrase);
-    await pageB.getByRole('button', { name: 'Unlock Web Vault' }).click();
+    await pageB.getByRole('button', { name: 'Unlock Wallet' }).click();
     await expect(pageB.locator('[data-testid="nav-balance-zko"]')).toContainText(/^0\b/, {
       timeout: 15_000,
     });

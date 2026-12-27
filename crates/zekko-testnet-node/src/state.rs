@@ -5,25 +5,32 @@
 //! [`HybridEnvelope`] bytes), per-address multi-asset balances and nonces, and
 //! initial AMM liquidity pool reserves inside a single `redb` database file.
 
+use crate::amm::verify_and_parse_swap_intent;
+use crate::genesis::{
+    block_domain_for_chain, faucet_domain_for_chain, load_or_create_sealer_key,
+    swap_domain_for_chain, tx_domain_for_chain, GenesisConfig, GenesisResponse, GenesisSealer,
+    TESTNET_1_CHAIN_ID,
+};
 use crate::tx::{
     build_tx_record, compute_tx_id, normalize_asset_symbol, normalize_pool_id, normalize_tx_record,
-    verify_and_parse_transfer_tx, verify_post_quantum_envelope, AssetId, SwapSummary, TxRecord,
-    TxValidationError, CHAIN_ID, CHAIN_NAME, FAUCET_DOMAIN, USDC_UNITS_PER_TOKEN,
-    WBTC_UNITS_PER_TOKEN,
+    verify_and_parse_transfer_tx_for_chain, verify_post_quantum_envelope, AssetId, SwapSummary,
+    TxRecord, TxValidationError, USDC_UNITS_PER_TOKEN, WBTC_UNITS_PER_TOKEN,
 };
 use parking_lot::Mutex;
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::sync::broadcast;
+use zekko_crypto::agility::verify_envelope;
+use zekko_crypto::signer::{AuditedSigner, HybridSigner, InMemoryHybridSigner};
 use zekko_types::{
-    Address, GENESIS_REWARD_ZEK, HALVING_INTERVAL, MAX_HALVINGS, MAX_SUPPLY_ZEK, ZEK_PER_ZKO,
+    Address, Hash, HybridEnvelope, GENESIS_REWARD_ZEK, HALVING_INTERVAL, MAX_HALVINGS,
+    MAX_SUPPLY_ZEK, ZEK_PER_ZKO,
 };
-use zekko_types::{Hash, HybridEnvelope};
 
 // ---------------------------------------------------------------------------
 // redb table definitions
@@ -38,6 +45,9 @@ const POOLS_TABLE: TableDefinition<'static, &str, &[u8]> = TableDefinition::new(
 
 const META_KEY: &str = "chain_meta";
 const MIGRATION_FAUCET_1M_KEY: &str = "migration_faucet_1m_v1";
+const GENESIS_JSON_KEY: &str = "genesis_json_v1";
+const GENESIS_HASH_KEY: &str = "genesis_hash_v1";
+const PINNED_SEALER_KEY: &str = "pinned_sealer_v1";
 
 /// Genesis Faucet Treasury allocation: `10,000,000,000 ZKO` (`10,000` drips).
 pub const GENESIS_FAUCET_ZKO: u128 = 10_000_000_000 * ZEK_PER_ZKO;
@@ -274,7 +284,7 @@ pub struct BlockSummary {
     pub hash: String,
     /// 64-char hex BLAKE3 hash of the parent block.
     pub prev_hash: String,
-    /// 64-char hex BLAKE3 state root after executing this block.
+    /// 64-char hex BLAKE3 state commitment after executing this block.
     pub state_root: String,
     /// UNIX timestamp (seconds) when sealed.
     pub timestamp_unix: u64,
@@ -284,6 +294,31 @@ pub struct BlockSummary {
     pub pq_tx_count: usize,
     /// Block reward minted in `zek` (decimal string).
     pub block_reward_zek: String,
+    /// Hex-encoded canonical tagged sealer public key (`scheme_id || classical_pk || pq_pk`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealer_pubkey: Option<String>,
+    /// Post-quantum hybrid signature envelope over `{chain_id}:block:v1` + block header hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealer_sig: Option<HybridEnvelope>,
+}
+
+/// Legacy pre-S1 `BlockSummary` without sealer signature fields (used for bincode fallback reads).
+#[derive(Clone, Debug, Deserialize)]
+struct LegacyBlockSummary {
+    height: u64,
+    hash: String,
+    prev_hash: String,
+    state_root: String,
+    timestamp_unix: u64,
+    tx_count: usize,
+    pq_tx_count: usize,
+    block_reward_zek: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct LegacyStoredBlock {
+    summary: LegacyBlockSummary,
+    tx_ids: Vec<String>,
 }
 
 /// Stored block record mapping block summary to ordered transaction IDs.
@@ -303,13 +338,35 @@ pub struct BlockDetail {
     pub txs: Vec<TxRecord>,
 }
 
+/// Response returned by `GET /v1/sync/blocks`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SyncBlocksResponse {
+    /// Full blocks in ascending height order.
+    pub blocks: Vec<BlockDetail>,
+    /// Current chain tip height on the responding node.
+    pub tip_height: u64,
+}
+
+fn default_role_leader() -> String {
+    "leader".to_owned()
+}
+
 /// Network-wide chain summary returned by `GET /v1/info` and `zekko_chainInfo`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChainInfo {
-    /// Canonical chain identifier (`"zekko-testnet-1"`).
+    /// Canonical chain identifier (e.g. `"zekko-testnet-2"`).
     pub chain_id: String,
     /// Human-readable chain name.
     pub chain_name: String,
+    /// Hex-encoded BLAKE3 hash of the canonical genesis JSON.
+    #[serde(default)]
+    pub genesis_hash: String,
+    /// Node role (`"leader"` or `"follower"`).
+    #[serde(default = "default_role_leader")]
+    pub role: String,
+    /// Leader RPC URL when running in follower mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_url: Option<String>,
     /// Current tip height.
     pub height: u64,
     /// Current hex state root.
@@ -390,6 +447,7 @@ pub struct TxsPage {
 /// Live WebSocket event pushed over `GET /ws`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", content = "data")]
+#[allow(clippy::large_enum_variant)]
 pub enum WsEvent {
     /// Newly sealed block event.
     #[serde(rename = "block")]
@@ -502,6 +560,14 @@ pub enum NodeError {
     #[error("swap execution failed: {0}")]
     SwapFailed(String),
 
+    /// Block or snapshot verification failed during follower sync or import.
+    #[error("block verification failed: {0}")]
+    VerificationFailed(String),
+
+    /// Write rejected because this node is running in read-only follower mode.
+    #[error("node is a read-only follower; submit writes to the leader at {0}")]
+    ReadOnlyFollower(String),
+
     /// Underlying `redb` database or serialization error.
     #[error("storage error: {0}")]
     Storage(String),
@@ -518,37 +584,214 @@ struct NodeInner {
     last_seal_instant: Instant,
 }
 
-/// Thread-safe, `redb`-persistent testnet node state shared by RPC handlers and the block sealer.
+/// Thread-safe, `redb`-persistent testnet node state shared by RPC handlers, the block sealer,
+/// and the verifying follower sync loop.
 #[derive(Clone)]
 pub struct NodeState {
     inner: Arc<Mutex<NodeInner>>,
     events_tx: broadcast::Sender<WsEvent>,
     started_at: Instant,
+    genesis: Arc<GenesisConfig>,
+    genesis_hash: Arc<String>,
+    sealer_signer: Option<Arc<AuditedSigner<InMemoryHybridSigner>>>,
+    sealer_descriptor: Option<Arc<GenesisSealer>>,
+    follow_url: Option<Arc<String>>,
 }
 
 impl std::fmt::Debug for NodeState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeState")
+            .field("chain_id", &self.genesis.chain_id)
+            .field("genesis_hash", &self.genesis_hash)
+            .field("is_follower", &self.follow_url.is_some())
             .field("uptime_secs", &self.started_at.elapsed().as_secs())
             .finish_non_exhaustive()
     }
 }
 
 impl NodeState {
-    /// Open or create a persistent `redb` database at `db_path` and ensure genesis exists.
+    /// Open or create a persistent `redb` database at `db_path` using the default
+    /// `zekko-testnet-2` genesis configuration and persistent `<data_dir>/sealer.key`.
+    ///
+    /// Never runs legacy `zekko-testnet-1` migrations.
     pub fn open(db_path: impl AsRef<Path>) -> Result<Self, NodeError> {
+        Self::open_inner(db_path, GenesisConfig::testnet_2(None), None, false)
+    }
+
+    /// Open or create a persistent `redb` database using the legacy `zekko-testnet-1`
+    /// genesis configuration and migration path (migration tests only).
+    #[cfg(test)]
+    pub(crate) fn open_legacy_testnet_1(db_path: impl AsRef<Path>) -> Result<Self, NodeError> {
+        Self::open_inner(db_path, GenesisConfig::testnet_1(), None, true)
+    }
+
+    /// Open an existing `redb` database strictly for read-only snapshot export.
+    ///
+    /// Never creates missing directories or database files, never creates or checks a
+    /// local `sealer.key`, never executes write transactions or migrations, and fails
+    /// closed if an explicit `genesis_override` does not match the database genesis.
+    pub fn open_for_export(
+        db_path: impl AsRef<Path>,
+        genesis_override: Option<GenesisConfig>,
+    ) -> Result<Self, NodeError> {
         let path = db_path.as_ref();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| NodeError::Storage(format!("create data dir: {e}")))?;
+        let db = Database::open(path).map_err(|e| {
+            NodeError::Storage(format!("open redb read-only {}: {e}", path.display()))
+        })?;
+
+        let (resolved_genesis, resolved_hash) = {
+            let read_txn = db
+                .begin_read()
+                .map_err(|e| NodeError::Storage(format!("begin read: {e}")))?;
+            let meta_tbl = read_txn
+                .open_table(META_TABLE)
+                .map_err(|e| NodeError::Storage(format!("open meta table: {e}")))?;
+            let stored_genesis_json = meta_tbl
+                .get(GENESIS_JSON_KEY)
+                .map_err(|e| NodeError::Storage(format!("read genesis json: {e}")))?
+                .map(|v| v.value().to_vec());
+            let stored_genesis_hash = meta_tbl
+                .get(GENESIS_HASH_KEY)
+                .map_err(|e| NodeError::Storage(format!("read genesis hash: {e}")))?
+                .map(|v| {
+                    std::str::from_utf8(v.value())
+                        .map(str::to_owned)
+                        .map_err(|e| NodeError::Storage(format!("decode genesis hash: {e}")))
+                })
+                .transpose()?;
+
+            let (cfg, computed_hash) = if let Some(raw_json) = stored_genesis_json {
+                let parsed: GenesisConfig = serde_json::from_slice(&raw_json)
+                    .map_err(|e| NodeError::Storage(format!("decode stored genesis json: {e}")))?;
+                let canonical = parsed.canonicalize();
+                let hash = canonical.genesis_hash()?;
+                if let Some(ref stored_hash) = stored_genesis_hash {
+                    if stored_hash != &hash {
+                        return Err(NodeError::VerificationFailed(format!(
+                            "database genesis_hash `{stored_hash}` does not match stored genesis JSON `{hash}`"
+                        )));
+                    }
+                }
+                (canonical, hash)
+            } else {
+                let fallback = genesis_override
+                    .clone()
+                    .unwrap_or_else(GenesisConfig::testnet_1)
+                    .canonicalize();
+                let hash = fallback.genesis_hash()?;
+                if let Some(ref stored_hash) = stored_genesis_hash {
+                    if stored_hash != &hash {
+                        return Err(NodeError::VerificationFailed(format!(
+                            "database genesis_hash `{stored_hash}` does not match genesis `{hash}`"
+                        )));
+                    }
+                }
+                (fallback, hash)
+            };
+
+            if let Some(ov) = genesis_override {
+                let ov_canonical = ov.canonicalize();
+                let ov_hash = ov_canonical.genesis_hash()?;
+                if ov_hash != computed_hash {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "configured genesis_hash `{ov_hash}` does not match database `{computed_hash}`"
+                    )));
+                }
             }
+
+            (cfg, computed_hash)
+        };
+
+        let (events_tx, _) = broadcast::channel(16);
+        Ok(Self {
+            inner: Arc::new(Mutex::new(NodeInner {
+                db,
+                mempool: Vec::new(),
+                mempool_ids: HashSet::new(),
+                last_seal_instant: Instant::now(),
+            })),
+            events_tx,
+            started_at: Instant::now(),
+            genesis: Arc::new(resolved_genesis),
+            genesis_hash: Arc::new(resolved_hash),
+            sealer_signer: None,
+            sealer_descriptor: None,
+            follow_url: Some(Arc::new("export://read-only".to_owned())),
+        })
+    }
+
+    /// Open or create a persistent `redb` database initialized with an explicit
+    /// [`GenesisConfig`] and persistent `<data_dir>/sealer.key` (leader mode).
+    ///
+    /// Refuses to open an existing database created with a different `genesis_hash`.
+    /// Never runs legacy `zekko-testnet-1` migrations.
+    pub fn open_with_genesis(
+        db_path: impl AsRef<Path>,
+        genesis: GenesisConfig,
+    ) -> Result<Self, NodeError> {
+        Self::open_inner(db_path, genesis, None, false)
+    }
+
+    /// Open or create a persistent `redb` database in read-only verifying follower mode.
+    ///
+    /// Followers never generate or require a local `sealer.key`, reject all write
+    /// submissions with [`NodeError::ReadOnlyFollower`], and verify every block against
+    /// `genesis` before committing.
+    pub fn open_follower(
+        db_path: impl AsRef<Path>,
+        genesis: GenesisConfig,
+        follow_url: impl Into<String>,
+    ) -> Result<Self, NodeError> {
+        let url = follow_url.into().trim_end_matches('/').to_owned();
+        Self::open_inner(db_path, genesis, Some(url), false)
+    }
+
+    fn open_inner(
+        db_path: impl AsRef<Path>,
+        genesis: GenesisConfig,
+        follow_url: Option<String>,
+        allow_legacy_migrations: bool,
+    ) -> Result<Self, NodeError> {
+        let canonical_genesis = genesis.canonicalize();
+        let genesis_hash = canonical_genesis.genesis_hash()?;
+
+        let path = db_path.as_ref();
+        let data_dir = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        if !data_dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(data_dir)
+                .map_err(|e| NodeError::Storage(format!("create data dir: {e}")))?;
         }
+
+        let (sealer_signer, sealer_descriptor) = if follow_url.is_none() {
+            let (kp, desc) = load_or_create_sealer_key(data_dir)?;
+            if let Some(ref pinned) = canonical_genesis.sealer_pubkey {
+                if pinned != &desc {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "local sealer.key ({}) does not match genesis sealer_pubkey ({})",
+                        desc.key_id_hex, pinned.key_id_hex
+                    )));
+                }
+            }
+            let signer = Arc::new(AuditedSigner::new(InMemoryHybridSigner::from_keypair(kp)));
+            (Some(signer), Some(Arc::new(desc)))
+        } else {
+            (None, None)
+        };
 
         let db = Database::create(path)
             .map_err(|e| NodeError::Storage(format!("open redb {}: {e}", path.display())))?;
 
-        Self::init_tables_and_genesis(&db)?;
+        Self::init_tables_and_genesis(
+            &db,
+            &canonical_genesis,
+            &genesis_hash,
+            sealer_signer.as_deref(),
+            sealer_descriptor.as_deref(),
+            allow_legacy_migrations,
+        )?;
 
         let (events_tx, _) = broadcast::channel(512);
         Ok(Self {
@@ -560,10 +803,22 @@ impl NodeState {
             })),
             events_tx,
             started_at: Instant::now(),
+            genesis: Arc::new(canonical_genesis),
+            genesis_hash: Arc::new(genesis_hash),
+            sealer_signer,
+            sealer_descriptor,
+            follow_url: follow_url.map(Arc::new),
         })
     }
 
-    fn init_tables_and_genesis(db: &Database) -> Result<(), NodeError> {
+    fn init_tables_and_genesis(
+        db: &Database,
+        genesis: &GenesisConfig,
+        genesis_hash: &str,
+        sealer_signer: Option<&AuditedSigner<InMemoryHybridSigner>>,
+        sealer_descriptor: Option<&GenesisSealer>,
+        allow_legacy_migrations: bool,
+    ) -> Result<(), NodeError> {
         let write_txn = db
             .begin_write()
             .map_err(|e| NodeError::Storage(format!("begin write: {e}")))?;
@@ -596,63 +851,80 @@ impl NodeState {
         };
 
         if needs_genesis {
-            let ts_unix = now_unix();
+            let ts_unix = genesis.genesis_timestamp_unix;
             let ts_ms = now_ms();
 
-            let faucet_addr = faucet_treasury_address().to_bech32m();
-            let protocol_addr = protocol_treasury_address().to_bech32m();
-
-            let faucet_account = AccountState {
-                nonce: 0,
-                zko: GENESIS_FAUCET_ZKO.to_string(),
-                usdc: GENESIS_FAUCET_USDC.to_string(),
-                wbtc: GENESIS_FAUCET_WBTC.to_string(),
-                tx_ids: Vec::new(),
-            };
-
-            let protocol_account = AccountState {
-                nonce: 0,
-                zko: GENESIS_REWARD_ZEK.to_string(),
-                usdc: "0".to_owned(),
-                wbtc: "0".to_owned(),
-                tx_ids: Vec::new(),
-            };
-
-            let genesis_total_issued = GENESIS_FAUCET_ZKO
-                .saturating_add(GENESIS_POOL_USDC_ZKO)
-                .saturating_add(GENESIS_POOL_WBTC_ZKO)
-                .saturating_add(GENESIS_REWARD_ZEK)
-                .min(MAX_SUPPLY_ZEK);
-
-            let pool_usdc = AmmPoolState {
-                pool_id: "ZKO-USDC".to_owned(),
-                token_a: "ZKO".to_owned(),
-                token_b: "USDC".to_owned(),
-                reserve_a: GENESIS_POOL_USDC_ZKO.to_string(),
-                reserve_b: GENESIS_POOL_USDC_USDC.to_string(),
-                fee_bps: AMM_FEE_BPS,
-                volume_a: "0".to_owned(),
-                swap_count: 0,
-            };
-
-            let pool_wbtc = AmmPoolState {
-                pool_id: "ZKO-WBTC".to_owned(),
-                token_a: "ZKO".to_owned(),
-                token_b: "WBTC".to_owned(),
-                reserve_a: GENESIS_POOL_WBTC_ZKO.to_string(),
-                reserve_b: GENESIS_POOL_WBTC_WBTC.to_string(),
-                fee_bps: AMM_FEE_BPS,
-                volume_a: "0".to_owned(),
-                swap_count: 0,
-            };
-
-            let state_root = compute_state_root(
-                &Hash::ZERO.to_hex(),
-                0,
-                &Hash::ZERO.to_hex(),
-                GENESIS_REWARD_ZEK,
+            let mut accounts: BTreeMap<String, AccountState> = BTreeMap::new();
+            let (f_zko, f_usdc, f_wbtc) = genesis.faucet_treasury.parse_balances()?;
+            accounts.insert(
+                genesis.faucet_treasury.address.clone(),
+                AccountState {
+                    nonce: 0,
+                    zko: f_zko.to_string(),
+                    usdc: f_usdc.to_string(),
+                    wbtc: f_wbtc.to_string(),
+                    tx_ids: Vec::new(),
+                },
             );
-            let block_hash = compute_block_hash(0, &Hash::ZERO.to_hex(), &state_root, ts_unix, 0);
+            let (p_zko, p_usdc, p_wbtc) = genesis.protocol_treasury.parse_balances()?;
+            accounts.insert(
+                genesis.protocol_treasury.address.clone(),
+                AccountState {
+                    nonce: 0,
+                    zko: p_zko.to_string(),
+                    usdc: p_usdc.to_string(),
+                    wbtc: p_wbtc.to_string(),
+                    tx_ids: Vec::new(),
+                },
+            );
+            for alloc in &genesis.extra_allocations {
+                let (zko, usdc, wbtc) = alloc.parse_balances()?;
+                accounts.insert(
+                    alloc.address.clone(),
+                    AccountState {
+                        nonce: 0,
+                        zko: zko.to_string(),
+                        usdc: usdc.to_string(),
+                        wbtc: wbtc.to_string(),
+                        tx_ids: Vec::new(),
+                    },
+                );
+            }
+
+            let mut pools: BTreeMap<String, AmmPoolState> = BTreeMap::new();
+            for gp in &genesis.pools {
+                pools.insert(
+                    gp.pool_id.clone(),
+                    AmmPoolState {
+                        pool_id: gp.pool_id.clone(),
+                        token_a: AssetId::parse(&gp.token_a)?.symbol().to_owned(),
+                        token_b: AssetId::parse(&gp.token_b)?.symbol().to_owned(),
+                        reserve_a: gp.reserve_a.trim().to_owned(),
+                        reserve_b: gp.reserve_b.trim().to_owned(),
+                        fee_bps: gp.fee_bps,
+                        volume_a: "0".to_owned(),
+                        swap_count: 0,
+                    },
+                );
+            }
+
+            let genesis_total_issued = genesis.total_initial_issued_zek()?.min(MAX_SUPPLY_ZEK);
+            let state_root =
+                compute_state_commitment(&accounts, &pools, genesis_total_issued, 0, 0);
+            let txs_root = compute_txs_root(&[]);
+            let block_hash =
+                compute_block_hash(0, &Hash::ZERO.to_hex(), &state_root, &txs_root, ts_unix, 0);
+
+            let (sealer_pubkey, sealer_sig) =
+                if let (Some(signer), Some(desc)) = (sealer_signer, sealer_descriptor) {
+                    let domain = block_domain_for_chain(&genesis.chain_id);
+                    let sig = signer
+                        .sign_envelope(&domain, block_hash.as_bytes())
+                        .map_err(|e| NodeError::Storage(format!("sign genesis block: {e}")))?;
+                    (Some(desc.to_pubkey_hex()?), Some(sig))
+                } else {
+                    (None, None)
+                };
 
             let genesis_summary = BlockSummary {
                 height: 0,
@@ -662,7 +934,9 @@ impl NodeState {
                 timestamp_unix: ts_unix,
                 tx_count: 0,
                 pq_tx_count: 0,
-                block_reward_zek: GENESIS_REWARD_ZEK.to_string(),
+                block_reward_zek: p_zko.to_string(),
+                sealer_pubkey,
+                sealer_sig,
             };
 
             let stored_genesis = StoredBlock {
@@ -682,6 +956,8 @@ impl NodeState {
                 interval_samples: 0,
             };
 
+            let genesis_json = genesis.canonical_json_bytes()?;
+
             {
                 let mut meta_tbl = write_txn
                     .open_table(META_TABLE)
@@ -698,22 +974,163 @@ impl NodeState {
 
                 put_bincode(&mut meta_tbl, META_KEY, &meta)?;
                 meta_tbl
-                    .insert(MIGRATION_FAUCET_1M_KEY, b"1".as_slice())
-                    .map_err(|e| NodeError::Storage(format!("write migration marker: {e}")))?;
+                    .insert(GENESIS_JSON_KEY, genesis_json.as_slice())
+                    .map_err(|e| NodeError::Storage(format!("write genesis json: {e}")))?;
+                meta_tbl
+                    .insert(GENESIS_HASH_KEY, genesis_hash.as_bytes())
+                    .map_err(|e| NodeError::Storage(format!("write genesis hash: {e}")))?;
+                if let Some(pinned) = genesis.sealer_pubkey.as_ref().or(sealer_descriptor) {
+                    put_bincode(&mut meta_tbl, PINNED_SEALER_KEY, pinned)?;
+                }
+                if allow_legacy_migrations {
+                    meta_tbl
+                        .insert(MIGRATION_FAUCET_1M_KEY, b"1".as_slice())
+                        .map_err(|e| NodeError::Storage(format!("write migration marker: {e}")))?;
+                }
                 put_bincode(&mut blocks_tbl, 0u64, &stored_genesis)?;
-                put_bincode(&mut accounts_tbl, faucet_addr.as_str(), &faucet_account)?;
-                put_bincode(&mut accounts_tbl, protocol_addr.as_str(), &protocol_account)?;
-                put_bincode(&mut pools_tbl, pool_usdc.pool_id.as_str(), &pool_usdc)?;
-                put_bincode(&mut pools_tbl, pool_wbtc.pool_id.as_str(), &pool_wbtc)?;
+                for (addr, acct) in &accounts {
+                    put_bincode(&mut accounts_tbl, addr.as_str(), acct)?;
+                }
+                for (pool_id, pool) in &pools {
+                    put_bincode(&mut pools_tbl, pool_id.as_str(), pool)?;
+                }
             }
         } else {
-            migrate_legacy_pools(&write_txn)?;
-            migrate_faucet_1m_v1(&write_txn)?;
+            // Validate stored genesis identity if present.
+            {
+                let meta_tbl = write_txn
+                    .open_table(META_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open meta check: {e}")))?;
+                if let Some(stored_hash_raw) = meta_tbl
+                    .get(GENESIS_HASH_KEY)
+                    .map_err(|e| NodeError::Storage(format!("read genesis hash: {e}")))?
+                {
+                    let stored_hash = std::str::from_utf8(stored_hash_raw.value())
+                        .map_err(|e| NodeError::Storage(format!("decode genesis hash: {e}")))?;
+                    if stored_hash != genesis_hash {
+                        return Err(NodeError::VerificationFailed(format!(
+                            "database genesis_hash `{stored_hash}` does not match configured `{genesis_hash}`"
+                        )));
+                    }
+                }
+                if let Some(desc) = sealer_descriptor {
+                    if let Some(pinned_raw) = meta_tbl
+                        .get(PINNED_SEALER_KEY)
+                        .map_err(|e| NodeError::Storage(format!("read pinned sealer: {e}")))?
+                    {
+                        let pinned: GenesisSealer = decode_bincode(pinned_raw.value())?;
+                        if &pinned != desc {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "local sealer.key ({}) does not match database pinned sealer ({})",
+                                desc.key_id_hex, pinned.key_id_hex
+                            )));
+                        }
+                    }
+                }
+            }
+
+            if allow_legacy_migrations && genesis.chain_id == TESTNET_1_CHAIN_ID {
+                migrate_legacy_pools(&write_txn)?;
+                migrate_faucet_1m_v1(&write_txn)?;
+            }
         }
 
         write_txn
             .commit()
             .map_err(|e| NodeError::Storage(format!("commit genesis: {e}")))?;
+        Ok(())
+    }
+
+    /// Active chain identifier (e.g. `"zekko-testnet-2"`).
+    #[must_use]
+    pub fn chain_id(&self) -> &str {
+        &self.genesis.chain_id
+    }
+
+    /// Human-readable chain name.
+    #[must_use]
+    pub fn chain_name(&self) -> &str {
+        &self.genesis.chain_name
+    }
+
+    /// Canonical genesis hash (lowercase hex BLAKE3 digest of canonical genesis JSON).
+    #[must_use]
+    pub fn genesis_hash(&self) -> &str {
+        &self.genesis_hash
+    }
+
+    /// Canonical [`GenesisConfig`] for this node.
+    #[must_use]
+    pub fn genesis_config(&self) -> &GenesisConfig {
+        &self.genesis
+    }
+
+    /// Returns `true` if block `0` has a recorded `sealer_sig` and `sealer_pubkey`.
+    pub fn has_signed_genesis(&self) -> Result<bool, NodeError> {
+        let block0 = self.block_by_height(0)?;
+        Ok(block0.summary.sealer_sig.is_some() && block0.summary.sealer_pubkey.is_some())
+    }
+
+    /// Return the [`GenesisResponse`] served by `GET /v1/genesis`.
+    pub fn genesis(&self) -> Result<GenesisResponse, NodeError> {
+        Ok(GenesisResponse {
+            genesis: (*self.genesis).clone(),
+            genesis_hash: (*self.genesis_hash).clone(),
+        })
+    }
+
+    /// Derived transfer envelope domain tag (`"{chain_id}:tx:v1"`).
+    #[must_use]
+    pub fn tx_domain(&self) -> String {
+        tx_domain_for_chain(&self.genesis.chain_id)
+    }
+
+    /// Derived AMM swap envelope domain tag (`"{chain_id}:swap:v1"`).
+    #[must_use]
+    pub fn swap_domain(&self) -> String {
+        swap_domain_for_chain(&self.genesis.chain_id)
+    }
+
+    /// Derived faucet attestation envelope domain tag (`"{chain_id}:faucet:v1"`).
+    #[must_use]
+    pub fn faucet_domain(&self) -> String {
+        faucet_domain_for_chain(&self.genesis.chain_id)
+    }
+
+    /// Derived block sealing envelope domain tag (`"{chain_id}:block:v1"`).
+    #[must_use]
+    pub fn block_domain(&self) -> String {
+        block_domain_for_chain(&self.genesis.chain_id)
+    }
+
+    /// Returns `true` when running in read-only verifying follower mode.
+    #[must_use]
+    pub fn is_follower(&self) -> bool {
+        self.follow_url.is_some()
+    }
+
+    /// Leader RPC URL when running in follower mode (`None` on leader nodes).
+    #[must_use]
+    pub fn follow_url(&self) -> Option<&str> {
+        self.follow_url.as_deref().map(String::as_str)
+    }
+
+    /// Shared persistent sealer signer (also used for faucet attestations on leader nodes).
+    #[must_use]
+    pub fn sealer_signer(&self) -> Option<Arc<AuditedSigner<InMemoryHybridSigner>>> {
+        self.sealer_signer.clone()
+    }
+
+    /// Public descriptor of the persistent sealer key (`None` on followers).
+    #[must_use]
+    pub fn sealer_descriptor(&self) -> Option<&GenesisSealer> {
+        self.sealer_descriptor.as_deref()
+    }
+
+    fn ensure_writable(&self) -> Result<(), NodeError> {
+        if let Some(ref url) = self.follow_url {
+            return Err(NodeError::ReadOnlyFollower((**url).clone()));
+        }
         Ok(())
     }
 
@@ -742,12 +1159,19 @@ impl NodeState {
             .begin_read()
             .map_err(|e| NodeError::Storage(format!("begin read: {e}")))?;
         let meta = read_meta(&read_txn)?;
-        let faucet_addr = faucet_treasury_address().to_bech32m();
-        let faucet_acct = read_account_or_default(&read_txn, &faucet_addr)?;
+        let faucet_addr = self.genesis.faucet_treasury.address.as_str();
+        let faucet_acct = read_account_or_default(&read_txn, faucet_addr)?;
 
         Ok(ChainInfo {
-            chain_id: CHAIN_ID.to_owned(),
-            chain_name: CHAIN_NAME.to_owned(),
+            chain_id: self.genesis.chain_id.clone(),
+            chain_name: self.genesis.chain_name.clone(),
+            genesis_hash: (*self.genesis_hash).clone(),
+            role: if self.follow_url.is_some() {
+                "follower".to_owned()
+            } else {
+                "leader".to_owned()
+            },
+            follow_url: self.follow_url.as_deref().cloned(),
             height: meta.height,
             state_root: meta.state_root,
             total_issued_zek: meta.total_issued_zek,
@@ -786,7 +1210,7 @@ impl NodeState {
                 .get(h)
                 .map_err(|e| NodeError::Storage(format!("read block {h}: {e}")))?
             {
-                let stored: StoredBlock = decode_bincode(raw.value())?;
+                let stored: StoredBlock = decode_stored_block(raw.value())?;
                 blocks.push(stored.summary);
             }
             if h == 0 {
@@ -822,7 +1246,7 @@ impl NodeState {
             .get(height)
             .map_err(|e| NodeError::Storage(format!("read block {height}: {e}")))?
             .ok_or_else(|| NodeError::NotFound(format!("block {height}")))?;
-        let stored: StoredBlock = decode_bincode(raw.value())?;
+        let stored: StoredBlock = decode_stored_block(raw.value())?;
 
         let mut txs = Vec::with_capacity(stored.tx_ids.len());
         for tx_id in &stored.tx_ids {
@@ -837,6 +1261,66 @@ impl NodeState {
         Ok(BlockDetail {
             summary: stored.summary,
             txs,
+        })
+    }
+
+    /// Return full [`BlockDetail`] entries in ascending height order starting at `from`
+    /// (up to `limit`, clamped to `1..=100`). Used by follower sync and snapshot export.
+    pub fn sync_blocks(&self, from: u64, limit: usize) -> Result<SyncBlocksResponse, NodeError> {
+        let clamped_limit = limit.clamp(1, 100);
+        let guard = self.inner.lock();
+        let read_txn = guard
+            .db
+            .begin_read()
+            .map_err(|e| NodeError::Storage(format!("begin read: {e}")))?;
+        let meta = read_meta(&read_txn)?;
+        if from > meta.height {
+            return Ok(SyncBlocksResponse {
+                blocks: Vec::new(),
+                tip_height: meta.height,
+            });
+        }
+        let blocks_tbl = read_txn
+            .open_table(BLOCKS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open blocks read: {e}")))?;
+        let txs_tbl = read_txn
+            .open_table(TXS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open txs read: {e}")))?;
+
+        let mut blocks = Vec::with_capacity(clamped_limit);
+        let mut h = from;
+        for _ in 0..clamped_limit {
+            if h > meta.height {
+                break;
+            }
+            if let Some(raw) = blocks_tbl
+                .get(h)
+                .map_err(|e| NodeError::Storage(format!("read block {h}: {e}")))?
+            {
+                let stored = decode_stored_block(raw.value())?;
+                let mut txs = Vec::with_capacity(stored.tx_ids.len());
+                for tx_id in &stored.tx_ids {
+                    if let Some(tx_raw) = txs_tbl
+                        .get(tx_id.as_str())
+                        .map_err(|e| NodeError::Storage(format!("read tx {tx_id}: {e}")))?
+                    {
+                        txs.push(normalize_tx_record(decode_bincode(tx_raw.value())?));
+                    }
+                }
+                blocks.push(BlockDetail {
+                    summary: stored.summary,
+                    txs,
+                });
+            }
+            match h.checked_add(1) {
+                Some(next) => h = next,
+                None => break,
+            }
+        }
+
+        Ok(SyncBlocksResponse {
+            blocks,
+            tip_height: meta.height,
         })
     }
 
@@ -1003,8 +1487,14 @@ impl NodeState {
 
     /// Verify and admit a client-signed [`HybridEnvelope`] transfer transaction to the mempool.
     pub fn submit_hybrid_tx(&self, envelope: HybridEnvelope) -> Result<TxRecord, NodeError> {
+        self.ensure_writable()?;
         let ts = now_unix();
-        let verified = verify_and_parse_transfer_tx(&envelope, ts)?;
+        let verified = verify_and_parse_transfer_tx_for_chain(
+            &envelope,
+            ts,
+            &self.genesis.chain_id,
+            &self.tx_domain(),
+        )?;
 
         let record = {
             let mut guard = self.inner.lock();
@@ -1044,6 +1534,7 @@ impl NodeState {
                     &guard.mempool,
                     &verified.from_bech32,
                     verified.asset,
+                    &self.genesis.faucet_treasury.address,
                 );
 
                 if verified.asset == AssetId::Zko {
@@ -1115,8 +1606,6 @@ impl NodeState {
     }
 
     /// Enqueue a rate-limited faucet disbursement backed by a node `AuditedSigner` [`HybridEnvelope`].
-    ///
-    /// Hook consumed by `T03` (`faucet.rs`) and `node_e2e` tests.
     pub fn submit_faucet_drip(
         &self,
         to_addr: Address,
@@ -1124,10 +1613,12 @@ impl NodeState {
         usdc_amount: u128,
         attestation_envelope: HybridEnvelope,
     ) -> Result<TxRecord, NodeError> {
-        let _signer = verify_post_quantum_envelope(&attestation_envelope, FAUCET_DOMAIN)?;
+        self.ensure_writable()?;
+        let faucet_domain = self.faucet_domain();
+        let _signer = verify_post_quantum_envelope(&attestation_envelope, &faucet_domain)?;
         let ts = now_unix();
         let tx_id = compute_tx_id(&attestation_envelope);
-        let from_bech32 = faucet_treasury_address().to_bech32m();
+        let from_bech32 = self.genesis.faucet_treasury.address.clone();
         let to_bech32 = to_addr.to_bech32m();
 
         let record = {
@@ -1141,8 +1632,13 @@ impl NodeState {
                     .begin_read()
                     .map_err(|e| NodeError::Storage(format!("begin read: {e}")))?;
                 let treasury = read_account_or_default(&read_txn, &from_bech32)?;
-                let (avail_zko, avail_usdc) =
-                    available_balances(&treasury, &guard.mempool, &from_bech32, AssetId::Usdc);
+                let (avail_zko, avail_usdc) = available_balances(
+                    &treasury,
+                    &guard.mempool,
+                    &from_bech32,
+                    AssetId::Usdc,
+                    &self.genesis.faucet_treasury.address,
+                );
                 if avail_zko < zko_amount {
                     return Err(NodeError::InsufficientBalance {
                         address: from_bech32,
@@ -1208,6 +1704,7 @@ impl NodeState {
         fee_zek: u128,
         nonce: u64,
     ) -> Result<TxRecord, NodeError> {
+        self.ensure_writable()?;
         let ts = now_unix();
         let tx_id = compute_tx_id(&envelope);
         let trader_bech32 = trader.to_bech32m();
@@ -1233,8 +1730,13 @@ impl NodeState {
                     });
                 }
 
-                let (avail_zko, avail_in) =
-                    available_balances(&acct, &guard.mempool, &trader_bech32, token_in);
+                let (avail_zko, avail_in) = available_balances(
+                    &acct,
+                    &guard.mempool,
+                    &trader_bech32,
+                    token_in,
+                    &self.genesis.faucet_treasury.address,
+                );
                 if token_in == AssetId::Zko {
                     let needed = amount_in
                         .checked_add(fee_zek)
@@ -1314,6 +1816,17 @@ impl NodeState {
     /// Seal all pending mempool transactions into the next block, or seal a heartbeat block
     /// if `force_heartbeat` is `true`.
     pub fn seal_block(&self, force_heartbeat: bool) -> Result<Option<BlockDetail>, NodeError> {
+        self.ensure_writable()?;
+        let sealer_signer = self
+            .sealer_signer
+            .as_deref()
+            .ok_or_else(|| NodeError::Storage("missing sealer signer".to_owned()))?;
+        let sealer_desc = self
+            .sealer_descriptor
+            .as_deref()
+            .ok_or_else(|| NodeError::Storage("missing sealer descriptor".to_owned()))?;
+        let block_domain = self.block_domain();
+
         let (detail, confirmed_txs) = {
             let mut guard = self.inner.lock();
             if guard.mempool.is_empty() && !force_heartbeat {
@@ -1345,8 +1858,8 @@ impl NodeState {
 
             let mut accounts_cache: HashMap<String, AccountState> = HashMap::new();
             let mut pools_cache: HashMap<String, AmmPoolState> = HashMap::new();
-            let protocol_addr = protocol_treasury_address().to_bech32m();
-            let faucet_addr = faucet_treasury_address().to_bech32m();
+            let protocol_addr = self.genesis.protocol_treasury.address.clone();
+            let faucet_addr = self.genesis.faucet_treasury.address.clone();
 
             let mut confirmed: Vec<TxRecord> = Vec::with_capacity(pending.len());
 
@@ -1455,16 +1968,29 @@ impl NodeState {
             }
 
             let pq_tx_count = confirmed.iter().filter(|t| t.pq_verified).count();
+            let new_total_txs = meta.total_txs.saturating_add(confirmed.len() as u64);
+            let new_pq_txs = meta.pq_verified_txs.saturating_add(pq_tx_count as u64);
             let txs_root = compute_txs_root(&confirmed);
-            let new_state_root =
-                compute_state_root(&meta.state_root, new_height, &txs_root, block_reward);
+            let new_state_root = compute_state_commitment_from_txn(
+                &write_txn,
+                &accounts_cache,
+                &pools_cache,
+                new_total_issued,
+                new_total_txs,
+                new_pq_txs,
+            )?;
             let block_hash = compute_block_hash(
                 new_height,
                 &meta.tip_hash,
                 &new_state_root,
+                &txs_root,
                 ts_unix,
                 confirmed.len(),
             );
+            let sealer_sig = sealer_signer
+                .sign_envelope(&block_domain, block_hash.as_bytes())
+                .map_err(|e| NodeError::Storage(format!("sign block {new_height}: {e}")))?;
+            let sealer_pubkey = sealer_desc.to_pubkey_hex()?;
 
             let summary = BlockSummary {
                 height: new_height,
@@ -1475,6 +2001,8 @@ impl NodeState {
                 tx_count: confirmed.len(),
                 pq_tx_count,
                 block_reward_zek: block_reward.to_string(),
+                sealer_pubkey: Some(sealer_pubkey),
+                sealer_sig: Some(sealer_sig),
             };
 
             let tx_ids: Vec<String> = confirmed.iter().map(|t| t.tx_id.clone()).collect();
@@ -1565,6 +2093,655 @@ impl NodeState {
         let _ = self.events_tx.send(WsEvent::Block(detail.summary.clone()));
 
         Ok(Some(detail))
+    }
+
+    /// Verify and apply block `0` (genesis) from a leader or snapshot, pinning its sealer
+    /// public key if the genesis config did not pre-pin one.
+    pub fn apply_genesis_block(&self, block: &BlockDetail) -> Result<(), NodeError> {
+        if block.summary.height != 0 {
+            return Err(NodeError::VerificationFailed(format!(
+                "expected genesis block height 0, got {}",
+                block.summary.height
+            )));
+        }
+        if block.summary.prev_hash != Hash::ZERO.to_hex() {
+            return Err(NodeError::VerificationFailed(format!(
+                "genesis prev_hash must be zero, got {}",
+                block.summary.prev_hash
+            )));
+        }
+        if !block.txs.is_empty() || block.summary.tx_count != 0 || block.summary.pq_tx_count != 0 {
+            return Err(NodeError::VerificationFailed(
+                "genesis block must contain zero transactions".to_owned(),
+            ));
+        }
+
+        let block_domain = self.block_domain();
+        let (sealer_desc, _sig_env) = verify_block_sealer_sig(
+            &block.summary,
+            &block_domain,
+            self.genesis.sealer_pubkey.as_ref(),
+        )?;
+
+        let guard = self.inner.lock();
+        let write_txn = guard
+            .db
+            .begin_write()
+            .map_err(|e| NodeError::Storage(format!("begin genesis apply write: {e}")))?;
+
+        let meta = read_meta_write(&write_txn)?;
+        if meta.height != 0 {
+            return Err(NodeError::VerificationFailed(format!(
+                "cannot apply genesis block when local height is {}",
+                meta.height
+            )));
+        }
+
+        let empty_accounts: HashMap<String, AccountState> = HashMap::new();
+        let empty_pools: HashMap<String, AmmPoolState> = HashMap::new();
+        let total_issued: u128 = meta.total_issued_zek.parse().map_err(|_| {
+            NodeError::VerificationFailed("invalid genesis total_issued_zek".to_owned())
+        })?;
+        let computed_state_root = compute_state_commitment_from_txn(
+            &write_txn,
+            &empty_accounts,
+            &empty_pools,
+            total_issued,
+            0,
+            0,
+        )?;
+        if computed_state_root != block.summary.state_root {
+            return Err(NodeError::VerificationFailed(format!(
+                "genesis state_root mismatch: expected {computed_state_root}, got {}",
+                block.summary.state_root
+            )));
+        }
+        let txs_root = compute_txs_root(&[]);
+        let computed_hash = compute_block_hash(
+            0,
+            &Hash::ZERO.to_hex(),
+            &computed_state_root,
+            &txs_root,
+            block.summary.timestamp_unix,
+            0,
+        );
+        if computed_hash != block.summary.hash {
+            return Err(NodeError::VerificationFailed(format!(
+                "genesis block hash mismatch: expected {computed_hash}, got {}",
+                block.summary.hash
+            )));
+        }
+        if block.summary.timestamp_unix != self.genesis.genesis_timestamp_unix {
+            return Err(NodeError::VerificationFailed(format!(
+                "genesis timestamp mismatch: expected {}, got {}",
+                self.genesis.genesis_timestamp_unix, block.summary.timestamp_unix
+            )));
+        }
+
+        // Verify pinned sealer consistency if already recorded locally.
+        {
+            let mut meta_tbl = write_txn
+                .open_table(META_TABLE)
+                .map_err(|e| NodeError::Storage(format!("open meta write: {e}")))?;
+            let existing_sealer: Option<GenesisSealer> = match meta_tbl
+                .get(PINNED_SEALER_KEY)
+                .map_err(|e| NodeError::Storage(format!("read pinned sealer: {e}")))?
+            {
+                Some(raw) => Some(decode_bincode(raw.value())?),
+                None => None,
+            };
+            if let Some(existing) = existing_sealer {
+                if existing != sealer_desc {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "genesis block sealer ({}) conflicts with locally pinned sealer ({})",
+                        sealer_desc.key_id_hex, existing.key_id_hex
+                    )));
+                }
+            } else {
+                put_bincode(&mut meta_tbl, PINNED_SEALER_KEY, &sealer_desc)?;
+            }
+
+            let mut updated_meta = meta;
+            updated_meta.tip_hash = block.summary.hash.clone();
+            updated_meta.state_root = block.summary.state_root.clone();
+            put_bincode(&mut meta_tbl, META_KEY, &updated_meta)?;
+        }
+
+        {
+            let mut blocks_tbl = write_txn
+                .open_table(BLOCKS_TABLE)
+                .map_err(|e| NodeError::Storage(format!("open blocks write: {e}")))?;
+            let stored = StoredBlock {
+                summary: block.summary.clone(),
+                tx_ids: Vec::new(),
+            };
+            put_bincode(&mut blocks_tbl, 0u64, &stored)?;
+        }
+
+        write_txn
+            .commit()
+            .map_err(|e| NodeError::Storage(format!("commit genesis apply: {e}")))?;
+        Ok(())
+    }
+
+    /// Deterministically verify a full [`BlockDetail`] (sealer signature, `prev_hash` linkage,
+    /// every transaction's post-quantum [`HybridEnvelope`], full deterministic re-execution,
+    /// resulting BLAKE3 state commitment, and block hash) and atomically commit it.
+    ///
+    /// If ANY check fails, the `redb` write transaction is dropped without modifying state.
+    pub fn apply_verified_block(&self, block: &BlockDetail) -> Result<(), NodeError> {
+        let block_domain = self.block_domain();
+        let tx_domain = self.tx_domain();
+        let swap_domain = self.swap_domain();
+        let faucet_domain = self.faucet_domain();
+        let chain_id = self.genesis.chain_id.clone();
+        let protocol_addr = self.genesis.protocol_treasury.address.clone();
+        let faucet_addr = self.genesis.faucet_treasury.address.clone();
+
+        let (confirmed_txs, summary_to_emit) = {
+            let mut guard = self.inner.lock();
+            let write_txn = guard
+                .db
+                .begin_write()
+                .map_err(|e| NodeError::Storage(format!("begin verify write: {e}")))?;
+
+            let mut meta = read_meta_write(&write_txn)?;
+            let expected_height = meta.height.saturating_add(1);
+            if block.summary.height != expected_height {
+                return Err(NodeError::VerificationFailed(format!(
+                    "height mismatch: expected {expected_height}, got {}",
+                    block.summary.height
+                )));
+            }
+            if block.summary.prev_hash != meta.tip_hash {
+                return Err(NodeError::VerificationFailed(format!(
+                    "prev_hash mismatch at height {expected_height}: expected {}, got {}",
+                    meta.tip_hash, block.summary.prev_hash
+                )));
+            }
+
+            let pinned_sealer = {
+                if let Some(ref g_sealer) = self.genesis.sealer_pubkey {
+                    Some(g_sealer.clone())
+                } else {
+                    let meta_tbl = write_txn
+                        .open_table(META_TABLE)
+                        .map_err(|e| NodeError::Storage(format!("open meta read: {e}")))?;
+                    let found = match meta_tbl
+                        .get(PINNED_SEALER_KEY)
+                        .map_err(|e| NodeError::Storage(format!("read pinned sealer: {e}")))?
+                    {
+                        Some(raw) => Some(decode_bincode::<GenesisSealer>(raw.value())?),
+                        None => None,
+                    };
+                    found
+                }
+            };
+
+            let Some(ref expected_sealer) = pinned_sealer else {
+                return Err(NodeError::VerificationFailed(
+                    "no pinned sealer public key available; apply genesis block 0 first".to_owned(),
+                ));
+            };
+
+            verify_block_sealer_sig(&block.summary, &block_domain, Some(expected_sealer))?;
+
+            if block.txs.len() != block.summary.tx_count {
+                return Err(NodeError::VerificationFailed(format!(
+                    "tx_count mismatch at height {expected_height}: header says {}, body has {}",
+                    block.summary.tx_count,
+                    block.txs.len()
+                )));
+            }
+
+            let pq_tx_count = block.txs.iter().filter(|t| t.pq_verified).count();
+            if pq_tx_count != block.summary.pq_tx_count {
+                return Err(NodeError::VerificationFailed(format!(
+                    "pq_tx_count mismatch at height {expected_height}: header says {}, computed {pq_tx_count}",
+                    block.summary.pq_tx_count
+                )));
+            }
+
+            let mut accounts_cache: HashMap<String, AccountState> = HashMap::new();
+            let mut pools_cache: HashMap<String, AmmPoolState> = HashMap::new();
+            let mut seen_tx_ids: HashSet<String> = HashSet::new();
+            let mut normalized_txs: Vec<TxRecord> = Vec::with_capacity(block.txs.len());
+
+            for tx in &block.txs {
+                let expected_tx_id = compute_tx_id(&tx.envelope);
+                if tx.tx_id != expected_tx_id {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "tx_id mismatch at height {expected_height}: claimed {}, computed {expected_tx_id}",
+                        tx.tx_id
+                    )));
+                }
+                if !seen_tx_ids.insert(tx.tx_id.clone()) {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "duplicate tx_id `{}` within block {expected_height}",
+                        tx.tx_id
+                    )));
+                }
+                {
+                    let txs_tbl = write_txn
+                        .open_table(TXS_TABLE)
+                        .map_err(|e| NodeError::Storage(format!("open txs check: {e}")))?;
+                    if txs_tbl
+                        .get(tx.tx_id.as_str())
+                        .map_err(|e| NodeError::Storage(format!("check tx dup: {e}")))?
+                        .is_some()
+                    {
+                        return Err(NodeError::VerificationFailed(format!(
+                            "duplicate tx_id `{}` already committed",
+                            tx.tx_id
+                        )));
+                    }
+                }
+                if tx.block_height != Some(expected_height) || tx.status != "confirmed" {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "tx `{}` has invalid status/height ({:?}, {:?})",
+                        tx.tx_id, tx.status, tx.block_height
+                    )));
+                }
+                if tx.pq_verified != tx.envelope.scheme.is_post_quantum() {
+                    return Err(NodeError::VerificationFailed(format!(
+                        "tx `{}` pq_verified flag mismatch",
+                        tx.tx_id
+                    )));
+                }
+
+                let mut rec = tx.clone();
+                match tx.tx_type.as_str() {
+                    "transfer" => {
+                        let verified = verify_and_parse_transfer_tx_for_chain(
+                            &tx.envelope,
+                            block.summary.timestamp_unix,
+                            &chain_id,
+                            &tx_domain,
+                        )
+                        .map_err(|e| {
+                            NodeError::VerificationFailed(format!(
+                                "transfer `{}` validation failed: {e}",
+                                tx.tx_id
+                            ))
+                        })?;
+                        if verified.from_bech32 != tx.from
+                            || verified.to_bech32 != tx.to
+                            || verified.asset.symbol() != normalize_asset_symbol(&tx.asset)
+                            || verified.amount.to_string() != tx.amount
+                            || verified.fee_zek.to_string() != tx.fee_zek
+                            || verified.nonce != tx.nonce
+                        {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "transfer `{}` record fields do not match signed envelope",
+                                tx.tx_id
+                            )));
+                        }
+                        let from_acct = load_account_cached(
+                            &write_txn,
+                            &mut accounts_cache,
+                            &verified.from_bech32,
+                        )?;
+                        if from_acct.nonce != verified.nonce {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "transfer `{}` nonce mismatch: expected {}, got {}",
+                                tx.tx_id, from_acct.nonce, verified.nonce
+                            )));
+                        }
+                        let ok = apply_transfer_action(
+                            &write_txn,
+                            &mut accounts_cache,
+                            &verified.from_bech32,
+                            &verified.to_bech32,
+                            &protocol_addr,
+                            verified.asset,
+                            verified.amount,
+                            verified.fee_zek,
+                            &tx.tx_id,
+                        )?;
+                        if !ok {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "transfer `{}` failed deterministic execution (insufficient balance)",
+                                tx.tx_id
+                            )));
+                        }
+                    }
+                    "faucet" => {
+                        let _signer = verify_post_quantum_envelope(&tx.envelope, &faucet_domain)
+                            .map_err(|e| {
+                                NodeError::VerificationFailed(format!(
+                                    "faucet `{}` envelope verification failed: {e}",
+                                    tx.tx_id
+                                ))
+                            })?;
+                        let payload: serde_json::Value =
+                            serde_json::from_slice(&tx.envelope.payload).map_err(|e| {
+                                NodeError::VerificationFailed(format!(
+                                    "faucet `{}` invalid JSON payload: {e}",
+                                    tx.tx_id
+                                ))
+                            })?;
+                        let payload_chain = payload
+                            .get("chain_id")
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| {
+                                NodeError::VerificationFailed(format!(
+                                    "faucet `{}` missing chain_id",
+                                    tx.tx_id
+                                ))
+                            })?;
+                        if payload_chain != chain_id {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "faucet `{}` wrong chain_id `{payload_chain}`",
+                                tx.tx_id
+                            )));
+                        }
+                        let payload_to = payload
+                            .get("to")
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| {
+                                NodeError::VerificationFailed(format!(
+                                    "faucet `{}` missing recipient `to`",
+                                    tx.tx_id
+                                ))
+                            })?;
+                        if payload_to != tx.to || tx.from != faucet_addr {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "faucet `{}` from/to mismatch",
+                                tx.tx_id
+                            )));
+                        }
+                        let amounts = payload.get("amounts").ok_or_else(|| {
+                            NodeError::VerificationFailed(format!(
+                                "faucet `{}` missing amounts",
+                                tx.tx_id
+                            ))
+                        })?;
+                        let zko_str = amounts
+                            .get("ZKO")
+                            .or_else(|| amounts.get("tZKO"))
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| {
+                                NodeError::VerificationFailed(format!(
+                                    "faucet `{}` missing ZKO amount",
+                                    tx.tx_id
+                                ))
+                            })?;
+                        let usdc_str = amounts
+                            .get("USDC")
+                            .or_else(|| amounts.get("tUSDC"))
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| {
+                                NodeError::VerificationFailed(format!(
+                                    "faucet `{}` missing USDC amount",
+                                    tx.tx_id
+                                ))
+                            })?;
+                        let zko_amount: u128 = zko_str.trim().parse().map_err(|_| {
+                            NodeError::VerificationFailed(format!(
+                                "faucet `{}` invalid ZKO amount",
+                                tx.tx_id
+                            ))
+                        })?;
+                        let usdc_amount: u128 = usdc_str.trim().parse().map_err(|_| {
+                            NodeError::VerificationFailed(format!(
+                                "faucet `{}` invalid USDC amount",
+                                tx.tx_id
+                            ))
+                        })?;
+                        if zko_amount.to_string() != tx.amount {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "faucet `{}` amount mismatch",
+                                tx.tx_id
+                            )));
+                        }
+                        let ok = apply_faucet_action(
+                            &write_txn,
+                            &mut accounts_cache,
+                            &faucet_addr,
+                            payload_to,
+                            zko_amount,
+                            usdc_amount,
+                            &tx.tx_id,
+                        )?;
+                        if !ok {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "faucet `{}` failed deterministic execution",
+                                tx.tx_id
+                            )));
+                        }
+                    }
+                    "swap" => {
+                        let verified = verify_and_parse_swap_intent(
+                            &tx.envelope,
+                            block.summary.timestamp_unix,
+                            &chain_id,
+                            &swap_domain,
+                        )
+                        .map_err(|e| {
+                            NodeError::VerificationFailed(format!(
+                                "swap `{}` validation failed: {e}",
+                                tx.tx_id
+                            ))
+                        })?;
+                        let pool =
+                            load_pool_cached(&write_txn, &mut pools_cache, &verified.pool_id)?
+                                .ok_or_else(|| {
+                                    NodeError::VerificationFailed(format!(
+                                        "swap `{}` unknown pool `{}`",
+                                        tx.tx_id, verified.pool_id
+                                    ))
+                                })?;
+                        let asset_a = AssetId::parse(&pool.token_a)?;
+                        let asset_b = AssetId::parse(&pool.token_b)?;
+                        let token_out = if verified.token_in == asset_a {
+                            asset_b
+                        } else if verified.token_in == asset_b {
+                            asset_a
+                        } else {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "swap `{}` asset not in pool",
+                                tx.tx_id
+                            )));
+                        };
+                        if verified.from_bech32 != tx.from
+                            || normalize_pool_id(&verified.pool_id) != normalize_pool_id(&tx.to)
+                            || verified.token_in.symbol() != normalize_asset_symbol(&tx.asset)
+                            || verified.amount_in.to_string() != tx.amount
+                            || verified.fee_zek.to_string() != tx.fee_zek
+                            || verified.nonce != tx.nonce
+                        {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "swap `{}` record fields do not match signed envelope",
+                                tx.tx_id
+                            )));
+                        }
+                        let trader_acct = load_account_cached(
+                            &write_txn,
+                            &mut accounts_cache,
+                            &verified.from_bech32,
+                        )?;
+                        if trader_acct.nonce != verified.nonce {
+                            return Err(NodeError::VerificationFailed(format!(
+                                "swap `{}` nonce mismatch: expected {}, got {}",
+                                tx.tx_id, trader_acct.nonce, verified.nonce
+                            )));
+                        }
+                        let computed_summary = apply_swap_action(
+                            &write_txn,
+                            &mut accounts_cache,
+                            &mut pools_cache,
+                            &verified.from_bech32,
+                            &protocol_addr,
+                            &pool.pool_id,
+                            verified.token_in,
+                            verified.amount_in,
+                            token_out,
+                            verified.min_amount_out,
+                            verified.fee_zek,
+                            &tx.tx_id,
+                        )?
+                        .ok_or_else(|| {
+                            NodeError::VerificationFailed(format!(
+                                "swap `{}` failed deterministic execution",
+                                tx.tx_id
+                            ))
+                        })?;
+                        if let Some(ref claimed) = tx.swap_details {
+                            if claimed.amount_out != computed_summary.amount_out
+                                || claimed.fee_amount != computed_summary.fee_amount
+                                || normalize_pool_id(&claimed.pool_id) != computed_summary.pool_id
+                            {
+                                return Err(NodeError::VerificationFailed(format!(
+                                    "swap `{}` summary mismatch",
+                                    tx.tx_id
+                                )));
+                            }
+                        }
+                        rec.swap_details = Some(computed_summary);
+                    }
+                    other => {
+                        return Err(NodeError::VerificationFailed(format!(
+                            "unknown tx_type `{other}` in block {expected_height}"
+                        )));
+                    }
+                }
+
+                normalized_txs.push(rec);
+            }
+
+            let total_issued_so_far: u128 = meta.total_issued_zek.parse().unwrap_or(0);
+            let remaining_cap = MAX_SUPPLY_ZEK.saturating_sub(total_issued_so_far);
+            let expected_reward = block_reward_for_height(expected_height).min(remaining_cap);
+            if expected_reward.to_string() != block.summary.block_reward_zek {
+                return Err(NodeError::VerificationFailed(format!(
+                    "block reward mismatch at height {expected_height}: expected {expected_reward}, got {}",
+                    block.summary.block_reward_zek
+                )));
+            }
+            let new_total_issued = total_issued_so_far.saturating_add(expected_reward);
+            if expected_reward > 0 {
+                let mut proto =
+                    load_account_cached(&write_txn, &mut accounts_cache, &protocol_addr)?;
+                let bal = proto
+                    .get_asset(AssetId::Zko)
+                    .saturating_add(expected_reward);
+                proto.set_asset(AssetId::Zko, bal);
+                accounts_cache.insert(protocol_addr.clone(), proto);
+            }
+
+            let new_total_txs = meta.total_txs.saturating_add(normalized_txs.len() as u64);
+            let new_pq_txs = meta.pq_verified_txs.saturating_add(pq_tx_count as u64);
+            let computed_state_root = compute_state_commitment_from_txn(
+                &write_txn,
+                &accounts_cache,
+                &pools_cache,
+                new_total_issued,
+                new_total_txs,
+                new_pq_txs,
+            )?;
+            if computed_state_root != block.summary.state_root {
+                return Err(NodeError::VerificationFailed(format!(
+                    "state_root mismatch at height {expected_height}: computed {computed_state_root}, header has {}",
+                    block.summary.state_root
+                )));
+            }
+            let computed_txs_root = compute_txs_root(&normalized_txs);
+            let computed_hash = compute_block_hash(
+                expected_height,
+                &meta.tip_hash,
+                &computed_state_root,
+                &computed_txs_root,
+                block.summary.timestamp_unix,
+                normalized_txs.len(),
+            );
+            if computed_hash != block.summary.hash {
+                return Err(NodeError::VerificationFailed(format!(
+                    "block hash mismatch at height {expected_height}: computed {computed_hash}, header has {}",
+                    block.summary.hash
+                )));
+            }
+
+            let ts_ms = now_ms();
+            let elapsed_ms = ts_ms.saturating_sub(meta.last_block_time_ms);
+            let next_samples = meta.interval_samples.saturating_add(1);
+            let new_avg = if meta.interval_samples == 0 {
+                elapsed_ms.max(1)
+            } else {
+                meta.avg_block_time_ms
+                    .saturating_mul(meta.interval_samples)
+                    .saturating_add(elapsed_ms)
+                    / next_samples
+            };
+
+            let tx_ids: Vec<String> = normalized_txs.iter().map(|t| t.tx_id.clone()).collect();
+            let stored = StoredBlock {
+                summary: block.summary.clone(),
+                tx_ids,
+            };
+
+            {
+                let mut txs_tbl = write_txn
+                    .open_table(TXS_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open txs write: {e}")))?;
+                let mut order_tbl = write_txn
+                    .open_table(TX_ORDER_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open tx_order write: {e}")))?;
+                let mut blocks_tbl = write_txn
+                    .open_table(BLOCKS_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open blocks write: {e}")))?;
+                let mut accounts_tbl = write_txn
+                    .open_table(ACCOUNTS_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open accounts write: {e}")))?;
+                let mut pools_tbl = write_txn
+                    .open_table(POOLS_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open pools write: {e}")))?;
+                let mut meta_tbl = write_txn
+                    .open_table(META_TABLE)
+                    .map_err(|e| NodeError::Storage(format!("open meta write: {e}")))?;
+
+                for rec in &normalized_txs {
+                    let seq = meta.total_txs;
+                    put_bincode(&mut txs_tbl, rec.tx_id.as_str(), rec)?;
+                    order_tbl
+                        .insert(seq, rec.tx_id.as_str())
+                        .map_err(|e| NodeError::Storage(format!("write tx_order: {e}")))?;
+                    meta.total_txs = meta.total_txs.saturating_add(1);
+                    if rec.pq_verified {
+                        meta.pq_verified_txs = meta.pq_verified_txs.saturating_add(1);
+                    }
+                }
+                for (addr, acct) in &accounts_cache {
+                    put_bincode(&mut accounts_tbl, addr.as_str(), acct)?;
+                }
+                for (pool_id, pool) in &pools_cache {
+                    put_bincode(&mut pools_tbl, pool_id.as_str(), pool)?;
+                }
+
+                meta.height = expected_height;
+                meta.tip_hash = computed_hash;
+                meta.state_root = computed_state_root;
+                meta.total_issued_zek = new_total_issued.to_string();
+                meta.last_block_time_ms = ts_ms;
+                meta.avg_block_time_ms = new_avg;
+                meta.interval_samples = next_samples;
+
+                put_bincode(&mut blocks_tbl, expected_height, &stored)?;
+                put_bincode(&mut meta_tbl, META_KEY, &meta)?;
+            }
+
+            write_txn.commit().map_err(|e| {
+                NodeError::Storage(format!("commit verified block {expected_height}: {e}"))
+            })?;
+            guard.last_seal_instant = Instant::now();
+
+            (normalized_txs, block.summary.clone())
+        };
+
+        for tx in confirmed_txs {
+            let _ = self.events_tx.send(WsEvent::Tx(Box::new(tx)));
+        }
+        let _ = self.events_tx.send(WsEvent::Block(summary_to_emit));
+        Ok(())
     }
 
     /// Check whether a background tick should seal a block (non-empty mempool within `2s`,
@@ -1920,6 +3097,7 @@ fn available_balances(
     mempool: &[MempoolEntry],
     addr: &str,
     asset: AssetId,
+    faucet_addr: &str,
 ) -> (u128, u128) {
     let mut zko_avail = acct.get_asset(AssetId::Zko);
     let mut asset_avail = acct.get_asset(asset);
@@ -1945,7 +3123,7 @@ fn available_balances(
                 zko_amount,
                 usdc_amount,
                 ..
-            } if addr == faucet_treasury_address().to_bech32m() => {
+            } if addr == faucet_addr => {
                 zko_avail = zko_avail.saturating_sub(*zko_amount);
                 if asset == AssetId::Usdc {
                     asset_avail = asset_avail.saturating_sub(*usdc_amount);
@@ -2176,6 +3354,211 @@ fn apply_swap_action(
     }))
 }
 
+fn decode_stored_block(bytes: &[u8]) -> Result<StoredBlock, NodeError> {
+    if let Ok(stored) = bincode::deserialize::<StoredBlock>(bytes) {
+        return Ok(stored);
+    }
+    let legacy: LegacyStoredBlock = decode_bincode(bytes)?;
+    Ok(StoredBlock {
+        summary: BlockSummary {
+            height: legacy.summary.height,
+            hash: legacy.summary.hash,
+            prev_hash: legacy.summary.prev_hash,
+            state_root: legacy.summary.state_root,
+            timestamp_unix: legacy.summary.timestamp_unix,
+            tx_count: legacy.summary.tx_count,
+            pq_tx_count: legacy.summary.pq_tx_count,
+            block_reward_zek: legacy.summary.block_reward_zek,
+            sealer_pubkey: None,
+            sealer_sig: None,
+        },
+        tx_ids: legacy.tx_ids,
+    })
+}
+
+fn read_meta_write(write_txn: &redb::WriteTransaction) -> Result<ChainMeta, NodeError> {
+    let tbl = write_txn
+        .open_table(META_TABLE)
+        .map_err(|e| NodeError::Storage(format!("open meta write-read: {e}")))?;
+    let raw = tbl
+        .get(META_KEY)
+        .map_err(|e| NodeError::Storage(format!("read meta: {e}")))?
+        .ok_or_else(|| NodeError::Storage("missing chain meta".to_owned()))?;
+    decode_bincode(raw.value())
+}
+
+fn verify_block_sealer_sig<'a>(
+    summary: &'a BlockSummary,
+    block_domain: &str,
+    expected_sealer: Option<&GenesisSealer>,
+) -> Result<(GenesisSealer, &'a HybridEnvelope), NodeError> {
+    let pk_hex = summary.sealer_pubkey.as_deref().ok_or_else(|| {
+        NodeError::VerificationFailed(format!("block {} missing sealer_pubkey", summary.height))
+    })?;
+    let sig_env = summary.sealer_sig.as_ref().ok_or_else(|| {
+        NodeError::VerificationFailed(format!("block {} missing sealer_sig", summary.height))
+    })?;
+
+    if !sig_env.scheme.is_post_quantum() {
+        return Err(NodeError::VerificationFailed(format!(
+            "block {} sealer_sig uses non-PQ scheme `{}`",
+            summary.height,
+            sig_env.scheme.canonical_name()
+        )));
+    }
+    if sig_env.domain != block_domain {
+        return Err(NodeError::VerificationFailed(format!(
+            "block {} sealer_sig domain mismatch: expected `{block_domain}`, got `{}`",
+            summary.height, sig_env.domain
+        )));
+    }
+    if sig_env.payload != summary.hash.as_bytes() {
+        return Err(NodeError::VerificationFailed(format!(
+            "block {} sealer_sig payload does not match block hash",
+            summary.height
+        )));
+    }
+    verify_envelope(sig_env).map_err(|e| {
+        NodeError::VerificationFailed(format!(
+            "block {} sealer_sig cryptographic verification failed: {e}",
+            summary.height
+        ))
+    })?;
+
+    let derived = GenesisSealer::from_envelope(sig_env);
+    let derived_pk_hex = derived.to_pubkey_hex()?;
+    if !pk_hex.eq_ignore_ascii_case(&derived_pk_hex) {
+        return Err(NodeError::VerificationFailed(format!(
+            "block {} sealer_pubkey does not match sealer_sig public key",
+            summary.height
+        )));
+    }
+    if let Some(expected) = expected_sealer {
+        if !expected.matches_envelope(sig_env) {
+            return Err(NodeError::VerificationFailed(format!(
+                "block {} signed by unauthorized sealer {} (expected {})",
+                summary.height, derived.key_id_hex, expected.key_id_hex
+            )));
+        }
+    }
+    Ok((derived, sig_env))
+}
+
+/// Compute the deterministic BLAKE3 state commitment over canonical sorted accounts,
+/// canonical sorted AMM pools, and chain accounting counters.
+///
+/// Accounts where `nonce == 0 && zko == 0 && usdc == 0 && wbtc == 0` are omitted so
+/// the commitment is invariant to whether zero-state rows exist in `redb`.
+#[must_use]
+pub fn compute_state_commitment(
+    accounts: &BTreeMap<String, AccountState>,
+    pools: &BTreeMap<String, AmmPoolState>,
+    total_issued_zek: u128,
+    total_txs: u64,
+    pq_verified_txs: u64,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"ZEKKO_STATE_COMMITMENT_v2");
+    hasher.update(&total_issued_zek.to_le_bytes());
+    hasher.update(&total_txs.to_le_bytes());
+    hasher.update(&pq_verified_txs.to_le_bytes());
+
+    let non_empty_accounts: Vec<(&String, &AccountState)> = accounts
+        .iter()
+        .filter(|(_, acct)| {
+            acct.nonce != 0
+                || acct.get_asset(AssetId::Zko) != 0
+                || acct.get_asset(AssetId::Usdc) != 0
+                || acct.get_asset(AssetId::Wbtc) != 0
+        })
+        .collect();
+
+    hasher.update(&(non_empty_accounts.len() as u64).to_le_bytes());
+    for (addr, acct) in non_empty_accounts {
+        hash_len_prefixed_str(&mut hasher, addr);
+        hasher.update(&acct.nonce.to_le_bytes());
+        hasher.update(&acct.get_asset(AssetId::Zko).to_le_bytes());
+        hasher.update(&acct.get_asset(AssetId::Usdc).to_le_bytes());
+        hasher.update(&acct.get_asset(AssetId::Wbtc).to_le_bytes());
+    }
+
+    hasher.update(&(pools.len() as u64).to_le_bytes());
+    for (pool_id, pool) in pools {
+        hash_len_prefixed_str(&mut hasher, pool_id);
+        hash_len_prefixed_str(&mut hasher, &pool.token_a);
+        hash_len_prefixed_str(&mut hasher, &pool.token_b);
+        let res_a: u128 = pool.reserve_a.trim().parse().unwrap_or(0);
+        let res_b: u128 = pool.reserve_b.trim().parse().unwrap_or(0);
+        let vol_a: u128 = pool.volume_a.trim().parse().unwrap_or(0);
+        hasher.update(&res_a.to_le_bytes());
+        hasher.update(&res_b.to_le_bytes());
+        hasher.update(&pool.fee_bps.to_le_bytes());
+        hasher.update(&vol_a.to_le_bytes());
+        hasher.update(&pool.swap_count.to_le_bytes());
+    }
+
+    Hash(*hasher.finalize().as_bytes()).to_hex()
+}
+
+fn hash_len_prefixed_str(hasher: &mut blake3::Hasher, s: &str) {
+    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+    hasher.update(&len.to_le_bytes());
+    hasher.update(s.as_bytes());
+}
+
+fn compute_state_commitment_from_txn(
+    write_txn: &redb::WriteTransaction,
+    accounts_overlay: &HashMap<String, AccountState>,
+    pools_overlay: &HashMap<String, AmmPoolState>,
+    total_issued_zek: u128,
+    total_txs: u64,
+    pq_verified_txs: u64,
+) -> Result<String, NodeError> {
+    let mut accounts: BTreeMap<String, AccountState> = BTreeMap::new();
+    {
+        let accounts_tbl = write_txn
+            .open_table(ACCOUNTS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open accounts commitment read: {e}")))?;
+        let iter = accounts_tbl
+            .iter()
+            .map_err(|e| NodeError::Storage(format!("iter accounts commitment: {e}")))?;
+        for item in iter {
+            let (k, v) =
+                item.map_err(|e| NodeError::Storage(format!("account commitment item: {e}")))?;
+            accounts.insert(k.value().to_owned(), decode_bincode(v.value())?);
+        }
+    }
+    for (addr, acct) in accounts_overlay {
+        accounts.insert(addr.clone(), acct.clone());
+    }
+
+    let mut pools: BTreeMap<String, AmmPoolState> = BTreeMap::new();
+    {
+        let pools_tbl = write_txn
+            .open_table(POOLS_TABLE)
+            .map_err(|e| NodeError::Storage(format!("open pools commitment read: {e}")))?;
+        let iter = pools_tbl
+            .iter()
+            .map_err(|e| NodeError::Storage(format!("iter pools commitment: {e}")))?;
+        for item in iter {
+            let (k, v) =
+                item.map_err(|e| NodeError::Storage(format!("pool commitment item: {e}")))?;
+            pools.insert(k.value().to_owned(), decode_bincode(v.value())?);
+        }
+    }
+    for (pool_id, pool) in pools_overlay {
+        pools.insert(pool_id.clone(), pool.clone());
+    }
+
+    Ok(compute_state_commitment(
+        &accounts,
+        &pools,
+        total_issued_zek,
+        total_txs,
+        pq_verified_txs,
+    ))
+}
+
 fn compute_txs_root(txs: &[TxRecord]) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"ZEKKO_TXS_ROOT_v1");
@@ -2186,28 +3569,20 @@ fn compute_txs_root(txs: &[TxRecord]) -> String {
     Hash(*hasher.finalize().as_bytes()).to_hex()
 }
 
-fn compute_state_root(prev_root: &str, height: u64, txs_root: &str, reward: u128) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"ZEKKO_STATE_ROOT_v1");
-    hasher.update(prev_root.as_bytes());
-    hasher.update(&height.to_le_bytes());
-    hasher.update(txs_root.as_bytes());
-    hasher.update(&reward.to_le_bytes());
-    Hash(*hasher.finalize().as_bytes()).to_hex()
-}
-
 fn compute_block_hash(
     height: u64,
     prev_hash: &str,
     state_root: &str,
+    txs_root: &str,
     ts_unix: u64,
     tx_count: usize,
 ) -> String {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"ZEKKO_BLOCK_HASH_v1");
+    hasher.update(b"ZEKKO_BLOCK_HASH_v2");
     hasher.update(&height.to_le_bytes());
     hasher.update(prev_hash.as_bytes());
     hasher.update(state_root.as_bytes());
+    hasher.update(txs_root.as_bytes());
     hasher.update(&ts_unix.to_le_bytes());
     hasher.update(&(tx_count as u64).to_le_bytes());
     Hash(*hasher.finalize().as_bytes()).to_hex()
@@ -2356,7 +3731,7 @@ mod tests {
         let db_path = dir.path().join("legacy_10m.redb");
 
         // Create initial DB then rewrite it to look like a legacy pre-1M-drip live volume.
-        let state = NodeState::open(&db_path).unwrap();
+        let state = NodeState::open_legacy_testnet_1(&db_path).unwrap();
         drop(state);
 
         let faucet_addr = faucet_treasury_address().to_bech32m();
@@ -2426,6 +3801,8 @@ mod tests {
                 tx_count: 1,
                 pq_tx_count: 1,
                 block_reward_zek: GENESIS_REWARD_ZEK.to_string(),
+                sealer_pubkey: None,
+                sealer_sig: None,
             },
             tx_ids: vec!["aabbcc".to_owned()],
         };
@@ -2484,7 +3861,7 @@ mod tests {
         }
 
         // First reopen runs migration_faucet_1m_v1.
-        let migrated = NodeState::open(&db_path).unwrap();
+        let migrated = NodeState::open_legacy_testnet_1(&db_path).unwrap();
         let info = migrated.chain_info().unwrap();
         assert_eq!(info.height, 100);
         assert_eq!(info.total_txs, 12);
@@ -2528,7 +3905,9 @@ mod tests {
         let swap_signer = AuditedSigner::new(
             InMemoryHybridSigner::generate(CryptoScheme::HybridEd25519MlDsa65).unwrap(),
         );
-        let swap_env = swap_signer.sign_envelope(FAUCET_DOMAIN, b"swap").unwrap();
+        let swap_env = swap_signer
+            .sign_envelope(crate::tx::FAUCET_DOMAIN, b"swap")
+            .unwrap();
         let swap_amt = 1_000_000 * ZEK_PER_ZKO;
         migrated
             .enqueue_verified_swap(
@@ -2564,7 +3943,7 @@ mod tests {
         drop(migrated);
 
         // Second reopen MUST NOT refill the drained 1,000,000 ZKO from faucet_treasury.
-        let reopened = NodeState::open(&db_path).unwrap();
+        let reopened = NodeState::open_legacy_testnet_1(&db_path).unwrap();
         let faucet_after_reopen: u128 = reopened
             .chain_info()
             .unwrap()
@@ -2580,7 +3959,7 @@ mod tests {
         let db_path = dir.path().join("legacy.redb");
 
         // Create initial DB, then overwrite with legacy keys/symbols to simulate a pre-upgrade Railway volume.
-        let state = NodeState::open(&db_path).unwrap();
+        let state = NodeState::open_legacy_testnet_1(&db_path).unwrap();
         drop(state);
 
         let legacy_usdc = AmmPoolState {
@@ -2658,7 +4037,7 @@ mod tests {
         }
 
         // First reopen runs migration.
-        let migrated = NodeState::open(&db_path).unwrap();
+        let migrated = NodeState::open_legacy_testnet_1(&db_path).unwrap();
         let pools = migrated.list_pools().unwrap();
         assert_eq!(pools.len(), 2);
 
@@ -2699,7 +4078,7 @@ mod tests {
         }
 
         // Second reopen is idempotent.
-        let reopened = NodeState::open(&db_path).unwrap();
+        let reopened = NodeState::open_legacy_testnet_1(&db_path).unwrap();
         assert_eq!(reopened.get_pool("ZKO-USDC").unwrap(), usdc_pool);
         assert_eq!(reopened.list_pools().unwrap().len(), 2);
     }

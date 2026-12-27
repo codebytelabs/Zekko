@@ -87,7 +87,7 @@ export function buildSoftwareApplicationSchema(): JsonLdData {
     codeRepository: GITHUB_REPO_URL,
     license: 'https://opensource.org/licenses/MIT',
     description:
-      'Offline CycloneDX 1.6 CBOM & SARIF 2.1.0 repository scanner, pure-Rust NIST FIPS 204 ML-DSA-44/65/87 and dual-curve hybrid signature SDK (source preview), and zekko-testnet-1 public reference network. Independent audit pending.',
+      'Offline CycloneDX 1.6 CBOM & SARIF 2.1.0 repository scanner, pure-Rust NIST FIPS 204 ML-DSA-44/65/87 and dual-curve hybrid signature SDK (source preview), and zekko-testnet-2 public reference network. Independent audit pending.',
     offers: {
       '@type': 'Offer',
       price: '0',

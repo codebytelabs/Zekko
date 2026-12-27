@@ -78,8 +78,8 @@ export function ComparisonMatrix(): React.ReactElement {
               <strong className="font-medium text-ink-primary">
                 Apple M3 Pro (11 cores, 18 GiB RAM, macOS 15.6.1)
               </strong>
-              . Measurements cover standalone signature verification only — not
-              consensus, finality, or audit evidence.
+              . Measurements cover standalone signature verification only, not
+              consensus, finality, network TPS, or audit evidence.
             </p>
           </div>
           <Link

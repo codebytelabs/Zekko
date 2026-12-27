@@ -79,9 +79,9 @@ const HOME_FAQS: readonly FaqItem[] = [
       'In Criterion benchmarks on Apple M3 Pro (11 cores, 18 GiB RAM, macOS 15.6.1, rustc 1.100.1), HybridEd25519MlDsa65 keygen measured 125.88 µs, signing 314.34 µs, and signature verification 114.63 µs natively (~8,701.7 envelopes/sec sequentially on one core), or 162.00 µs verify in Node.js v22.20.0 WebAssembly (246.36 KiB gzipped).',
   },
   {
-    question: 'What is zekko-testnet-1?',
+    question: 'What is zekko-testnet-2?',
     answer:
-      'zekko-testnet-1 is an optional public reference testnet for exercising signature envelopes and integration flows. Test assets have no monetary value, the service may reset, and independent audit is pending.',
+      'zekko-testnet-2 is an optional public reference testnet for exercising signature envelopes and integration flows. Test assets have no monetary value, the service may reset, and independent audit is pending.',
   },
 ];
 

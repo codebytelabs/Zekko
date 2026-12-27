@@ -583,7 +583,7 @@ export class LiveBalanceController {
 export interface RpcHealthMonitorOptions {
   /** Probe `/v1/info` for the given normalized RPC URL using the provided abort signal. */
   probeInfo: (rpcUrl: string, signal: AbortSignal) => Promise<ChainInfo>;
-  /** Expected `chain_id` returned by `/v1/info` (defaults to `zekko-testnet-1`). */
+  /** Expected `chain_id` returned by `/v1/info` (defaults to `zekko-testnet-2`). */
   expectedChainId?: string;
   /** Retry interval after each probe finishes (defaults to `5_000 ms`). */
   intervalMs?: number;

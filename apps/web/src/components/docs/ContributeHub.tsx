@@ -55,7 +55,7 @@ export function ContributeHub(): React.ReactElement {
         </h1>
         <p className="mt-3 max-w-2xl text-base leading-7 text-ink-secondary">
           Pure-Rust post-quantum hybrid cryptography, browser WebAssembly tooling,
-          CycloneDX 1.6 CBOM scanning, and the optional <code className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-sm text-brand-primary">zekko-testnet-1</code> reference node.
+          CycloneDX 1.6 CBOM scanning, and the optional <code className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-sm text-brand-primary">zekko-testnet-2</code> reference node.
           Zero C-FFI, zero non-test panics, and independent audit pending.
         </p>
 

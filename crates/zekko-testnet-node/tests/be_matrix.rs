@@ -1681,7 +1681,8 @@ async fn be_18_restart_persistence_redb() {
     );
     assert_eq!(node2.state.get_pool("ZKO-USDC").unwrap(), pool_before);
 
-    // RC6: new boot regenerates ephemeral faucet signer pq_pk (still verifies)
+    // S1 fixed RC6: persistent `<data_dir>/sealer.key` keeps the faucet signer pq_pk
+    // identical across restarts while still passing full hybrid PQ verification.
     let drip2: FaucetDripResponse = client
         .post(format!("{}/v1/faucet", node2.base_url))
         .json(&json!({ "address": bob_b }))
@@ -1693,7 +1694,7 @@ async fn be_18_restart_persistence_redb() {
         .unwrap();
     let faucet_rec2 = node2.state.get_tx(&drip2.tx_id).unwrap();
     assert!(verify_envelope(&faucet_rec2.envelope).is_ok());
-    assert_ne!(faucet_rec2.envelope.pq_pk, faucet_pk_before);
+    assert_eq!(faucet_rec2.envelope.pq_pk, faucet_pk_before);
 
     node2.stop().await;
 }

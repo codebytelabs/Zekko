@@ -693,6 +693,9 @@ export function StatusClient(): React.ReactElement {
   const liveHeight = infoData?.height ?? healthData?.height ?? metricsData?.height ?? null;
   const liveUptimeSecs = healthData?.uptime_secs ?? metricsData?.uptime_seconds ?? null;
   const liveChainId = infoData?.chain_id ?? healthData?.chain_id ?? null;
+  const liveGenesisHash = infoData?.genesis_hash && infoData.genesis_hash.length > 0 ? infoData.genesis_hash : null;
+  const liveNodeRole = infoData?.role ?? null;
+  const liveFollowUrl = infoData?.follow_url ?? null;
   const liveMempoolDepth = infoData?.mempool_depth ?? metricsData?.mempool_depth ?? null;
   const liveTotalTxs = infoData?.total_txs ?? metricsData?.total_txs ?? null;
   const livePqTxs = infoData?.pq_verified_txs ?? metricsData?.pq_verified_txs ?? null;
@@ -754,7 +757,7 @@ export function StatusClient(): React.ReactElement {
             source/deployment identity.
           </p>
           <p className="mt-3 max-w-2xl rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-3.5 py-2 text-xs leading-relaxed text-ink-primary">
-            Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).
+            Single-operator block sealer on zekko-testnet-2 (no external validator set or decentralized consensus yet). Anyone can run a read-only verifying follower (<code className="font-mono">ZEKKO_FOLLOW_URL</code>) to independently check every block signature and state commitment.
           </p>
           <p className="mt-2 text-xs text-ink-secondary">
             Source &amp; deployment identity:{' '}
@@ -834,12 +837,24 @@ export function StatusClient(): React.ReactElement {
         </h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-sm border border-hairline bg-surface px-4 py-3.5">
-            <p className="text-xs text-ink-muted">Chain ID</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-ink-muted">Chain ID</p>
+              {liveNodeRole && (
+                <span className="rounded-xs border border-hairline bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-secondary">
+                  {liveNodeRole}
+                </span>
+              )}
+            </div>
             <p className="mt-1 font-mono text-lg font-medium text-ink-primary">
               {liveChainId ?? '—'}
             </p>
-            <p className="mt-1 font-mono text-xs text-ink-secondary">
-              zekko-testnet-node {healthData ? `v${healthData.version}` : '—'}
+            <p
+              className="mt-1 truncate font-mono text-xs text-ink-secondary"
+              title={liveGenesisHash ?? undefined}
+            >
+              {liveGenesisHash
+                ? `genesis ${liveGenesisHash.slice(0, 12)}…${liveGenesisHash.slice(-6)}`
+                : `zekko-testnet-node ${healthData ? `v${healthData.version}` : '—'}`}
             </p>
           </div>
 
@@ -885,6 +900,18 @@ export function StatusClient(): React.ReactElement {
             </p>
           </div>
           <dl className="mt-2.5 grid gap-3 border-t border-hairline pt-2.5 text-xs sm:grid-cols-3">
+            <div className="flex flex-col gap-0.5 sm:col-span-3">
+              <dt className="text-ink-muted">Genesis hash &amp; node role</dt>
+              <dd className="break-all font-mono text-ink-primary">
+                {liveGenesisHash ?? '—'}
+                {liveNodeRole && (
+                  <span className="ml-2 font-sans text-ink-muted">
+                    role: {liveNodeRole}
+                    {liveFollowUrl ? ` (following ${liveFollowUrl})` : ''}
+                  </span>
+                )}
+              </dd>
+            </div>
             <div className="flex flex-col gap-0.5">
               <dt className="text-ink-muted">Testnet node (zekko-testnet-node)</dt>
               <dd className="font-mono text-ink-primary">
@@ -1041,7 +1068,7 @@ export function StatusClient(): React.ReactElement {
                       </span>
                       <span className="font-mono text-xs text-ink-muted tabular-nums">
                         {customSnapshot.health.data
-                          ? `chain=${customSnapshot.health.data.chain_id} · #${formatInt(customSnapshot.health.data.height)} · zekko-testnet-node v${customSnapshot.health.data.version}`
+                          ? `chain=${customSnapshot.health.data.chain_id}${customSnapshot.info.data?.role ? ` · role=${customSnapshot.info.data.role}` : ''}${customSnapshot.info.data?.genesis_hash ? ` · genesis=${customSnapshot.info.data.genesis_hash.slice(0, 12)}…` : ''} · #${formatInt(customSnapshot.health.data.height)} · zekko-testnet-node v${customSnapshot.health.data.version}`
                           : 'No chain metadata returned'}
                       </span>
                     </div>

@@ -191,15 +191,15 @@ export const WalletView: React.FC = () => {
     e.preventDefault();
     setUnlockError(null);
     if (!passphrase) {
-      setUnlockError('Passphrase is required.');
+      setUnlockError('Wallet password is required.');
       return;
     }
     try {
       await afterUnlock(passphrase);
-      triggerToast('Vault unlocked');
+      triggerToast('Wallet unlocked');
     } catch (err: unknown) {
       if (err instanceof DecryptError) {
-        setUnlockError('Incorrect passphrase.');
+        setUnlockError('Incorrect wallet password.');
       } else {
         setUnlockError(errMessage(err, 'Unlock failed'));
       }
@@ -243,7 +243,7 @@ export const WalletView: React.FC = () => {
   const handleDelete = async (name: string) => {
     if (
       !window.confirm(
-        `Delete "${name}" from this device? Ensure you have a seed backup.`
+        `Remove "${name}" from this device? Make sure you have your 24 recovery words saved.`
       )
     ) {
       return;
@@ -346,8 +346,7 @@ export const WalletView: React.FC = () => {
           onClose={() => setShowCreate(false)}
           onCreated={async (pass, name) => {
             await afterUnlock(pass, name);
-            setShowCreate(false);
-            triggerToast('PQ wallet created');
+            triggerToast('Wallet created');
           }}
         />
       )}
@@ -357,7 +356,7 @@ export const WalletView: React.FC = () => {
           onRestored={async (pass, name) => {
             await afterUnlock(pass, name);
             setShowRestore(false);
-            triggerToast('PQ wallet restored');
+            triggerToast('Wallet restored');
           }}
         />
       )}

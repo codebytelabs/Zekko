@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Client-signed post-quantum hybrid transaction parsing and verification.
 //!
-//! Every user transaction on `zekko-testnet-1` arrives wrapped in a versioned
+//! Every user transaction on `zekko-testnet-2` arrives wrapped in a versioned
 //! [`HybridEnvelope`] signed client-side (browser WASM or Chrome extension).
 //! Private keys are never transmitted to or stored by the node.
 
@@ -11,19 +11,22 @@ use zekko_crypto::agility::verify_envelope;
 use zekko_types::{Address, Hash, HybridEnvelope, ZEK_PER_ZKO};
 
 /// Canonical chain identifier for the Zekko Public PQ Testnet.
-pub const CHAIN_ID: &str = "zekko-testnet-1";
+pub const CHAIN_ID: &str = "zekko-testnet-2";
 
 /// Human-readable network name.
-pub const CHAIN_NAME: &str = "Zekko PQ Public Testnet";
+pub const CHAIN_NAME: &str = "Zekko PQ Public Testnet 2";
 
 /// Domain separation tag required on all user transfer envelopes.
-pub const TX_DOMAIN: &str = "zekko-testnet-1:tx:v1";
+pub const TX_DOMAIN: &str = "zekko-testnet-2:tx:v1";
 
 /// Domain separation tag required on all AMM swap envelopes (used by `amm`).
-pub const SWAP_DOMAIN: &str = "zekko-testnet-1:swap:v1";
+pub const SWAP_DOMAIN: &str = "zekko-testnet-2:swap:v1";
 
 /// Domain separation tag used on node faucet attestation envelopes (used by `faucet`).
-pub const FAUCET_DOMAIN: &str = "zekko-testnet-1:faucet:v1";
+pub const FAUCET_DOMAIN: &str = "zekko-testnet-2:faucet:v1";
+
+/// Domain separation tag used on sealed block signature envelopes.
+pub const BLOCK_DOMAIN: &str = "zekko-testnet-2:block:v1";
 
 /// Context string matching `@zekko/pq-sdk` (`zekko-wasm`) and `zekko-crypto`.
 const HYBRID_KEY_ID_CONTEXT: &[u8] = b"ZEKKO_HYBRID_ID_v1";
@@ -237,7 +240,7 @@ pub struct VerifiedTransfer {
 /// Errors returned when validating a client-signed hybrid transaction.
 #[derive(Debug, Error)]
 pub enum TxValidationError {
-    /// Classical-only schemes are rejected on `zekko-testnet-1`.
+    /// Classical-only schemes are rejected on `zekko-testnet-2`.
     #[error("post-quantum signature required: scheme `{0}` is classical-only")]
     ClassicalDowngradeRejected(String),
 
@@ -369,20 +372,32 @@ pub fn verify_post_quantum_envelope(
     Ok(derive_address_from_envelope(env))
 }
 
-/// Verify a [`HybridEnvelope`] wrapping a [`TransferIntent`] and extract validated transfer fields.
+/// Verify a [`HybridEnvelope`] wrapping a [`TransferIntent`] against the default
+/// [`CHAIN_ID`] and [`TX_DOMAIN`], extracting validated transfer fields.
 pub fn verify_and_parse_transfer_tx(
     env: &HybridEnvelope,
     now_unix: u64,
 ) -> Result<VerifiedTransfer, TxValidationError> {
-    let derived_addr = verify_post_quantum_envelope(env, TX_DOMAIN)?;
+    verify_and_parse_transfer_tx_for_chain(env, now_unix, CHAIN_ID, TX_DOMAIN)
+}
+
+/// Verify a [`HybridEnvelope`] wrapping a [`TransferIntent`] against an explicit
+/// `expected_chain_id` and `expected_tx_domain`, extracting validated transfer fields.
+pub fn verify_and_parse_transfer_tx_for_chain(
+    env: &HybridEnvelope,
+    now_unix: u64,
+    expected_chain_id: &str,
+    expected_tx_domain: &str,
+) -> Result<VerifiedTransfer, TxValidationError> {
+    let derived_addr = verify_post_quantum_envelope(env, expected_tx_domain)?;
     let derived_bech32 = derived_addr.to_bech32m();
 
     let intent: TransferIntent = serde_json::from_slice(&env.payload)
         .map_err(|e| TxValidationError::InvalidPayload(e.to_string()))?;
 
-    if intent.chain_id != CHAIN_ID {
+    if intent.chain_id != expected_chain_id {
         return Err(TxValidationError::WrongChainId {
-            expected: CHAIN_ID.to_owned(),
+            expected: expected_chain_id.to_owned(),
             actual: intent.chain_id,
         });
     }

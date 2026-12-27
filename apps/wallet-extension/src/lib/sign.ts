@@ -15,11 +15,13 @@ import {
 
 export type LocalHybridScheme =
   | 'hybrid-ed25519-mldsa65'
-  | 'hybrid-secp256k1-mldsa65';
+  | 'hybrid-secp256k1-mldsa65'
+  | 'hybrid-ed25519-mldsa87'
+  | 'hybrid-secp256k1-mldsa87';
 
 export interface LocalHybridWallet extends HybridKeypair {
   scheme: LocalHybridScheme;
-  /** Primary display address: 0x EVM address for secp256k1 hybrid, or keyIdHex for Ed25519 hybrid. */
+  /** Primary display identifier: companion 0x address for secp256k1 hybrid, or keyIdHex for Ed25519 hybrid. */
   address: string;
 }
 

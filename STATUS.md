@@ -1,7 +1,7 @@
 # Zekko Scan Developer Preview (`zekko-pq`) — Implementation Status
 
 > **Last Updated:** 2026-12-22 · **Baseline SHA:** `352b3f72` · **Scanner MSRV:** `rustc 1.85+` (CI pinned: `1.100.1`) · **License:** `MIT OR Apache-2.0`
-> **Release Target:** [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (**prebuilt binaries + `SHA256SUMS.txt` + live Git tag on `352b3f729a1dca23fc0049530f319ff3d12ef5f7`**, verified on Rust `1.85.0`, `1.87.0`, and `1.100.1`; existing `v0.1.0-scanner` remains immutable at `52635819`).
+> **Release Target:** [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (**prebuilt binaries + `SHA256SUMS.txt` + live Git tag on `352b3f729a1dca23fc0049530f319ff3d12ef5f7`**, verified on Rust `1.85.0`, `1.87.0`, and `1.100.1`; existing `v0.1.0-scanner` remains pinned at `52635819`).
 > **Audit Status:** **Pending.** Do not use for production custody, real assets, or customer secrets.
 > **Standards Note:** ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module.
 
@@ -42,10 +42,11 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview | `wasm32-unknown-unknown` build (`246.36 KiB` gzipped `.wasm`), `wasm-bindgen = "0.2.130"` |
 | `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Released (`v0.1.1-scanner` prebuilt + Git tag; not on crates.io) | Offline `repo` &amp; `keys` scanner (CycloneDX 1.6 CBOM, SARIF 2.1.0, Markdown/JSON, `--fail-on`, `--fail-under`); verified on Rust `1.85.0`, `1.87.0`, and `1.100.1` |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness (not a protocol audit) |
-| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-1` `redb` node (`30 s` default idle heartbeat, `2 s` active sealer), REST + JSON-RPC 2.0 + `/ws`, faucet, AMM pools (`ZKO-USDC`, `ZKO-WBTC`) |
+| `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-2` `redb` node (`30 s` default idle heartbeat, `2 s` active sealer), signed blocks, verifying follower (`ZEKKO_FOLLOW_URL`), offline snapshot `export`/`import`, REST + JSON-RPC 2.0 + `/ws`, faucet, AMM pools (`ZKO-USDC`, `ZKO-WBTC`) |
+| `zekko-wallet` | [`crates/zekko-wallet`](crates/zekko-wallet) | Source preview | Offline Rust CLI wallet (24 BIP-39 words, Argon2id + AES-256-GCM keystore, `zeroize`, `0600` files, offline sign/broadcast) |
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | Source preview | TypeScript/ESM wrapper (`tsc` + `vitest run`) over `zekko-wasm` |
 | `@zekko/design-tokens` | [`packages/design-tokens`](packages/design-tokens) | Internal | Sovereign Lattice Vault tokens, Tailwind preset |
-| `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | Internal preview | `window.zekko` connector, RPC/WS client, evaluation Web Vault (`file:../pq-sdk`) |
+| `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | Internal preview | `window.zekko` connector, RPC/WS client, Zekko Wallet (this browser) (`file:../pq-sdk`) |
 | `apps/web` | [`apps/web`](apps/web) | Preview | Next.js 15 docs, playground, status, and optional testnet demo pages |
 | `wallet-extension` | [`apps/wallet-extension`](apps/wallet-extension) | Source preview | Chrome MV3 local-signing extension for testnet evaluation |
 | `pq-playground` | [`apps/pq-playground`](apps/pq-playground) | Source preview | Standalone zero-backend browser WASM verification demo |
@@ -60,13 +61,15 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 
 - **Web (`apps/web`):** [`https://zekko.network`](https://zekko.network)
 - **Node (`zekko-testnet-node`):** [`https://testnet-rpc.zekko.network`](https://testnet-rpc.zekko.network) (`wss://testnet-rpc.zekko.network/ws`)
-- **Prior Live QA Report:** [`docs/QA_REPORT_LIVE.md`](docs/QA_REPORT_LIVE.md) covers prior commit `ed3b6d3c`, **not** a blanket audit or the upcoming release candidate. Repeat L07 staging verification against the exact release SHA and immutable image digest before announcing.
+- **Prior Live QA Report:** [`docs/QA_REPORT_LIVE.md`](docs/QA_REPORT_LIVE.md) covers prior commit `ed3b6d3c`, **not** a blanket audit or the upcoming release candidate. Repeat L07 staging verification against the exact release SHA and pinned image digest before announcing.
 - **Release Runbook:** [`docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md`](docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md)
 
 ---
 
 ## Scope Boundaries &amp; Archived Work
 
+- **Honesty &amp; sovereignty docs:** [`docs/IF_ZEKKO_DISAPPEARS.md`](docs/IF_ZEKKO_DISAPPEARS.md) ([`/docs/if-zekko-disappears`](https://zekko.network/docs/if-zekko-disappears)), [`docs/STATE_COMMITMENT.md`](docs/STATE_COMMITMENT.md), [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md), [`docs/KILL_SWITCH_DRILL.md`](docs/KILL_SWITCH_DRILL.md), and [`/docs/what-zekko-is`](https://zekko.network/docs/what-zekko-is).
+- **Explicit non-features today:** No privacy or zk-SNARK features exist; not EVM-compatible (MetaMask cannot natively sign ML-DSA-65); single-node loopback load only (`485.44 tx/s` transfers, `268.00 tx/s` swaps in [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md) — not WAN consensus TPS); not decentralized or immutable consensus today (single-operator sealer on `zekko-testnet-2`; verifying followers supported).
 - Legacy L1 blockchain, BFT consensus, libp2p networking, and Plonky3 zkVM prototype are archived on git branch `archive/l1-prototype-2026`.
 - **Audit pending.** Independent third-party cryptographic and implementation audit has not occurred.
 - **Security disclosure:** [`SECURITY.md`](SECURITY.md) (`codebyte.devs@gmail.com` or GitHub Private Security Advisories).

@@ -33,10 +33,12 @@ parking_lot        = { workspace = true }
 blake3             = { workspace = true }
 hex                = { workspace = true }
 redb               = { workspace = true }
+rand               = { workspace = true }
+zeroize            = { workspace = true }
+reqwest            = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 tempfile = "3"
-reqwest  = { version = "0.12", default-features = false, features = ["json"] }
 
 [lints]
 workspace = true

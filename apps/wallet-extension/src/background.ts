@@ -137,7 +137,7 @@ const store: ApprovalStore = {
       rpcUrl,
     });
     const origins = await readStorage<string[]>(chrome.storage.local, APPROVED_ORIGINS_KEY, []);
-    broadcastEventToOrigins(origins, 'chainChanged', 'zekko-testnet-1');
+    broadcastEventToOrigins(origins, 'chainChanged', 'zekko-testnet-2');
   },
   openApprovalPopup: async () => {
     await openOrFocusApprovalPopup();

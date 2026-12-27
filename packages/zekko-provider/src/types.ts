@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 /**
- * Canonical types, network constants, and wire DTOs for `zekko-testnet-1`
+ * Canonical types, network constants, and wire DTOs for `zekko-testnet-2`
  * and the `window.zekko` wallet connector standard.
  */
 
@@ -9,19 +9,19 @@ import type { CryptoScheme, HybridEnvelope } from '@zekko/pq-sdk';
 export type { CryptoScheme, HybridEnvelope };
 
 /** Canonical chain identifier for the Zekko Public PQ Testnet. */
-export const ZEKKO_CHAIN_ID = 'zekko-testnet-1';
+export const ZEKKO_CHAIN_ID = 'zekko-testnet-2';
 
 /** Human-readable network name. */
-export const ZEKKO_CHAIN_NAME = 'Zekko PQ Public Testnet';
+export const ZEKKO_CHAIN_NAME = 'Zekko PQ Public Testnet 2';
 
 /** Domain separation string for transfer intents. */
-export const ZEKKO_TX_DOMAIN = 'zekko-testnet-1:tx:v1';
+export const ZEKKO_TX_DOMAIN = 'zekko-testnet-2:tx:v1';
 
 /** Domain separation string for AMM swap intents. */
-export const ZEKKO_SWAP_DOMAIN = 'zekko-testnet-1:swap:v1';
+export const ZEKKO_SWAP_DOMAIN = 'zekko-testnet-2:swap:v1';
 
 /** Domain separation string for faucet attestation envelopes. */
-export const ZEKKO_FAUCET_DOMAIN = 'zekko-testnet-1:faucet:v1';
+export const ZEKKO_FAUCET_DOMAIN = 'zekko-testnet-2:faucet:v1';
 
 /** Default post-quantum hybrid signature scheme used on testnet. */
 export const ZEKKO_DEFAULT_SCHEME: TestnetHybridScheme = 'hybrid-ed25519-mldsa65';
@@ -127,6 +127,9 @@ export interface HealthResponse {
 export interface ChainInfo {
   chain_id: string;
   chain_name: string;
+  genesis_hash?: string;
+  role?: 'leader' | 'follower' | string;
+  follow_url?: string;
   height: number;
   state_root: string;
   total_issued_zek: string;
@@ -351,6 +354,8 @@ export interface ZekkoAccount {
   scheme: string;
   keyIdHex: string;
   ethAddress?: string;
+  /** Optional local display label chosen when creating or restoring the wallet. */
+  label?: string;
 }
 
 /** Standard RPC methods supported by `window.zekko`. */

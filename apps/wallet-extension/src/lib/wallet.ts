@@ -56,16 +56,16 @@ export const MIN_PBKDF2_ITERATIONS = 100_000;
 export const MAX_PBKDF2_ITERATIONS = 2_000_000;
 const LEGACY_ITERATIONS = 100_000;
 
-/** Minimum passphrase length (in Unicode code points) for creating new vaults. Mirrors `@zekko/provider`. */
-export const MIN_NEW_VAULT_PASSPHRASE_LENGTH = 15;
+/** Minimum wallet password length (in Unicode code points) for creating new wallets. Mirrors `@zekko/provider`. */
+export const MIN_NEW_VAULT_PASSPHRASE_LENGTH = 12;
 
-/** Shared guidance copy for new vault passphrase entry points. Mirrors `@zekko/provider`. */
+/** Shared guidance copy for new wallet password entry points. Mirrors `@zekko/provider`. */
 export const NEW_VAULT_PASSPHRASE_GUIDANCE =
-  'Minimum 15 characters (Unicode code points). Paste, spaces, and long passphrases are allowed and preserved verbatim. Use a unique, long passphrase and keep an encrypted backup; this minimum is a creation floor, not a claim about offline vault security.';
+  'Encrypts your wallet on this device only. Your 24 recovery words are your real backup. If you lose them and clear this browser, funds are gone.';
 
 /** Required warning displayed before wallet creation or seed import. Mirrors `@zekko/provider`. */
 export const TESTNET_ONLY_WALLET_WARNING =
-  'Testnet only. Do not use a wallet or seed that holds real assets.';
+  'Testnet only. Do not use a wallet or recovery phrase that holds real assets.';
 
 /** Count Unicode code points without trimming, normalizing, or truncating. */
 export function countCodePoints(value: string): number {
@@ -73,22 +73,22 @@ export function countCodePoints(value: string): number {
 }
 
 /**
- * Validate a passphrase for creating a new vault or restoring from a raw seed.
+ * Validate a wallet password for creating a new wallet or restoring from a recovery phrase/seed.
  * Returns `null` when valid, or an error message when too short.
  * Never trims, normalizes, truncates, or imposes character-class rules.
  */
 export function validateNewVaultPassphrase(passphrase: string): string | null {
   if (!passphrase) {
-    return 'Passphrase cannot be empty.';
+    return 'Wallet password cannot be empty.';
   }
   if (countCodePoints(passphrase) < MIN_NEW_VAULT_PASSPHRASE_LENGTH) {
-    return `Use a passphrase of at least ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (Unicode code points). Spaces and pasted phrases are allowed.`;
+    return `Use a wallet password of at least ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters. Spaces and pasted phrases are allowed.`;
   }
   return null;
 }
 
 export class DecryptError extends Error {
-  constructor(message = 'Incorrect passphrase') {
+  constructor(message = 'Incorrect wallet password') {
     super(message);
     this.name = 'DecryptError';
   }
@@ -107,7 +107,16 @@ function assertValidIterations(iterations: number): void {
 }
 
 function isValidWalletScheme(value: unknown): value is WalletScheme {
-  return value === 'hybrid-ed25519-mldsa65' || value === 'hybrid-secp256k1-mldsa65';
+  return (
+    value === 'hybrid-ed25519-mldsa65' ||
+    value === 'hybrid-secp256k1-mldsa65' ||
+    value === 'hybrid-ed25519-mldsa87' ||
+    value === 'hybrid-secp256k1-mldsa87'
+  );
+}
+
+function isSecp256k1WalletScheme(scheme: WalletScheme): boolean {
+  return scheme === 'hybrid-secp256k1-mldsa65' || scheme === 'hybrid-secp256k1-mldsa87';
 }
 
 function encodeAad(aad: VaultAad): Uint8Array {
@@ -123,11 +132,11 @@ function encodeAad(aad: VaultAad): Uint8Array {
   );
 }
 
-/** Derive and validate canonical wallet display address from authenticated decrypted secrets. */
+/** Derive and validate canonical wallet display identifier from authenticated decrypted secrets. */
 export function deriveAddressFromSecrets(secrets: WalletSecrets): string {
-  if (secrets.scheme === 'hybrid-secp256k1-mldsa65') {
+  if (isSecp256k1WalletScheme(secrets.scheme)) {
     if (!secrets.ethAddress || !/^0x[0-9a-fA-F]{40}$/.test(secrets.ethAddress)) {
-      throw new DecryptError('Corrupt wallet: missing or invalid EVM address for secp256k1 scheme');
+      throw new DecryptError('Corrupt wallet: missing or invalid companion 0x address for secp256k1 scheme');
     }
     return secrets.ethAddress;
   }
@@ -410,6 +419,36 @@ export async function loadWalletsFromStorage(
   if (!anyOk && anyFail) throw new DecryptError();
   if (anyOk) await setWallets(migrated);
   return decrypted;
+}
+
+/** Return stored wallet names without decrypting any secrets. */
+export async function listStoredWalletNames(): Promise<string[]> {
+  return (await getWallets()).map((w) => w.name);
+}
+
+/**
+ * Re-authenticate with the wallet password and decrypt the stored 32-byte seed hex
+ * for a single named wallet. Does not modify stored data on failure.
+ */
+export async function loadWalletSeedHexByName(
+  name: string,
+  passphrase: string
+): Promise<string> {
+  if (!passphrase) {
+    throw new DecryptError('Wallet password is required.');
+  }
+  const list = await getWallets();
+  const target = list.find((w) => w.name === name);
+  if (!target) {
+    throw new Error(`Wallet "${name}" was not found on this device.`);
+  }
+  const { secrets } = await migrateWallet(target, passphrase);
+  if (!secrets.seedHex || !/^[0-9a-fA-F]{64}$/.test(secrets.seedHex)) {
+    throw new Error(
+      'This wallet was created before recovery phrase support. Create a new wallet to get a 24-word recovery phrase.'
+    );
+  }
+  return secrets.seedHex.toLowerCase();
 }
 
 export async function deleteWalletFromStorage(name: string): Promise<void> {

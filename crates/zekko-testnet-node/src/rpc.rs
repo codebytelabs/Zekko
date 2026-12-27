@@ -12,8 +12,11 @@ use crate::amm::{
 use crate::faucet::{
     FaucetDripResponse, FaucetError, FaucetRequest, FaucetService, RateLimitScope,
 };
-use crate::state::{BlockDetail, BlocksPage, ChainInfo, NodeError, NodeState, TxsPage, WsEvent};
-use crate::tx::{TxRecord, CHAIN_ID};
+use crate::genesis::GenesisResponse;
+use crate::state::{
+    BlockDetail, BlocksPage, ChainInfo, NodeError, NodeState, SyncBlocksResponse, TxsPage, WsEvent,
+};
+use crate::tx::TxRecord;
 use axum::async_trait;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{
@@ -77,12 +80,11 @@ pub fn build_router(state: NodeState) -> Router {
 
 /// Build the Axum [`Router`] with an explicit comma-separated CORS origin string.
 pub fn build_router_with_cors(state: NodeState, cors_origins: &str) -> Router {
-    build_router_inner(
-        state,
-        cors_origins,
-        FaucetService::from_env(),
-        parse_trust_proxy_hops_env(),
-    )
+    let faucet = match state.sealer_signer() {
+        Some(signer) => FaucetService::from_env_with_signer(signer),
+        None => FaucetService::from_env(),
+    };
+    build_router_inner(state, cors_origins, faucet, parse_trust_proxy_hops_env())
 }
 
 /// Build the Axum [`Router`] with explicit CORS origins and a custom faucet cooldown (for tests).
@@ -91,12 +93,15 @@ pub fn build_router_with_faucet_cooldown(
     cors_origins: &str,
     faucet_cooldown_secs: u64,
 ) -> Router {
-    build_router_inner(
-        state,
-        cors_origins,
-        FaucetService::new(faucet_cooldown_secs),
-        DEFAULT_TRUST_PROXY_HOPS,
-    )
+    let faucet = match state.sealer_signer() {
+        Some(signer) => FaucetService::with_limits_and_signer(
+            faucet_cooldown_secs,
+            crate::faucet::DEFAULT_FAUCET_IP_MAX_PER_HOUR,
+            signer,
+        ),
+        None => FaucetService::new(faucet_cooldown_secs),
+    };
+    build_router_inner(state, cors_origins, faucet, DEFAULT_TRUST_PROXY_HOPS)
 }
 
 /// Build the Axum [`Router`] with explicit CORS origins, faucet limits, and trusted proxy hops.
@@ -107,12 +112,15 @@ pub fn build_router_with_limits(
     faucet_ip_max_per_hour: usize,
     trust_proxy_hops: u8,
 ) -> Router {
-    build_router_inner(
-        state,
-        cors_origins,
-        FaucetService::with_limits(faucet_cooldown_secs, faucet_ip_max_per_hour),
-        trust_proxy_hops,
-    )
+    let faucet = match state.sealer_signer() {
+        Some(signer) => FaucetService::with_limits_and_signer(
+            faucet_cooldown_secs,
+            faucet_ip_max_per_hour,
+            signer,
+        ),
+        None => FaucetService::with_limits(faucet_cooldown_secs, faucet_ip_max_per_hour),
+    };
+    build_router_inner(state, cors_origins, faucet, trust_proxy_hops)
 }
 
 fn build_router_inner(
@@ -133,6 +141,8 @@ fn build_router_inner(
         .route("/metrics", get(handle_metrics))
         .route("/v1/metrics", get(handle_metrics_json))
         .route("/v1/info", get(handle_info))
+        .route("/v1/genesis", get(handle_genesis))
+        .route("/v1/sync/blocks", get(handle_sync_blocks))
         .route("/v1/blocks", get(handle_blocks))
         .route("/v1/blocks/:height", get(handle_block_by_height))
         .route("/v1/txs", get(handle_txs))
@@ -238,7 +248,7 @@ impl FromRequestParts<AppState> for ClientIp {
 pub struct HealthResponse {
     /// Service status (`"ok"`).
     pub status: String,
-    /// Chain identifier (`"zekko-testnet-1"`).
+    /// Chain identifier (`"zekko-testnet-2"`).
     pub chain_id: String,
     /// Current tip block height.
     pub height: u64,
@@ -251,7 +261,7 @@ pub struct HealthResponse {
 /// JSON telemetry payload returned by `GET /v1/metrics` and `GET /metrics?format=json`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NodeMetrics {
-    /// Chain identifier (`"zekko-testnet-1"`).
+    /// Chain identifier (`"zekko-testnet-2"`).
     pub chain_id: String,
     /// Current tip block height.
     pub height: u64,
@@ -282,6 +292,15 @@ pub struct NodeMetrics {
 pub struct MetricsQuery {
     /// Optional output format override (`"json"` for JSON, Prometheus text otherwise).
     pub format: Option<String>,
+}
+
+/// Query parameters for `GET /v1/sync/blocks`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SyncBlocksQuery {
+    /// Starting block height (inclusive, default `0`).
+    pub from: Option<u64>,
+    /// Maximum number of full blocks to return (`1..=100`, default `50`).
+    pub limit: Option<usize>,
 }
 
 /// Query parameters for `GET /v1/blocks`.
@@ -353,10 +372,22 @@ impl From<NodeError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if let NodeError::ReadOnlyFollower(leader_url) = self.0 {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": format!("node is a read-only follower; submit writes to the leader at {leader_url}"),
+                    "leader_url": leader_url,
+                })),
+            )
+                .into_response();
+        }
         let status = match &self.0 {
             NodeError::NotFound(_) => StatusCode::NOT_FOUND,
             NodeError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            NodeError::Validation(_)
+            NodeError::ReadOnlyFollower(_) => StatusCode::CONFLICT,
+            NodeError::VerificationFailed(_)
+            | NodeError::Validation(_)
             | NodeError::InvalidNonce { .. }
             | NodeError::InsufficientBalance { .. }
             | NodeError::DuplicateTx(_)
@@ -434,11 +465,24 @@ async fn handle_health(State(app): State<AppState>) -> Result<Json<HealthRespons
     let height = app.node.height()?;
     Ok(Json(HealthResponse {
         status: "ok".to_owned(),
-        chain_id: CHAIN_ID.to_owned(),
+        chain_id: app.node.chain_id().to_owned(),
         height,
         uptime_secs: app.node.uptime_secs(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     }))
+}
+
+async fn handle_genesis(State(app): State<AppState>) -> Result<Json<GenesisResponse>, ApiError> {
+    Ok(Json(app.node.genesis()?))
+}
+
+async fn handle_sync_blocks(
+    State(app): State<AppState>,
+    Query(query): Query<SyncBlocksQuery>,
+) -> Result<Json<SyncBlocksResponse>, ApiError> {
+    let from = query.from.unwrap_or(0);
+    let limit = query.limit.unwrap_or(50);
+    Ok(Json(app.node.sync_blocks(from, limit)?))
 }
 
 async fn handle_metrics(
@@ -518,6 +562,9 @@ async fn handle_tx_submit(
     State(app): State<AppState>,
     Json(req): Json<SubmitEnvelopeRequest>,
 ) -> Result<Json<SubmitTxResponse>, ApiError> {
+    if let Some(leader_url) = app.node.follow_url() {
+        return Err(ApiError(NodeError::ReadOnlyFollower(leader_url.to_owned())));
+    }
     let envelope = req.into_envelope();
     let node = app.node.clone();
     let rec = tokio::task::spawn_blocking(move || node.submit_hybrid_tx(envelope))
@@ -535,6 +582,11 @@ async fn handle_faucet(
     ClientIp(client_ip): ClientIp,
     Json(req): Json<FaucetRequest>,
 ) -> Result<Json<FaucetDripResponse>, FaucetApiError> {
+    if let Some(leader_url) = app.node.follow_url() {
+        return Err(FaucetApiError(FaucetError::Node(
+            NodeError::ReadOnlyFollower(leader_url.to_owned()),
+        )));
+    }
     let node = app.node.clone();
     let faucet = Arc::clone(&app.faucet);
     let address = req.address;
@@ -565,6 +617,9 @@ async fn handle_swap_submit(
     State(app): State<AppState>,
     Json(req): Json<SubmitEnvelopeRequest>,
 ) -> Result<Json<SubmitSwapResponse>, ApiError> {
+    if let Some(leader_url) = app.node.follow_url() {
+        return Err(ApiError(NodeError::ReadOnlyFollower(leader_url.to_owned())));
+    }
     let envelope = req.into_envelope();
     let node = app.node.clone();
     let res = tokio::task::spawn_blocking(move || amm::verify_and_submit_swap(&node, envelope))
@@ -596,7 +651,7 @@ fn render_prometheus_metrics(m: &NodeMetrics) -> String {
     let mut out = String::with_capacity(1024);
     let _ = writeln!(
         out,
-        "# HELP zekko_chain_height Current tip block height of zekko-testnet-1.\n\
+        "# HELP zekko_chain_height Current tip block height of zekko-testnet-2.\n\
          # TYPE zekko_chain_height gauge\n\
          zekko_chain_height {}\n\
          # HELP zekko_uptime_seconds Node uptime in seconds.\n\
@@ -950,6 +1005,13 @@ fn to_json_val<T: Serialize>(val: T) -> Result<Value, RpcFailure> {
 }
 
 fn node_err_to_rpc(err: NodeError) -> RpcFailure {
+    if let NodeError::ReadOnlyFollower(leader_url) = err {
+        return RpcFailure::with_data(
+            -32005,
+            format!("node is a read-only follower; submit writes to the leader at {leader_url}"),
+            json!({ "leader_url": leader_url }),
+        );
+    }
     RpcFailure::new(-32000, err.to_string())
 }
 

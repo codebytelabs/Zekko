@@ -14,12 +14,13 @@
 //! `from` address remains the deterministic [`faucet_treasury_address`](crate::faucet_treasury_address).
 
 use crate::state::{now_unix, NodeError, NodeState};
-use crate::tx::{AssetId, FAUCET_DOMAIN, USDC_UNITS_PER_TOKEN};
+use crate::tx::{AssetId, USDC_UNITS_PER_TOKEN};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use zekko_crypto::signer::{AuditedSigner, HybridSigner, InMemoryHybridSigner};
@@ -139,14 +140,11 @@ struct RateLimiterState {
     seq: u64,
 }
 
-/// Abuse-resistant rate-limited faucet dispenser for `zekko-testnet-1`.
-///
-/// The ephemeral attestation signer keypair is regenerated on every node boot;
-/// see module-level docs for operational implications (RC6).
+/// Abuse-resistant rate-limited faucet dispenser backed by a persistent hybrid signer.
 pub struct FaucetService {
     cooldown_secs: u64,
     ip_max_per_hour: usize,
-    signer: Result<AuditedSigner<InMemoryHybridSigner>, String>,
+    signer: Result<Arc<AuditedSigner<InMemoryHybridSigner>>, String>,
     rate_state: Mutex<RateLimiterState>,
 }
 
@@ -161,18 +159,19 @@ impl fmt::Debug for FaucetService {
 }
 
 impl FaucetService {
+    /// Create a [`FaucetService`] using `ZEKKO_FAUCET_COOLDOWN_SECS` (default `600s`),
+    /// `ZEKKO_FAUCET_IP_MAX_PER_HOUR` (default `20/h`), and a caller-supplied persistent signer.
+    #[must_use]
+    pub fn from_env_with_signer(signer: Arc<AuditedSigner<InMemoryHybridSigner>>) -> Self {
+        let (cooldown_secs, ip_max_per_hour) = limits_from_env();
+        Self::with_limits_and_signer(cooldown_secs, ip_max_per_hour, signer)
+    }
+
     /// Create a [`FaucetService`] using `ZEKKO_FAUCET_COOLDOWN_SECS` (default `600s`)
     /// and `ZEKKO_FAUCET_IP_MAX_PER_HOUR` (default `20/h`).
     #[must_use]
     pub fn from_env() -> Self {
-        let cooldown_secs = std::env::var(ENV_FAUCET_COOLDOWN_SECS)
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_FAUCET_COOLDOWN_SECS);
-        let ip_max_per_hour = std::env::var(ENV_FAUCET_IP_MAX_PER_HOUR)
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(DEFAULT_FAUCET_IP_MAX_PER_HOUR);
+        let (cooldown_secs, ip_max_per_hour) = limits_from_env();
         Self::with_limits(cooldown_secs, ip_max_per_hour)
     }
 
@@ -189,13 +188,32 @@ impl FaucetService {
     #[must_use]
     pub fn with_limits(cooldown_secs: u64, ip_max_per_hour: usize) -> Self {
         let signer = InMemoryHybridSigner::generate(CryptoScheme::HybridEd25519MlDsa65)
-            .map(AuditedSigner::new)
+            .map(|s| Arc::new(AuditedSigner::new(s)))
             .map_err(|e| e.to_string());
 
         Self {
             cooldown_secs,
             ip_max_per_hour,
             signer,
+            rate_state: Mutex::new(RateLimiterState {
+                hits_by_ip: HashMap::new(),
+                last_by_addr: HashMap::new(),
+                seq: 0,
+            }),
+        }
+    }
+
+    /// Create a [`FaucetService`] with explicit limits and a shared persistent signer.
+    #[must_use]
+    pub fn with_limits_and_signer(
+        cooldown_secs: u64,
+        ip_max_per_hour: usize,
+        signer: Arc<AuditedSigner<InMemoryHybridSigner>>,
+    ) -> Self {
+        Self {
+            cooldown_secs,
+            ip_max_per_hour,
+            signer: Ok(signer),
             rate_state: Mutex::new(RateLimiterState {
                 hits_by_ip: HashMap::new(),
                 last_by_addr: HashMap::new(),
@@ -217,7 +235,7 @@ impl FaucetService {
     }
 
     /// Validate `raw_address`, enforce per-address cooldown and per-IP hourly quota,
-    /// sign an attestation envelope over [`FAUCET_DOMAIN`], and enqueue the faucet drip.
+    /// sign an attestation envelope over `"{chain_id}:faucet:v1"`, and enqueue the faucet drip.
     ///
     /// Address validation executes before touching limiter state, and limiter counters
     /// are recorded only after successful mempool admission.
@@ -286,8 +304,10 @@ impl FaucetService {
         let seq = guard.seq;
         let ts_unix = now_unix();
 
+        let chain_id = state.chain_id();
+        let faucet_domain = state.faucet_domain();
         let payload = serde_json::to_vec(&json!({
-            "chain_id": crate::tx::CHAIN_ID,
+            "chain_id": chain_id,
             "to": canonical_addr,
             "amounts": {
                 AssetId::Zko.symbol(): FAUCET_DRIP_ZKO.to_string(),
@@ -299,7 +319,7 @@ impl FaucetService {
         .map_err(|e| FaucetError::Signing(format!("serialize faucet payload: {e}")))?;
 
         let envelope = signer
-            .sign_envelope(FAUCET_DOMAIN, &payload)
+            .sign_envelope(&faucet_domain, &payload)
             .map_err(|e| FaucetError::Signing(e.to_string()))?;
 
         let record = state.submit_faucet_drip(addr, FAUCET_DRIP_ZKO, FAUCET_DRIP_USDC, envelope)?;
@@ -342,6 +362,18 @@ impl FaucetService {
             next_allowed_unix,
         })
     }
+}
+
+fn limits_from_env() -> (u64, usize) {
+    let cooldown_secs = std::env::var(ENV_FAUCET_COOLDOWN_SECS)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_FAUCET_COOLDOWN_SECS);
+    let ip_max_per_hour = std::env::var(ENV_FAUCET_IP_MAX_PER_HOUR)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_FAUCET_IP_MAX_PER_HOUR);
+    (cooldown_secs, ip_max_per_hour)
 }
 
 fn prune_window(hits: &mut VecDeque<Instant>, now: Instant, window: Duration) {

@@ -6,62 +6,43 @@ import Link from 'next/link';
 import {
   Check,
   Copy,
+  Download,
   Droplets,
+  Eye,
   KeyRound,
   Loader2,
   Lock,
   LogOut,
   RefreshCw,
+  Settings,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
 import {
-  MIN_NEW_VAULT_PASSPHRASE_LENGTH,
-  NEW_VAULT_PASSPHRASE_GUIDANCE,
   TESTNET_ONLY_WALLET_WARNING,
-  countCodePoints,
   formatAssetAmount,
   shortenZkAddress,
+  splitMnemonicWords,
   useZekko,
-  validateNewVaultPassphrase,
-  type TestnetHybridScheme,
 } from '@zekko/provider';
 import { useAppShell } from './AppProviders';
-import { DualSealBadge } from './DualSealBadge';
-import { formatGroupedDecimal } from '@/components/wallet/walletHelpers';
+import {
+  downloadJsonFile,
+  formatGroupedDecimal,
+} from '@/components/wallet/walletHelpers';
+import { TechnicalDetailsDisclosure } from '@/components/wallet/TechnicalDetailsDisclosure';
+import { RecoveryWordsGrid } from '@/components/wallet/RecoveryWordsGrid';
+import {
+  WalletSetupFlow,
+  type RestoreMethod,
+} from '@/components/wallet/WalletSetupFlow';
 
 type DrawerTab = 'web-vault' | 'extension';
-type VaultFormMode = 'create' | 'import';
-
-const HYBRID_SCHEME_OPTIONS: readonly {
-  value: TestnetHybridScheme;
-  label: string;
-  detail: string;
-}[] = [
-  {
-    value: 'hybrid-ed25519-mldsa65',
-    label: 'Ed25519 + ML-DSA-65 (Recommended)',
-    detail: 'NIST Cat 3, 1,984 B public key, 3,373 B signature',
-  },
-  {
-    value: 'hybrid-secp256k1-mldsa65',
-    label: 'secp256k1 + ML-DSA-65 (EVM-Compatible)',
-    detail: 'Derives 0x address + zk1 address, 3,373 B signature',
-  },
-  {
-    value: 'hybrid-ed25519-mldsa87',
-    label: 'Ed25519 + ML-DSA-87 (Cat 5 Maximum)',
-    detail: 'NIST Cat 5, 4,691 B hybrid signature',
-  },
-  {
-    value: 'hybrid-secp256k1-mldsa87',
-    label: 'secp256k1 + ML-DSA-87 (EVM Cat 5)',
-    detail: 'NIST Cat 5 with EVM key binding',
-  },
-];
 
 export function WalletDrawer(): React.ReactElement | null {
-  const { isWalletDrawerOpen, closeWalletDrawer, resetOnboarding } = useAppShell();
+  const { isWalletDrawerOpen, closeWalletDrawer, resetOnboarding, markOnboardingStep } =
+    useAppShell();
   const {
     account,
     mode,
@@ -76,9 +57,8 @@ export function WalletDrawer(): React.ReactElement | null {
     error,
     clearError,
     connectExtension,
-    createWebWallet,
-    importWebWallet,
     unlockWebWallet,
+    revealMnemonic,
     lockWallet,
     disconnect,
     refreshBalances,
@@ -86,15 +66,51 @@ export function WalletDrawer(): React.ReactElement | null {
   } = useZekko();
 
   const [tab, setTab] = useState<DrawerTab>('web-vault');
-  const [vaultFormMode, setVaultFormMode] = useState<VaultFormMode>('create');
   const [passphrase, setPassphrase] = useState<string>('');
-  const [seedHex, setSeedHex] = useState<string>('');
-  const [scheme, setScheme] = useState<TestnetHybridScheme>(
-    'hybrid-ed25519-mldsa65'
-  );
   const [localError, setLocalError] = useState<string | null>(null);
   const [copiedAddr, setCopiedAddr] = useState<boolean>(false);
-  const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [confirmRemove, setConfirmRemove] = useState<boolean>(false);
+  const [holdingReadyStep, setHoldingReadyStep] = useState<boolean>(false);
+  const [showRestoreExisting, setShowRestoreExisting] = useState<boolean>(false);
+  const [restoreMethod, setRestoreMethod] = useState<RestoreMethod>('mnemonic');
+
+  // Drawer Settings: Show recovery words (never persisted, cleared on hide/close/lock)
+  const [showRevealPrompt, setShowRevealPrompt] = useState<boolean>(false);
+  const [revealPassword, setRevealPassword] = useState<string>('');
+  const [revealedWords, setRevealedWords] = useState<string[] | null>(null);
+  const [revealBusy, setRevealBusy] = useState<boolean>(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  const clearSensitiveDrawerState = useCallback((): void => {
+    setPassphrase('');
+    setRevealPassword('');
+    setRevealedWords(null);
+    setRevealError(null);
+    setShowRevealPrompt(false);
+    setConfirmRemove(false);
+    setBackupNotice(null);
+  }, []);
+
+  // Wipe revealed mnemonic & passwords whenever drawer closes
+  useEffect(() => {
+    if (!isWalletDrawerOpen) {
+      clearSensitiveDrawerState();
+      setHoldingReadyStep(false);
+      setShowRestoreExisting(false);
+    }
+  }, [isWalletDrawerOpen, clearSensitiveDrawerState]);
+
+  // Wipe revealed mnemonic & passwords if wallet locks or disconnects
+  useEffect(() => {
+    if (!account) {
+      setRevealPassword('');
+      setRevealedWords(null);
+      setRevealError(null);
+      setShowRevealPrompt(false);
+      setConfirmRemove(false);
+    }
+  }, [account]);
 
   useEffect(() => {
     if (!isWalletDrawerOpen) return;
@@ -124,56 +140,20 @@ export function WalletDrawer(): React.ReactElement | null {
       setLocalError(null);
       clearError();
       if (!passphrase) {
-        setLocalError('Enter your vault passphrase to unlock.');
+        setLocalError('Enter your wallet password to unlock.');
         return;
       }
       try {
         await unlockWebWallet(passphrase);
         setPassphrase('');
+        markOnboardingStep('wallet');
       } catch (err) {
         setLocalError(
-          err instanceof Error ? err.message : 'Unable to unlock Web Vault.'
+          err instanceof Error ? err.message : 'Unable to unlock wallet.'
         );
       }
     },
-    [passphrase, unlockWebWallet, clearError]
-  );
-
-  const handleCreateOrImport = useCallback(
-    async (ev: React.FormEvent<HTMLFormElement>): Promise<void> => {
-      ev.preventDefault();
-      setLocalError(null);
-      clearError();
-      const passphraseError = validateNewVaultPassphrase(passphrase);
-      if (passphraseError !== null) {
-        setLocalError(passphraseError);
-        return;
-      }
-      try {
-        if (vaultFormMode === 'create') {
-          await createWebWallet(passphrase, scheme);
-        } else {
-          await importWebWallet(seedHex, passphrase, scheme);
-        }
-        setPassphrase('');
-        setSeedHex('');
-      } catch (err) {
-        setLocalError(
-          err instanceof Error
-            ? err.message
-            : 'Failed to initialize Web Vault.'
-        );
-      }
-    },
-    [
-      passphrase,
-      seedHex,
-      scheme,
-      vaultFormMode,
-      createWebWallet,
-      importWebWallet,
-      clearError,
-    ]
+    [passphrase, unlockWebWallet, clearError, markOnboardingStep]
   );
 
   const handleConnectExtension = useCallback(async (): Promise<void> => {
@@ -181,6 +161,7 @@ export function WalletDrawer(): React.ReactElement | null {
     clearError();
     try {
       await connectExtension();
+      markOnboardingStep('wallet');
     } catch (err) {
       setLocalError(
         err instanceof Error
@@ -188,16 +169,72 @@ export function WalletDrawer(): React.ReactElement | null {
           : 'Unable to connect Chrome Extension.'
       );
     }
-  }, [connectExtension, clearError]);
+  }, [connectExtension, clearError, markOnboardingStep]);
 
-  const handleResetVault = useCallback((): void => {
+  const handleExportBackup = useCallback((): void => {
+    if (!account) return;
+    try {
+      const json = webVault.exportEncryptedBackup();
+      downloadJsonFile(`zekko-wallet-${account.address.slice(0, 12)}.json`, json);
+      setBackupNotice('Encrypted backup downloaded.');
+      window.setTimeout(() => setBackupNotice(null), 4000);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : 'Unable to export encrypted backup.'
+      );
+    }
+  }, [account, webVault]);
+
+  const handleRevealSubmit = useCallback(
+    async (ev: React.FormEvent<HTMLFormElement>): Promise<void> => {
+      ev.preventDefault();
+      setRevealError(null);
+      if (!revealPassword) {
+        setRevealError('Enter your wallet password to show recovery words.');
+        return;
+      }
+      setRevealBusy(true);
+      try {
+        const phrase = await revealMnemonic(revealPassword);
+        setRevealPassword('');
+        setRevealedWords(splitMnemonicWords(phrase));
+      } catch (err) {
+        setRevealError(
+          err instanceof Error ? err.message : 'Incorrect wallet password.'
+        );
+      } finally {
+        setRevealBusy(false);
+      }
+    },
+    [revealPassword, revealMnemonic]
+  );
+
+  const handleHideRevealedWords = useCallback((): void => {
+    setRevealedWords(null);
+    setRevealPassword('');
+    setRevealError(null);
+    setShowRevealPrompt(false);
+  }, []);
+
+  const handleLock = useCallback((): void => {
+    clearSensitiveDrawerState();
+    lockWallet();
+  }, [clearSensitiveDrawerState, lockWallet]);
+
+  const handleRemoveWallet = useCallback((): void => {
+    clearSensitiveDrawerState();
     webVault.clearVault();
     disconnect();
     resetOnboarding();
-    setConfirmReset(false);
-    setPassphrase('');
     setLocalError(null);
-  }, [webVault, disconnect, resetOnboarding]);
+  }, [clearSensitiveDrawerState, webVault, disconnect, resetOnboarding]);
+
+  const handleSetupComplete = useCallback((): void => {
+    setShowRestoreExisting(false);
+    setHoldingReadyStep(false);
+    setLocalError(null);
+    markOnboardingStep('wallet');
+  }, [markOnboardingStep]);
 
   if (!isWalletDrawerOpen) return null;
 
@@ -216,14 +253,14 @@ export function WalletDrawer(): React.ReactElement | null {
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Zekko Post-Quantum Wallet Connector"
+        aria-label="Zekko Wallet"
         className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-hairline bg-surface text-ink-primary shadow-panel"
       >
         <div className="flex items-center justify-between border-b border-hairline px-5 py-4">
           <div className="flex items-center gap-2.5">
             <Wallet className="h-5 w-5 text-brand-primary" aria-hidden="true" />
             <h2 className="font-display text-lg font-semibold">
-              {account ? 'Connected PQ Wallet' : 'Connect Zekko Wallet'}
+              {account && !holdingReadyStep ? 'Zekko Wallet' : 'Connect Zekko Wallet'}
             </h2>
           </div>
           <button
@@ -237,7 +274,7 @@ export function WalletDrawer(): React.ReactElement | null {
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-5">
-          {activeError && (
+          {activeError && account && !holdingReadyStep && (
             <div
               role="alert"
               className="mb-4 flex items-start justify-between gap-2 rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3 text-xs text-semantic-danger"
@@ -257,21 +294,27 @@ export function WalletDrawer(): React.ReactElement | null {
             </div>
           )}
 
-          {account ? (
+          {account && !holdingReadyStep ? (
             <div className="space-y-5">
               <div className="rounded-md border border-hairline bg-raised p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs text-ink-secondary">
                     {mode === 'extension'
                       ? 'Chrome Extension (window.zekko)'
-                      : 'Encrypted Browser Web Vault'}
+                      : 'Zekko Wallet (this browser)'}
                   </span>
                   <span className="rounded-xs border border-semantic-ok/40 bg-semantic-ok-subtle px-2 py-0.5 font-mono text-xs text-semantic-ok">
                     Active
                   </span>
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
+                {account.label && (
+                  <p className="mt-2 text-sm font-semibold text-ink-primary">
+                    {account.label}
+                  </p>
+                )}
+
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <span className="truncate font-mono text-sm font-medium tabular-nums text-ink-primary">
                     {shortenZkAddress(account.address, 12, 8)}
                   </span>
@@ -296,14 +339,8 @@ export function WalletDrawer(): React.ReactElement | null {
                   {account.address}
                 </p>
 
-                {account.ethAddress && (
-                  <p className="mt-2 font-mono text-xs text-ink-secondary">
-                    EVM Key Binding: {account.ethAddress}
-                  </p>
-                )}
-
                 <div className="mt-3">
-                  <DualSealBadge scheme={account.scheme} compact />
+                  <TechnicalDetailsDisclosure account={account} compact />
                 </div>
               </div>
 
@@ -409,30 +446,179 @@ export function WalletDrawer(): React.ReactElement | null {
                   className="inline-flex items-center justify-center gap-1.5 rounded-sm border border-hairline bg-raised px-3 py-2.5 font-mono text-xs font-semibold text-ink-primary transition-colors duration-150 hover:border-brand-primary/60"
                 >
                   <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Open Web Wallet</span>
+                  <span>Open Wallet</span>
                 </Link>
               </div>
 
-              <div className="flex items-center gap-2.5 border-t border-hairline pt-4">
-                {mode === 'web-vault' && (
+              {mode === 'web-vault' && (
+                <section
+                  aria-label="Wallet Settings"
+                  className="space-y-3 rounded-md border border-hairline bg-raised p-4"
+                >
+                  <div className="flex items-center gap-2">
+                    <Settings className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
+                    <h3 className="font-display text-sm font-semibold text-ink-primary">
+                      Wallet Settings
+                    </h3>
+                  </div>
+
+                  {backupNotice && (
+                    <p
+                      role="status"
+                      className="rounded-xs border border-semantic-ok/40 bg-semantic-ok-subtle px-2.5 py-1.5 text-xs text-semantic-ok"
+                    >
+                      {backupNotice}
+                    </p>
+                  )}
+
+                  {!showRevealPrompt && !revealedWords && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRevealPrompt(true);
+                        setRevealError(null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-sm border border-hairline bg-surface px-3 py-2 text-left font-mono text-xs text-ink-primary hover:border-brand-primary/60"
+                    >
+                      <Eye className="h-3.5 w-3.5 shrink-0 text-brand-primary" aria-hidden="true" />
+                      <span>Show recovery words</span>
+                    </button>
+                  )}
+
+                  {showRevealPrompt && !revealedWords && (
+                    <form
+                      onSubmit={(ev) => void handleRevealSubmit(ev)}
+                      className="space-y-2.5 rounded-sm border border-hairline bg-void p-3"
+                    >
+                      <label
+                        htmlFor="drawer-reveal-password"
+                        className="block text-xs font-medium text-ink-secondary"
+                      >
+                        Enter Wallet Password
+                      </label>
+                      <input
+                        id="drawer-reveal-password"
+                        type="password"
+                        value={revealPassword}
+                        onChange={(ev) => setRevealPassword(ev.target.value)}
+                        placeholder="Wallet password"
+                        autoComplete="current-password"
+                        className="w-full rounded-sm border border-hairline bg-surface px-3 py-2 text-sm text-ink-primary placeholder:text-ink-muted"
+                      />
+                      {revealError && (
+                        <p role="alert" className="text-xs text-semantic-danger">
+                          {revealError}
+                        </p>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={revealBusy}
+                          className="flex-1 rounded-xs bg-brand-primary px-3 py-1.5 font-mono text-xs font-semibold text-ink-on-brand disabled:opacity-50"
+                        >
+                          {revealBusy ? 'Verifying...' : 'Show words'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleHideRevealedWords}
+                          className="rounded-xs border border-hairline bg-raised px-3 py-1.5 font-mono text-xs text-ink-secondary hover:text-ink-primary"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {revealedWords && (
+                    <div className="space-y-2.5 rounded-sm border border-brand-signal/40 bg-void p-3">
+                      <RecoveryWordsGrid
+                        words={revealedWords}
+                        defaultRevealed
+                        testId="drawer-revealed-words-grid"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleHideRevealedWords}
+                        className="w-full rounded-xs border border-hairline bg-raised px-3 py-1.5 font-mono text-xs font-medium text-ink-primary hover:border-brand-primary/60"
+                      >
+                        Hide &amp; clear words
+                      </button>
+                    </div>
+                  )}
+
+                  {hasWebVault && (
+                    <button
+                      type="button"
+                      onClick={handleExportBackup}
+                      className="flex w-full items-center gap-2 rounded-sm border border-hairline bg-surface px-3 py-2 text-left font-mono text-xs text-ink-primary hover:border-brand-primary/60"
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+                      <span>Export encrypted backup</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={lockWallet}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm border border-hairline bg-raised px-3 py-2 font-mono text-xs text-ink-primary hover:border-border-strong"
+                    onClick={handleLock}
+                    className="flex w-full items-center gap-2 rounded-sm border border-hairline bg-surface px-3 py-2 text-left font-mono text-xs text-ink-primary hover:border-border-strong"
                   >
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Lock Vault</span>
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+                    <span>Lock wallet</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={disconnect}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-sm border border-semantic-danger/40 bg-semantic-danger-subtle px-3 py-2 font-mono text-xs text-semantic-danger hover:border-semantic-danger"
-                >
-                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Disconnect</span>
-                </button>
-              </div>
+
+                  {!confirmRemove ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemove(true)}
+                      className="flex w-full items-center gap-2 rounded-sm border border-semantic-danger/40 bg-semantic-danger-subtle px-3 py-2 text-left font-mono text-xs text-semantic-danger hover:border-semantic-danger"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Remove wallet from this browser</span>
+                    </button>
+                  ) : (
+                    <div
+                      role="alertdialog"
+                      aria-label="Confirm remove wallet"
+                      className="space-y-2.5 rounded-sm border border-semantic-danger/60 bg-semantic-danger-subtle p-3 text-xs"
+                    >
+                      <p className="leading-relaxed text-ink-primary">
+                        This permanently removes your encrypted wallet from this
+                        browser. Make sure you have your 24 recovery words saved —
+                        without them, any funds in this wallet are gone.
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={handleRemoveWallet}
+                          className="rounded-xs bg-semantic-danger px-3 py-1.5 font-mono text-xs font-semibold text-white"
+                        >
+                          Remove Wallet
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemove(false)}
+                          className="rounded-xs border border-hairline bg-raised px-3 py-1.5 font-mono text-xs text-ink-primary"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {mode === 'extension' && (
+                <div className="border-t border-hairline pt-4">
+                  <button
+                    type="button"
+                    onClick={disconnect}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-sm border border-semantic-danger/40 bg-semantic-danger-subtle px-3 py-2 font-mono text-xs text-semantic-danger hover:border-semantic-danger"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Disconnect</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-5">
@@ -452,20 +638,26 @@ export function WalletDrawer(): React.ReactElement | null {
                   type="button"
                   role="tab"
                   aria-selected={tab === 'web-vault'}
-                  onClick={() => setTab('web-vault')}
+                  onClick={() => {
+                    setTab('web-vault');
+                    setLocalError(null);
+                  }}
                   className={`rounded-xs px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
                     tab === 'web-vault'
                       ? 'bg-raised text-ink-primary'
                       : 'text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
-                  Built-In Web Vault
+                  Zekko Wallet (this browser)
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={tab === 'extension'}
-                  onClick={() => setTab('extension')}
+                  onClick={() => {
+                    setTab('extension');
+                    setLocalError(null);
+                  }}
                   className={`rounded-xs px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
                     tab === 'extension'
                       ? 'bg-raised text-ink-primary'
@@ -477,17 +669,28 @@ export function WalletDrawer(): React.ReactElement | null {
               </div>
 
               {tab === 'web-vault' ? (
-                hasWebVault && isLocked && storedAccount ? (
+                hasWebVault && isLocked && storedAccount && !showRestoreExisting ? (
                   <div className="space-y-4">
+                    {activeError && (
+                      <div
+                        role="alert"
+                        className="rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3 text-xs text-semantic-danger"
+                      >
+                        {activeError}
+                      </div>
+                    )}
+
                     <div className="rounded-md border border-hairline bg-raised p-4">
                       <div className="font-mono text-xs text-ink-secondary">
-                        Stored Encrypted Vault Found
+                        Wallet Locked
                       </div>
+                      {storedAccount.label && (
+                        <div className="mt-1 text-sm font-semibold text-ink-primary">
+                          {storedAccount.label}
+                        </div>
+                      )}
                       <div className="mt-1 font-mono text-sm font-medium text-ink-primary">
                         {shortenZkAddress(storedAccount.address, 10, 8)}
-                      </div>
-                      <div className="mt-1 font-mono text-xs text-ink-secondary">
-                        {storedAccount.scheme}
                       </div>
                     </div>
 
@@ -497,17 +700,17 @@ export function WalletDrawer(): React.ReactElement | null {
                     >
                       <div>
                         <label
-                          htmlFor="zekko-unlock-passphrase"
+                          htmlFor="drawer-unlock-passphrase"
                           className="block text-xs font-medium text-ink-secondary"
                         >
-                          Vault Passphrase
+                          Wallet Password
                         </label>
                         <input
-                          id="zekko-unlock-passphrase"
+                          id="drawer-unlock-passphrase"
                           type="password"
                           value={passphrase}
                           onChange={(ev) => setPassphrase(ev.target.value)}
-                          placeholder="Enter passphrase to decrypt AES-256-GCM vault"
+                          placeholder="Enter your wallet password"
                           autoComplete="current-password"
                           className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3 py-2 text-sm text-ink-primary placeholder:text-ink-muted"
                         />
@@ -518,36 +721,49 @@ export function WalletDrawer(): React.ReactElement | null {
                         disabled={isLoading}
                         className="w-full rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:opacity-50"
                       >
-                        {isLoading ? 'Decrypting Vault...' : 'Unlock Web Vault'}
+                        {isLoading ? 'Unlocking Wallet...' : 'Unlock Wallet'}
                       </button>
                     </form>
 
-                    <div className="border-t border-hairline pt-3">
-                      {!confirmReset ? (
+                    <div className="space-y-2 border-t border-hairline pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRestoreMethod('mnemonic');
+                          setShowRestoreExisting(true);
+                          setLocalError(null);
+                        }}
+                        className="block font-mono text-xs text-ink-secondary underline hover:text-ink-primary"
+                      >
+                        Restore with 24 recovery words
+                      </button>
+
+                      {!confirmRemove ? (
                         <button
                           type="button"
-                          onClick={() => setConfirmReset(true)}
-                          className="font-mono text-xs text-ink-secondary underline hover:text-semantic-danger"
+                          onClick={() => setConfirmRemove(true)}
+                          className="block font-mono text-xs text-ink-secondary underline hover:text-semantic-danger"
                         >
-                          Replace or clear stored vault
+                          Remove wallet from this browser
                         </button>
                       ) : (
                         <div className="rounded-sm border border-semantic-danger/40 bg-semantic-danger-subtle p-3 text-xs">
                           <p className="text-ink-primary">
-                            This permanently deletes the encrypted vault from
-                            localStorage. Ensure you exported a backup first.
+                            This permanently deletes the encrypted wallet from this
+                            browser. Make sure you have your 24 recovery words saved
+                            first.
                           </p>
                           <div className="mt-2.5 flex gap-2">
                             <button
                               type="button"
-                              onClick={handleResetVault}
+                              onClick={handleRemoveWallet}
                               className="rounded-xs bg-semantic-danger px-2.5 py-1 font-mono text-xs font-semibold text-white"
                             >
-                              Delete Stored Vault
+                              Remove Wallet
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmReset(false)}
+                              onClick={() => setConfirmRemove(false)}
                               className="rounded-xs border border-hairline bg-raised px-2.5 py-1 font-mono text-xs text-ink-primary"
                             >
                               Cancel
@@ -558,134 +774,34 @@ export function WalletDrawer(): React.ReactElement | null {
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-4">
-                    <p className="text-xs leading-relaxed text-ink-secondary">
-                      Generate or derive an Ed25519 + NIST FIPS 204 ML-DSA-65
-                      hybrid keypair locally in browser WebAssembly. Keys are
-                      encrypted with PBKDF2 (600,000 iterations) and AES-256-GCM
-                      and never leave your device.
-                    </p>
-
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setVaultFormMode('create')}
-                        className={`flex-1 rounded-xs border px-3 py-1.5 font-mono text-xs ${
-                          vaultFormMode === 'create'
-                            ? 'border-brand-primary bg-brand-primary-subtle text-brand-primary'
-                            : 'border-hairline bg-raised text-ink-secondary'
-                        }`}
-                      >
-                        Create New Wallet
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVaultFormMode('import')}
-                        className={`flex-1 rounded-xs border px-3 py-1.5 font-mono text-xs ${
-                          vaultFormMode === 'import'
-                            ? 'border-brand-primary bg-brand-primary-subtle text-brand-primary'
-                            : 'border-hairline bg-raised text-ink-secondary'
-                        }`}
-                      >
-                        Import 32-Byte Seed
-                      </button>
-                    </div>
-
-                    <form
-                      onSubmit={(ev) => void handleCreateOrImport(ev)}
-                      className="space-y-3.5"
-                    >
-                      {vaultFormMode === 'import' && (
-                        <div>
-                          <label
-                            htmlFor="zekko-seed-hex"
-                            className="block text-xs font-medium text-ink-secondary"
-                          >
-                            64-Char Hex Seed (32 bytes)
-                          </label>
-                          <input
-                            id="zekko-seed-hex"
-                            type="text"
-                            value={seedHex}
-                            onChange={(ev) => setSeedHex(ev.target.value)}
-                            placeholder="0x..."
-                            className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3 py-2 font-mono text-xs text-ink-primary placeholder:text-ink-muted"
-                          />
-                        </div>
-                      )}
-
-                      <div>
-                        <label
-                          htmlFor="zekko-scheme-select"
-                          className="block text-xs font-medium text-ink-secondary"
-                        >
-                          Hybrid Signature Scheme
-                        </label>
-                        <select
-                          id="zekko-scheme-select"
-                          value={scheme}
-                          onChange={(ev) =>
-                            setScheme(ev.target.value as TestnetHybridScheme)
-                          }
-                          className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3 py-2 font-mono text-xs text-ink-primary"
-                        >
-                          {HYBRID_SCHEME_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                        <p className="mt-1 font-mono text-xs text-ink-secondary">
-                          {
-                            HYBRID_SCHEME_OPTIONS.find(
-                              (opt) => opt.value === scheme
-                            )?.detail
-                          }
-                        </p>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="zekko-new-passphrase"
-                          className="block text-xs font-medium text-ink-secondary"
-                        >
-                          Encryption Passphrase
-                        </label>
-                        <input
-                          id="zekko-new-passphrase"
-                          type="password"
-                          value={passphrase}
-                          onChange={(ev) => setPassphrase(ev.target.value)}
-                          placeholder={`Minimum ${MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters (spaces allowed)`}
-                          autoComplete="new-password"
-                          aria-describedby="zekko-new-passphrase-help"
-                          className="mt-1.5 w-full rounded-sm border border-hairline bg-void px-3 py-2 text-sm text-ink-primary placeholder:text-ink-muted"
-                        />
-                        <p
-                          id="zekko-new-passphrase-help"
-                          className="mt-1.5 text-xs leading-relaxed text-ink-secondary"
-                        >
-                          {NEW_VAULT_PASSPHRASE_GUIDANCE} ({countCodePoints(passphrase)}/
-                          {MIN_NEW_VAULT_PASSPHRASE_LENGTH} characters)
-                        </p>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={isLoading}
-                        className="w-full rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:opacity-50"
-                      >
-                        {isLoading
-                          ? 'Generating FIPS 204 Keypair...'
-                          : vaultFormMode === 'create'
-                            ? 'Create Quantum-Safe Wallet'
-                            : 'Derive and Encrypt Wallet'}
-                      </button>
-                    </form>
-                  </div>
+                  <WalletSetupFlow
+                    idPrefix="drawer"
+                    compact
+                    initialMode={showRestoreExisting ? 'restore' : 'create'}
+                    initialRestoreMethod={restoreMethod}
+                    onComplete={handleSetupComplete}
+                    onCreatingChange={setHoldingReadyStep}
+                    {...(showRestoreExisting && hasWebVault && isLocked
+                      ? {
+                          onBackToUnlock: () => {
+                            setShowRestoreExisting(false);
+                            setLocalError(null);
+                          },
+                        }
+                      : {})}
+                  />
                 )
               ) : (
                 <div className="space-y-4">
+                  {activeError && (
+                    <div
+                      role="alert"
+                      className="rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3 text-xs text-semantic-danger"
+                    >
+                      {activeError}
+                    </div>
+                  )}
+
                   <div className="rounded-md border border-hairline bg-raised p-4">
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-xs font-semibold text-ink-primary">
@@ -704,7 +820,7 @@ export function WalletDrawer(): React.ReactElement | null {
                     <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
                       {hasExtension
                         ? 'Zekko Chrome Extension is installed. Approve the connection prompt in your extension popup to link your zk1 address.'
-                        : 'No window.zekko extension provider was found in this browser tab. You can switch to the Built-In Web Vault tab for instant zero-install testnet access, or load the MV3 extension from apps/wallet-extension.'}
+                        : 'No window.zekko extension provider was found in this browser tab. Switch to Zekko Wallet (this browser) for instant zero-install testnet access, or load the developer preview extension.'}
                     </p>
                   </div>
 

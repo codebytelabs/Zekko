@@ -119,7 +119,7 @@ describe('provider postMessage schema validation', () => {
       id: 'req-2',
       method: 'zekko_signEnvelope',
       params: {
-        domain: 'zekko-testnet-1:tx:v1',
+        domain: 'zekko-testnet-2:tx:v1',
         payloadUtf8: '{"to":"zk1..."}',
       },
     });
@@ -141,7 +141,7 @@ describe('provider postMessage schema validation', () => {
       id: 'req-4',
       method: 'zekko_signEnvelope',
       params: {
-        domain: 'zekko-testnet-1:tx:v1',
+        domain: 'zekko-testnet-2:tx:v1',
         payloadUtf8: 'x'.repeat(MAX_PAYLOAD_UTF8_BYTES + 1),
       },
     });
@@ -153,9 +153,9 @@ describe('provider postMessage schema validation', () => {
 
   test('parseHumanReadablePayload extracts transfer & swap summaries', () => {
     const transfer = parseHumanReadablePayload(
-      'zekko-testnet-1:tx:v1',
+      'zekko-testnet-2:tx:v1',
       JSON.stringify({
-        chain_id: 'zekko-testnet-1',
+        chain_id: 'zekko-testnet-2',
         from: 'zk1sender',
         to: 'zk1recipient',
         asset: 'ZKO',
@@ -169,9 +169,9 @@ describe('provider postMessage schema validation', () => {
     expect(transfer.summaryLines.some((l) => l.label === 'Nonce' && l.value === '3')).toBe(true);
 
     const swap = parseHumanReadablePayload(
-      'zekko-testnet-1:swap:v1',
+      'zekko-testnet-2:swap:v1',
       JSON.stringify({
-        chain_id: 'zekko-testnet-1',
+        chain_id: 'zekko-testnet-2',
         pool_id: 'ZKO-USDC',
         token_in: 'ZKO',
         amount_in: '5000000000000000000',
@@ -258,7 +258,7 @@ describe('ApprovalGuard security invariants', () => {
     const unauth = await guard.handleRequest(origin, {
       id: 'sign-unauth',
       method: 'zekko_signEnvelope',
-      params: { domain: 'zekko-testnet-1:tx:v1', payloadUtf8: '{"amount":"1"}' },
+      params: { domain: 'zekko-testnet-2:tx:v1', payloadUtf8: '{"amount":"1"}' },
     });
     expect(unauth.error?.code).toBe(4100);
     expect(openedPrompts).toHaveLength(0);
@@ -281,7 +281,7 @@ describe('ApprovalGuard security invariants', () => {
     const signPromise = guard.handleRequest(origin, {
       id: 'sign-1',
       method: 'zekko_signEnvelope',
-      params: { domain: 'zekko-testnet-1:tx:v1', payloadUtf8: '{"amount":"100"}' },
+      params: { domain: 'zekko-testnet-2:tx:v1', payloadUtf8: '{"amount":"100"}' },
     });
     await new Promise((r) => setTimeout(r, 10));
     expect(getPendingSnapshot()).toHaveLength(1);
@@ -289,7 +289,7 @@ describe('ApprovalGuard security invariants', () => {
 
     // Explicit approval supplies locally WASM-signed HybridEnvelope
     const wallet = await createLocalHybridWallet('hybrid-ed25519-mldsa65');
-    const signed = await signLocalMessage(wallet, 'zekko-testnet-1:tx:v1', '{"amount":"100"}');
+    const signed = await signLocalMessage(wallet, 'zekko-testnet-2:tx:v1', '{"amount":"100"}');
 
     await guard.resolveDecision({
       id: 'sign-1',
@@ -298,7 +298,7 @@ describe('ApprovalGuard security invariants', () => {
     });
     const signResult = await signPromise;
     expect(signResult.error).toBeUndefined();
-    expect((signResult.result as HybridEnvelope).domain).toBe('zekko-testnet-1:tx:v1');
+    expect((signResult.result as HybridEnvelope).domain).toBe('zekko-testnet-2:tx:v1');
     expect(getPendingSnapshot()).toHaveLength(0);
 
     // Revoking origin blocks subsequent accounts & sign requests

@@ -46,10 +46,10 @@ const LAUNCH_CARDS: readonly LaunchCard[] = [
   {
     href: '/wallet',
     group: 'Testnet demo',
-    title: 'Evaluation Web Wallet',
+    title: 'Zekko Wallet (this browser)',
     description:
-      'Create an encrypted browser vault for testing signatures on zekko-testnet-1. Do not use seeds holding real assets.',
-    cta: 'Open Web Wallet',
+      'Create a local wallet encrypted with your wallet password and backed up by 24 recovery words for testing signatures on zekko-testnet-2. Do not use seeds holding real assets.',
+    cta: 'Open Zekko Wallet',
     notice: TESTNET_NOTICE,
     icon: <KeyRound className="h-4 w-4 text-brand-primary" aria-hidden="true" />,
   },
@@ -105,7 +105,7 @@ export function EcosystemQuickLaunch(): React.ReactElement {
             <p className="mt-2 max-w-2xl text-base text-ink-secondary">
               Docs and browser verification require no wallet or RPC. Live demo
               routes connect to the optional{' '}
-              <code className="text-ink-primary">zekko-testnet-1</code>{' '}
+              <code className="text-ink-primary">zekko-testnet-2</code>{' '}
               reference node.
             </p>
           </div>
@@ -122,7 +122,22 @@ export function EcosystemQuickLaunch(): React.ReactElement {
         <div className="mt-5 rounded-sm border border-brand-signal/40 bg-brand-signal-subtle px-4 py-2.5 text-xs leading-relaxed text-ink-primary">
           <p>{TESTNET_NOTICE}</p>
           <p className="mt-1">
-            Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).
+            Single-node reference testnet operated by Zekko for evaluation only (centralized block sealer; no external validator set or decentralized consensus).{' '}
+            <Link
+              href="/docs/what-zekko-is"
+              prefetch={false}
+              className="font-mono font-semibold text-brand-primary underline decoration-brand-primary/40 underline-offset-2 hover:decoration-brand-primary"
+            >
+              What Zekko Is (and Is Not)
+            </Link>
+            {' · '}
+            <Link
+              href="/docs/if-zekko-disappears"
+              prefetch={false}
+              className="font-mono font-semibold text-brand-primary underline decoration-brand-primary/40 underline-offset-2 hover:decoration-brand-primary"
+            >
+              If zekko.network Goes Away
+            </Link>
           </p>
         </div>
 

@@ -119,7 +119,7 @@ export const WORKSPACE_MATRIX: readonly WorkspaceEntry[] = [
     group: 'package',
     groupLabel: 'TS Package',
     status: 'Internal preview',
-    summary: 'window.zekko wallet connector, typed RPC/WS client, local AES-256-GCM evaluation Web Vault, and React hooks.',
+    summary: 'window.zekko wallet connector, typed RPC/WS client, Zekko Wallet (this browser) with local AES-256-GCM encryption, and React hooks.',
     keyDetail: 'Not yet on npm · uses file:../pq-sdk',
     githubUrl: `${GITHUB_REPO_URL}/tree/main/packages/zekko-provider`,
   },

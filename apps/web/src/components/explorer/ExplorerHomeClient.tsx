@@ -104,7 +104,7 @@ export function ExplorerHomeClient(): React.ReactElement {
         setError(
           err instanceof Error
             ? err.message
-            : 'Unable to reach zekko-testnet-1 RPC node.'
+            : 'Unable to reach zekko-testnet-2 RPC node.'
         );
       } finally {
         if (mountedRef.current) {
@@ -242,7 +242,7 @@ export function ExplorerHomeClient(): React.ReactElement {
         <div>
           <div className="inline-flex items-center gap-2 font-mono text-xs text-brand-primary">
             <Boxes className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>zekko-testnet-1 Block Explorer</span>
+            <span>zekko-testnet-2 Block Explorer</span>
           </div>
           <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-ink-primary sm:text-4xl">
             Live Post-Quantum Ledger

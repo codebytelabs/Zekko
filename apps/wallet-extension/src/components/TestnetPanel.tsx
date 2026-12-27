@@ -107,7 +107,7 @@ export const TestnetPanel: React.FC<TestnetPanelProps> = ({
     setSendError(null);
     const cleanTo = recipient.trim();
     if (!isValidZkAddress(cleanTo)) {
-      setSendError('Enter a valid recipient zk1... Bech32m address.');
+      setSendError('Enter a valid recipient zk1... address.');
       return;
     }
 
