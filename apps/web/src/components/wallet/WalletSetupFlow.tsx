@@ -104,6 +104,7 @@ export function WalletSetupFlow({
   const [readyAccount, setReadyAccount] = useState<ZekkoAccount | null>(null);
   const [copiedReadyAddr, setCopiedReadyAddr] = useState<boolean>(false);
   const [isActivating, setIsActivating] = useState<boolean>(false);
+  const [hydrated, setHydrated] = useState<boolean>(false);
 
   // Restore flow state
   const [pastePhrase, setPastePhrase] = useState<string>('');
@@ -136,6 +137,7 @@ export function WalletSetupFlow({
   // Wipe all plaintext words, seeds, and passwords on unmount
   useEffect(() => {
     mountedRef.current = true;
+    setHydrated(true);
     return () => {
       mountedRef.current = false;
       onCreatingChange?.(false);
@@ -154,10 +156,14 @@ export function WalletSetupFlow({
     return () => window.clearTimeout(timer);
   }, [flowMode, createStep, backupTimer]);
 
-  // Keep parent informed while Step 4 ("Ready") should stay visible even after account activates
+  // Keep parent informed while activating and showing Step 4 ("Ready") so the
+  // parent never unmounts this flow on the render frame when `account` flips non-null.
   useEffect(() => {
-    onCreatingChange?.(flowMode === 'create' && createStep === 4 && readyAccount !== null);
-  }, [flowMode, createStep, readyAccount, onCreatingChange]);
+    onCreatingChange?.(
+      flowMode === 'create' &&
+        (isActivating || (createStep === 4 && readyAccount !== null))
+    );
+  }, [flowMode, isActivating, createStep, readyAccount, onCreatingChange]);
 
   const effectiveRestorePhrase = useMemo<string>(() => {
     if (mnemonicInputStyle === 'paste') {
@@ -371,6 +377,9 @@ export function WalletSetupFlow({
       const chosenLabel = label;
 
       setIsActivating(true);
+      // Hold the Ready step synchronously BEFORE importMnemonicWallet sets `account`
+      // so the parent (WalletClient / WalletDrawer) does not unmount this flow mid-transition.
+      onCreatingChange?.(true);
       try {
         const created = await importMnemonicWallet(
           phrase,
@@ -385,6 +394,7 @@ export function WalletSetupFlow({
         setReadyAccount(created);
         setCreateStep(4);
       } catch (err) {
+        onCreatingChange?.(false);
         setLocalError(
           err instanceof Error ? err.message : 'Unable to activate wallet.'
         );
@@ -404,6 +414,7 @@ export function WalletSetupFlow({
       importMnemonicWallet,
       scrubTransientSecrets,
       clearError,
+      onCreatingChange,
     ]
   );
 
@@ -821,7 +832,7 @@ export function WalletSetupFlow({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={!hydrated || busy}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:opacity-50"
               >
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -1314,7 +1325,7 @@ export function WalletSetupFlow({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={!hydrated || busy}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:opacity-50"
               >
                 <KeyRound className="h-4 w-4" aria-hidden="true" />
@@ -1422,7 +1433,7 @@ export function WalletSetupFlow({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={!hydrated || busy}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:opacity-50"
               >
                 <KeyRound className="h-4 w-4" aria-hidden="true" />
@@ -1486,7 +1497,7 @@ export function WalletSetupFlow({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={!hydrated || busy}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:opacity-50"
               >
                 <Upload className="h-4 w-4" aria-hidden="true" />
