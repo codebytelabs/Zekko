@@ -30,15 +30,15 @@ jobs:
             target: aarch64-unknown-linux-gnu
             archive: tar.gz
             bin: zekko-wallet
-          - os: macos-15-intel
+          - os: macos-15
             target: aarch64-apple-darwin
             archive: tar.gz
             bin: zekko-wallet
-            skip_smoke: true
-          - os: macos-15-intel
+          - os: macos-15
             target: x86_64-apple-darwin
             archive: tar.gz
             bin: zekko-wallet
+            skip_smoke: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
@@ -114,8 +114,8 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             cat > /tmp/release-notes.md <<EOF
           Standalone post-quantum wallet CLI and air-gapped offline cold signer for Zekko.
@@ -135,7 +135,8 @@ jobs:
           - MIT OR Apache-2.0 · Independent third-party cryptographic audit pending.
           EOF
             gh release create "$TAG" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
               --title "Zekko Wallet ${TAG%-wallet} (Developer Preview)" \
-              --latest \
+              --prerelease \
               --notes-file /tmp/release-notes.md
           fi
