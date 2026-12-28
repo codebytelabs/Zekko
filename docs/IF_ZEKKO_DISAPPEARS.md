@@ -17,6 +17,10 @@ In **Zekko Wallet (this browser)**, your **wallet password** only encrypts the w
 - If you lose your recovery words and clear browser storage, nobody (including Zekko) can recover your keys.
 - Key derivation is deterministic and open source: `zekko-crypto` (Rust) and `@zekko/pq-sdk` (TypeScript/WASM) use identical domain-separated BLAKE3 KDF contexts (`zekko-pq-v1 classical-key` and `zekko-pq-v1 mldsa-key`).
 - A standalone Rust CLI (`zekko-wallet`, shipped in `crates/zekko-wallet`) adds 24 recovery words, an Argon2id + AES-256-GCM keystore, and offline signing so you do not need a browser.
+- Independent wallet options include:
+  - **`zekko-wallet` CLI** (`crates/zekko-wallet`): offline Rust wallet using 24 recovery words and an Argon2id + AES-256-GCM keystore.
+  - **Chrome MV3 Extension** (`apps/wallet-extension`): local browser-extension signing using your 24 recovery words with zero network requests (`connect-src 'none'`).
+  - **`@zekko/snap` MetaMask Flask Snap** (`packages/zekko-snap`): Developer Preview running pure-Rust FIPS 204 ML-DSA-65 WASM inside MetaMask's SES sandbox with zero network permissions, deriving keys from MetaMask's `snap_getEntropy` (public `snaps.metamask.io` listing pending third-party audit).
 
 ```ts
 import { initPqSdk, deriveKeypairFromSeed } from '@zekko/pq-sdk';
@@ -79,11 +83,11 @@ Follower nodes serve the same read endpoints (`/health`, `/v1/info`, `/v1/blocks
 
 | Thing you care about | With `zekko-testnet-2` today (single operator) | After Wave 3 multi-sealer PoA |
 |---|---|---|
-| Your keys & `zk1...` address | Survives offline via your 24 recovery words, legacy 64-hex seed, or `zekko-wallet` CLI. | Same. |
+| Your keys & `zk1...` address | Survives offline via your 24 recovery words, legacy 64-hex seed, `zekko-wallet` CLI, Chrome MV3 Extension, or MetaMask Flask with `@zekko/snap` (derived from `snap_getEntropy`). | Same. |
 | Verified chain history | Survives via verifying followers and exported snapshots (`genesis/zekko-testnet-2.json`). | Same. |
 | Reading balances via RPC | Any verifying follower serves identical read RPC. | Same. |
 | Producing new blocks (liveness) | Stops if the single operator goes offline (`HTTP 409` on follower writes). | Multi-sealer PoA planned in Wave 3 so multiple authorized sealers keep blocks moving. |
-| Web UI (`zekko.network`) | Hosted site goes down, but source stays open to self-host plus `zekko-wallet` CLI. | Same. |
+| Web UI (`zekko.network`) | Hosted site goes down, but source stays open to self-host alongside `zekko-wallet` CLI, Chrome MV3 Extension, and `@zekko/snap` (MetaMask Flask). | Same. |
 
 ## Technical Details & Further Reading
 

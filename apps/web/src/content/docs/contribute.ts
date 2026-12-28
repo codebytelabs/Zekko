@@ -124,6 +124,16 @@ export const WORKSPACE_MATRIX: readonly WorkspaceEntry[] = [
     githubUrl: `${GITHUB_REPO_URL}/tree/main/packages/zekko-provider`,
   },
   {
+    name: '@zekko/snap',
+    path: 'packages/zekko-snap',
+    group: 'package',
+    groupLabel: 'TS Package',
+    status: 'Developer Preview',
+    summary: 'MetaMask Snap running pure-Rust FIPS 204 ML-DSA-65 WASM inside MetaMask Flask SES sandbox with zero network-access permission.',
+    keyDetail: 'Flask only · snaps.metamask.io listing pending audit',
+    githubUrl: `${GITHUB_REPO_URL}/tree/main/packages/zekko-snap`,
+  },
+  {
     name: '@zekko/design-tokens',
     path: 'packages/design-tokens',
     group: 'package',
@@ -214,6 +224,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`,
     language: 'bash',
     filename: 'ts-verify.sh',
     code: `(cd packages/pq-sdk && npm ci && npm run build:wasm && npm run build && npm test -- --run)
+(cd packages/zekko-snap && npm ci && npm run build && npm run typecheck && npm test)
 (cd apps/wallet-extension && npm ci && npm test && npm run build && npm run verify)
 (cd apps/pq-playground && npm ci && npm run build)
 (cd apps/web && npm run typecheck)`,

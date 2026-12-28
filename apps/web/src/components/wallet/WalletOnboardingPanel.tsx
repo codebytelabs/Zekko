@@ -5,11 +5,9 @@ import React, { useCallback, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Download,
   KeyRound,
   Lock,
   ShieldCheck,
-  Wallet,
 } from 'lucide-react';
 import {
   TESTNET_ONLY_WALLET_WARNING,
@@ -22,34 +20,48 @@ import {
   type RestoreMethod,
   type SetupFlowMode,
 } from './WalletSetupFlow';
+import { MetaMaskSnapPanel } from './MetaMaskSnapPanel';
+import { NativeZekkoWalletsPanel } from './NativeZekkoWalletsPanel';
 
-type ConnectorTab = 'web-vault' | 'extension';
-
-const EXTENSION_RELEASE_URL =
-  'https://github.com/codebytelabs/Zekko/releases/tag/v1.0.0-wallet-extension';
+export type OnboardingConnectorTab = 'web-vault' | 'metamask-snap' | 'native';
 
 export interface WalletOnboardingPanelProps {
   onSetupReadyChange?: (holdingReadyStep: boolean) => void;
+  activeTab?: OnboardingConnectorTab;
+  onTabChange?: (tab: OnboardingConnectorTab) => void;
 }
 
 export function WalletOnboardingPanel({
   onSetupReadyChange,
+  activeTab,
+  onTabChange,
 }: WalletOnboardingPanelProps): React.ReactElement {
   const {
-    hasExtension,
     hasWebVault,
     isLocked,
     isLoading,
     error,
     clearError,
-    connectExtension,
     unlockWebWallet,
     disconnect,
     webVault,
   } = useZekko();
   const { markOnboardingStep, resetOnboarding } = useAppShell();
 
-  const [tab, setTab] = useState<ConnectorTab>('web-vault');
+  const [internalTab, setInternalTab] = useState<OnboardingConnectorTab>('web-vault');
+  const tab: OnboardingConnectorTab = activeTab ?? internalTab;
+
+  const setTab = useCallback(
+    (next: OnboardingConnectorTab): void => {
+      if (onTabChange) {
+        onTabChange(next);
+      } else {
+        setInternalTab(next);
+      }
+    },
+    [onTabChange]
+  );
+
   const [passphrase, setPassphrase] = useState<string>('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
@@ -90,18 +102,10 @@ export function WalletOnboardingPanel({
     markOnboardingStep('wallet');
   }, [markOnboardingStep]);
 
-  const handleConnectExtension = useCallback(async (): Promise<void> => {
+  const handleExternalConnected = useCallback((): void => {
     setLocalError(null);
-    clearError();
-    try {
-      await connectExtension();
-      markOnboardingStep('wallet');
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'Unable to connect Chrome Extension.'
-      );
-    }
-  }, [connectExtension, clearError, markOnboardingStep]);
+    markOnboardingStep('wallet');
+  }, [markOnboardingStep]);
 
   const handleResetVault = useCallback((): void => {
     webVault.clearVault();
@@ -122,12 +126,13 @@ export function WalletOnboardingPanel({
         <div
           role="tablist"
           aria-label="Choose wallet method"
-          className="grid grid-cols-2 gap-1.5 rounded-sm border border-hairline bg-void p-1"
+          className="grid grid-cols-1 gap-1.5 rounded-sm border border-hairline bg-void p-1 sm:grid-cols-3"
         >
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'web-vault'}
+            data-testid="onboarding-tab-web-vault"
             onClick={() => {
               setTab('web-vault');
               setLocalError(null);
@@ -143,18 +148,36 @@ export function WalletOnboardingPanel({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'extension'}
+            aria-selected={tab === 'metamask-snap'}
+            data-testid="onboarding-tab-metamask-snap"
             onClick={() => {
-              setTab('extension');
+              setTab('metamask-snap');
               setLocalError(null);
             }}
             className={`rounded-xs px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
-              tab === 'extension'
+              tab === 'metamask-snap'
                 ? 'bg-raised text-ink-primary'
                 : 'text-ink-secondary hover:text-ink-primary'
             }`}
           >
-            Chrome Extension (window.zekko)
+            MetaMask Snap (PQ)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'native'}
+            data-testid="onboarding-tab-native"
+            onClick={() => {
+              setTab('native');
+              setLocalError(null);
+            }}
+            className={`rounded-xs px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
+              tab === 'native'
+                ? 'bg-raised text-ink-primary'
+                : 'text-ink-secondary hover:text-ink-primary'
+            }`}
+          >
+            Native Zekko Wallets
           </button>
         </div>
 
@@ -166,7 +189,7 @@ export function WalletOnboardingPanel({
           <span>{TESTNET_ONLY_WALLET_WARNING}</span>
         </div>
 
-        {tab === 'web-vault' ? (
+        {tab === 'web-vault' && (
           hasWebVault && isLocked && storedAccount && !showRestoreExisting ? (
             <div className="mt-5 space-y-5">
               {activeError && (
@@ -308,94 +331,23 @@ export function WalletOnboardingPanel({
               />
             </div>
           )
-        ) : (
-          <div className="mt-5 space-y-5">
-            {activeError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3.5 text-xs leading-relaxed text-semantic-danger"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{activeError}</span>
-              </div>
-            )}
+        )}
 
-            <div className="rounded-md border border-hairline bg-void p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-sm font-semibold text-ink-primary">
-                  window.zekko Provider
-                </span>
-                <span
-                  className={`rounded-xs border px-2 py-0.5 font-mono text-xs ${
-                    hasExtension
-                      ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
-                      : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal'
-                  }`}
-                >
-                  {hasExtension ? 'Detected' : 'Not Detected'}
-                </span>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
-                {hasExtension
-                  ? 'Zekko Chrome Extension is active in this browser. Click below to approve sharing your public zk1... address and signing requests.'
-                  : 'No injected window.zekko extension was detected in this tab. Use Zekko Wallet (this browser) for instant zero-install testnet access, or load the developer preview extension below.'}
-              </p>
-            </div>
+        {tab === 'metamask-snap' && (
+          <div className="mt-5">
+            <MetaMaskSnapPanel
+              idPrefix="onboarding-snap"
+              onConnected={handleExternalConnected}
+            />
+          </div>
+        )}
 
-            {!hasExtension && (
-              <div className="space-y-4 rounded-md border border-brand-primary/35 bg-void p-4">
-                <a
-                  href={EXTENSION_RELEASE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-3 font-mono text-sm font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
-                >
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                  <span>Download Chrome Extension (Developer Preview)</span>
-                </a>
-                <div className="space-y-2 text-xs leading-relaxed text-ink-secondary">
-                  <p className="font-mono font-semibold text-ink-primary">
-                    Install unpacked in Chrome / Brave / Arc / Edge:
-                  </p>
-                  <ol className="list-inside list-decimal space-y-1.5 pl-1">
-                    <li>
-                      Download and unzip{' '}
-                      <code className="font-mono text-ink-primary">
-                        zekko-wallet-extension-v1.0.0.zip
-                      </code>{' '}
-                      (verify <code className="font-mono text-ink-primary">SHA256SUMS.txt</code>).
-                    </li>
-                    <li>
-                      Open <code className="font-mono text-ink-primary">chrome://extensions</code>{' '}
-                      and toggle <strong className="text-ink-primary">Developer mode</strong> ON.
-                    </li>
-                    <li>
-                      Click <strong className="text-ink-primary">Load unpacked</strong>, select the
-                      unzipped folder, then refresh <code className="font-mono text-ink-primary">/wallet</code>.
-                    </li>
-                  </ol>
-                  <p className="pt-1 text-ink-secondary">
-                    Until an independent audit completes,{' '}
-                    <strong className="text-ink-primary">
-                      Zekko Wallet (this browser)
-                    </strong>{' '}
-                    works with zero install.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={isLoading || !hasExtension}
-              onClick={() => void handleConnectExtension()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-sm bg-brand-primary px-4 py-3 font-mono text-sm font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Wallet className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {isLoading ? 'Awaiting Extension Approval...' : 'Connect Chrome Extension'}
-              </span>
-            </button>
+        {tab === 'native' && (
+          <div className="mt-5">
+            <NativeZekkoWalletsPanel
+              idPrefix="onboarding-native"
+              onConnected={handleExternalConnected}
+            />
           </div>
         )}
       </section>
@@ -424,8 +376,8 @@ export function WalletOnboardingPanel({
               />
               <span>
                 Your <strong className="font-medium text-ink-primary">wallet password</strong>{' '}
-                encrypts this wallet only in this browser (AES-256-GCM with PBKDF2,
-                600,000 iterations).
+                encrypts this browser wallet (AES-256-GCM with PBKDF2, 600,000
+                iterations).
               </span>
             </li>
             <li className="flex items-start gap-2.5">
@@ -434,9 +386,9 @@ export function WalletOnboardingPanel({
                 aria-hidden="true"
               />
               <span>
-                Signing happens locally in WebAssembly using post-quantum hybrid
-                signatures. Recovery words and private keys are never sent over the
-                network.
+                Signing happens locally in WebAssembly using FIPS 204 ML-DSA-65
+                post-quantum hybrid signatures — in this browser, inside the Zekko
+                MetaMask Snap, or inside the Zekko Chrome Extension / CLI.
               </span>
             </li>
           </ul>
@@ -452,7 +404,12 @@ export function WalletOnboardingPanel({
               available under <strong className="text-ink-primary">Advanced</strong>.
             </li>
             <li>
-              Zekko is not an Ethereum chain and does not connect to MetaMask.
+              Raw MetaMask (<code className="font-mono text-ink-primary">wallet_addEthereumChain</code>)
+              cannot sign ML-DSA-65. Use the{' '}
+              <strong className="text-ink-primary">Zekko MetaMask Snap</strong> inside
+              MetaMask Flask, <strong className="text-ink-primary">Native Zekko Wallets</strong>,
+              or the <strong className="text-ink-primary">Browser Wallet</strong> for
+              real post-quantum signing.
             </li>
             <li>
               This is a public testnet. Test balances have no real-world value.

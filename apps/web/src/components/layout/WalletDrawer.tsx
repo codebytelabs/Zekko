@@ -15,6 +15,7 @@ import {
   LogOut,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Trash2,
   Wallet,
   X,
@@ -37,8 +38,11 @@ import {
   WalletSetupFlow,
   type RestoreMethod,
 } from '@/components/wallet/WalletSetupFlow';
+import { AddTestnetToWalletBar } from '@/components/wallet/AddTestnetToWalletBar';
+import { MetaMaskSnapPanel } from '@/components/wallet/MetaMaskSnapPanel';
+import { NativeZekkoWalletsPanel } from '@/components/wallet/NativeZekkoWalletsPanel';
 
-type DrawerTab = 'web-vault' | 'extension';
+type DrawerTab = 'web-vault' | 'metamask-snap' | 'native';
 
 export function WalletDrawer(): React.ReactElement | null {
   const { isWalletDrawerOpen, closeWalletDrawer, resetOnboarding, markOnboardingStep } =
@@ -46,7 +50,6 @@ export function WalletDrawer(): React.ReactElement | null {
   const {
     account,
     mode,
-    hasExtension,
     hasWebVault,
     isLocked,
     balances,
@@ -56,7 +59,6 @@ export function WalletDrawer(): React.ReactElement | null {
     isLoading,
     error,
     clearError,
-    connectExtension,
     unlockWebWallet,
     revealMnemonic,
     lockWallet,
@@ -156,20 +158,10 @@ export function WalletDrawer(): React.ReactElement | null {
     [passphrase, unlockWebWallet, clearError, markOnboardingStep]
   );
 
-  const handleConnectExtension = useCallback(async (): Promise<void> => {
+  const handleExternalConnected = useCallback((): void => {
     setLocalError(null);
-    clearError();
-    try {
-      await connectExtension();
-      markOnboardingStep('wallet');
-    } catch (err) {
-      setLocalError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to connect Chrome Extension.'
-      );
-    }
-  }, [connectExtension, clearError, markOnboardingStep]);
+    markOnboardingStep('wallet');
+  }, [markOnboardingStep]);
 
   const handleExportBackup = useCallback((): void => {
     if (!account) return;
@@ -299,14 +291,23 @@ export function WalletDrawer(): React.ReactElement | null {
               <div className="rounded-md border border-hairline bg-raised p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs text-ink-secondary">
-                    {mode === 'extension'
-                      ? 'Chrome Extension (window.zekko)'
-                      : 'Zekko Wallet (this browser)'}
+                    {mode === 'metamask-snap'
+                      ? 'MetaMask Snap (PQ)'
+                      : mode === 'extension'
+                        ? 'Zekko Chrome Extension'
+                        : 'Zekko Wallet (this browser)'}
                   </span>
                   <span className="rounded-xs border border-semantic-ok/40 bg-semantic-ok-subtle px-2 py-0.5 font-mono text-xs text-semantic-ok">
                     Active
                   </span>
                 </div>
+
+                {mode === 'metamask-snap' && (
+                  <div className="mt-2 inline-flex items-center gap-1 rounded-xs border border-brand-primary/40 bg-brand-primary-subtle px-2 py-0.5 font-mono text-[11px] text-brand-primary">
+                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    <span>Signed inside MetaMask Snap</span>
+                  </div>
+                )}
 
                 {account.label && (
                   <p className="mt-2 text-sm font-semibold text-ink-primary">
@@ -607,7 +608,13 @@ export function WalletDrawer(): React.ReactElement | null {
                 </section>
               )}
 
-              {mode === 'extension' && (
+              <AddTestnetToWalletBar
+                idPrefix="drawer-connected-testnet"
+                compact
+                onConnected={handleExternalConnected}
+              />
+
+              {(mode === 'extension' || mode === 'metamask-snap') && (
                 <div className="border-t border-hairline pt-4">
                   <button
                     type="button"
@@ -632,43 +639,69 @@ export function WalletDrawer(): React.ReactElement | null {
               <div
                 role="tablist"
                 aria-label="Wallet connection method"
-                className="grid grid-cols-2 gap-1.5 rounded-sm border border-hairline bg-void p-1"
+                className="grid grid-cols-3 gap-1 rounded-sm border border-hairline bg-void p-1"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={tab === 'web-vault'}
+                  data-testid="drawer-tab-web-vault"
                   onClick={() => {
                     setTab('web-vault');
                     setLocalError(null);
                   }}
-                  className={`rounded-xs px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
+                  className={`rounded-xs px-2 py-2 font-mono text-[11px] font-medium transition-colors duration-150 ${
                     tab === 'web-vault'
                       ? 'bg-raised text-ink-primary'
                       : 'text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
-                  Zekko Wallet (this browser)
+                  Browser Wallet
                 </button>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={tab === 'extension'}
+                  aria-selected={tab === 'metamask-snap'}
+                  data-testid="drawer-tab-metamask-snap"
                   onClick={() => {
-                    setTab('extension');
+                    setTab('metamask-snap');
                     setLocalError(null);
                   }}
-                  className={`rounded-xs px-3 py-2 font-mono text-xs font-medium transition-colors duration-150 ${
-                    tab === 'extension'
+                  className={`rounded-xs px-2 py-2 font-mono text-[11px] font-medium transition-colors duration-150 ${
+                    tab === 'metamask-snap'
                       ? 'bg-raised text-ink-primary'
                       : 'text-ink-secondary hover:text-ink-primary'
                   }`}
                 >
-                  Extension (window.zekko)
+                  MetaMask Snap
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === 'native'}
+                  data-testid="drawer-tab-native"
+                  onClick={() => {
+                    setTab('native');
+                    setLocalError(null);
+                  }}
+                  className={`rounded-xs px-2 py-2 font-mono text-[11px] font-medium transition-colors duration-150 ${
+                    tab === 'native'
+                      ? 'bg-raised text-ink-primary'
+                      : 'text-ink-secondary hover:text-ink-primary'
+                  }`}
+                >
+                  Native Zekko
                 </button>
               </div>
 
-              {tab === 'web-vault' ? (
+              <AddTestnetToWalletBar
+                idPrefix="drawer-onboarding-testnet"
+                compact
+                onConnected={handleExternalConnected}
+                onBrowserWalletFocus={() => setTab('web-vault')}
+              />
+
+              {tab === 'web-vault' && (
                 hasWebVault && isLocked && storedAccount && !showRestoreExisting ? (
                   <div className="space-y-4">
                     {activeError && (
@@ -791,50 +824,22 @@ export function WalletDrawer(): React.ReactElement | null {
                       : {})}
                   />
                 )
-              ) : (
-                <div className="space-y-4">
-                  {activeError && (
-                    <div
-                      role="alert"
-                      className="rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3 text-xs text-semantic-danger"
-                    >
-                      {activeError}
-                    </div>
-                  )}
+              )}
 
-                  <div className="rounded-md border border-hairline bg-raised p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-semibold text-ink-primary">
-                        window.zekko Provider
-                      </span>
-                      <span
-                        className={`rounded-xs border px-2 py-0.5 font-mono text-xs ${
-                          hasExtension
-                            ? 'border-semantic-ok/40 bg-semantic-ok-subtle text-semantic-ok'
-                            : 'border-brand-signal/40 bg-brand-signal-subtle text-brand-signal'
-                        }`}
-                      >
-                        {hasExtension ? 'Detected' : 'Not Detected'}
-                      </span>
-                    </div>
-                    <p className="mt-2 text-xs leading-relaxed text-ink-secondary">
-                      {hasExtension
-                        ? 'Zekko Chrome Extension is installed. Approve the connection prompt in your extension popup to link your zk1 address.'
-                        : 'No window.zekko extension provider was found in this browser tab. Switch to Zekko Wallet (this browser) for instant zero-install testnet access, or load the developer preview extension.'}
-                    </p>
-                  </div>
+              {tab === 'metamask-snap' && (
+                <MetaMaskSnapPanel
+                  idPrefix="drawer-snap"
+                  compact
+                  onConnected={handleExternalConnected}
+                />
+              )}
 
-                  <button
-                    type="button"
-                    disabled={isLoading || !hasExtension}
-                    onClick={() => void handleConnectExtension()}
-                    className="w-full rounded-sm bg-brand-primary px-4 py-2.5 font-mono text-xs font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isLoading
-                      ? 'Awaiting Extension Approval...'
-                      : 'Connect Chrome Extension'}
-                  </button>
-                </div>
+              {tab === 'native' && (
+                <NativeZekkoWalletsPanel
+                  idPrefix="drawer-native"
+                  compact
+                  onConnected={handleExternalConnected}
+                />
               )}
             </div>
           )}

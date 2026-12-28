@@ -49,7 +49,7 @@ interface WalletSendFormProps {
 export function WalletSendForm({
   onTransferSubmitted,
 }: WalletSendFormProps): React.ReactElement {
-  const { account, balances, isLoading, signAndSendTransfer, trackTx } = useZekko();
+  const { account, mode, balances, isLoading, signAndSendTransfer, trackTx } = useZekko();
   const { markOnboardingStep } = useAppShell();
 
   const [recipient, setRecipient] = useState<string>('');
@@ -231,7 +231,11 @@ export function WalletSendForm({
           Send Post-Quantum Transfer
         </h2>
         <span className="rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs text-ink-secondary">
-          Local WASM Dual Sign
+          {mode === 'metamask-snap'
+            ? 'MetaMask Snap ML-DSA-65'
+            : mode === 'extension'
+              ? 'Extension PQ Sign'
+              : 'Local WASM Dual Sign'}
         </span>
       </div>
 
@@ -372,7 +376,11 @@ export function WalletSendForm({
           <Send className="h-4 w-4" aria-hidden="true" />
           <span>
             {isLoading
-              ? 'Signing in WASM & Submitting...'
+              ? mode === 'metamask-snap'
+                ? 'Awaiting Snap Approval...'
+                : mode === 'extension'
+                  ? 'Awaiting Extension Approval...'
+                  : 'Signing in WASM & Submitting...'
               : `Sign & Send ${asset}`}
           </span>
         </button>

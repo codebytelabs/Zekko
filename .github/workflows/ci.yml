@@ -161,6 +161,13 @@ jobs:
           npm ci
           npm run build
           npm test
+      - name: Build, typecheck, and test @zekko/snap (MetaMask Snap SES simulator)
+        working-directory: packages/zekko-snap
+        run: |
+          npm ci
+          npm run build
+          npm run typecheck
+          npm test
       - name: Typecheck and build apps/web
         working-directory: apps/web
         env:

@@ -1,0 +1,34 @@
+{
+  "name": "@zekko/snap",
+  "version": "0.1.0",
+  "description": "MetaMask Snap providing NIST FIPS 204 ML-DSA-65 hybrid post-quantum signatures and zekko-testnet-2 custody inside MetaMask.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/codebytelabs/Zekko.git"
+  },
+  "main": "./dist/bundle.js",
+  "scripts": {
+    "embed:wasm": "node scripts/embed-wasm.mjs",
+    "build": "node scripts/embed-wasm.mjs && mm-snap build && mm-snap manifest --fix",
+    "serve": "mm-snap serve",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "files": [
+    "dist",
+    "snap.manifest.json",
+    "images"
+  ],
+  "dependencies": {
+    "@metamask/snaps-sdk": "13.0.1"
+  },
+  "devDependencies": {
+    "@metamask/snaps-cli": "^8.4.1",
+    "@metamask/snaps-simulation": "^4.3.4",
+    "@types/node": "^22.10.0",
+    "@zekko/pq-sdk": "file:../pq-sdk",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

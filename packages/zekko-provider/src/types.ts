@@ -382,7 +382,36 @@ export interface ZekkoInjectedProvider {
 }
 
 /** Active wallet connection mode in `<ZekkoProvider>`. */
-export type WalletMode = 'extension' | 'web-vault' | null;
+export type WalletMode = 'extension' | 'metamask-snap' | 'web-vault' | null;
+
+/** Network configuration registered inside the Zekko MetaMask Snap. */
+export interface ZekkoSnapNetworkConfig {
+  chainId: string;
+  chainName: string;
+  rpcUrl: string;
+  explorerUrl?: string;
+}
+
+/** Detection result returned by `detectMetaMaskSnapSupport()`. */
+export interface MetaMaskSnapDetection {
+  hasMetaMask: boolean;
+  supportsSnaps: boolean;
+  isFlask: boolean;
+  providerName: string | null;
+}
+
+/** Wallet target accepted by `addTestnetToWallet()`. */
+export type AddNetworkTarget = 'auto' | 'metamask-snap' | 'extension' | 'web-vault';
+
+/** Outcome returned by `addTestnetToWallet()`. */
+export interface AddNetworkResult {
+  target: 'metamask-snap' | 'extension' | 'web-vault';
+  added: boolean;
+  connected: boolean;
+  account: ZekkoAccount | null;
+  rpcUrl: string;
+  message: string;
+}
 
 declare global {
   interface Window {

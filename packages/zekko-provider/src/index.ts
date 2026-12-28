@@ -12,10 +12,12 @@ export * from './faucetCooldown.js';
 export * from './liveSync.js';
 export * from './rpcClient.js';
 export * from './webVault.js';
+export * from './metamaskSnap.js';
 export {
   detectZekkoExtension,
   ZekkoProvider,
   useZekko,
+  type AddTestnetOptions,
   type SendSwapParams,
   type SendTransferParams,
   type ZekkoContextValue,

@@ -37,7 +37,7 @@ export const HONESTY_DOC_GUIDES: readonly DocGuide[] = [
           },
           {
             type: 'paragraph',
-            text: 'This page exists so you do not have to guess what ships today versus what is planned. If you need production custody, private transactions, MetaMask support, or a decentralized validator set right now, Zekko does not provide those today.',
+            text: 'This page exists so you do not have to guess what ships today versus what is planned. If you need production custody, private transactions, native EVM execution, listed MetaMask support (Flask Developer Preview only), or a decentralized validator set right now, Zekko does not provide those today.',
           },
         ],
       },
@@ -62,8 +62,8 @@ export const HONESTY_DOC_GUIDES: readonly DocGuide[] = [
               ],
               [
                 'EVM / MetaMask compatibility',
-                'NO',
-                'Zekko is not an EVM chain and is not EVM-compatible. MetaMask cannot natively sign NIST FIPS 204 ML-DSA-65 transactions. The secp256k1 hybrid option only produces an alternate key format, not Ethereum wallet compatibility.',
+                'NO (SNAP PREVIEW)',
+                "NO native EVM execution. Raw MetaMask cannot sign ML-DSA-65 on its own. However, Zekko ships `@zekko/snap` (Developer Preview on MetaMask Flask), which runs Zekko's FIPS 204 ML-DSA-65 WASM inside MetaMask's sandbox with zero network permissions; public `snaps.metamask.io` directory listing requires a third-party audit.",
               ],
               [
                 'Independent third-party security audit',
@@ -118,7 +118,8 @@ export const HONESTY_DOC_GUIDES: readonly DocGuide[] = [
               '**Wallet password:** Encrypts your wallet on this device only (minimum 12 characters in the new wallet flow).',
               '**24 recovery words:** Your real backup (shipped in `zekko-testnet-2` alongside legacy 64-character hex seed restore and the `zekko-wallet` Rust CLI). If you lose your 24 recovery words and clear this browser, funds are gone.',
               '**Default account type:** Ed25519 + ML-DSA-65. Other signature options live under Advanced settings.',
-              '**No MetaMask signing:** Standard Ethereum wallets cannot sign Zekko ML-DSA transactions today.',
+              '**Three wallet paths on `/wallet`:** Browser Web Wallet (24 recovery words), MetaMask Snap (Flask Developer Preview via `@zekko/snap`), and Native Zekko Wallets (Chrome MV3 Extension + `zekko-wallet` CLI).',
+              "**MetaMask Snap (Developer Preview):** Raw MetaMask cannot natively sign ML-DSA-65. Zekko ships `@zekko/snap` for MetaMask Flask only, running pure-Rust FIPS 204 ML-DSA-65 WASM inside MetaMask's SES sandbox with zero network permissions. Public `snaps.metamask.io` listing requires a third-party audit.",
             ],
           },
         ],
@@ -143,7 +144,7 @@ export const HONESTY_DOC_GUIDES: readonly DocGuide[] = [
               ],
               [
                 'Wave 3 (planned)',
-                'Rotating multi-sealer PoA consensus for liveness, grant-funded third-party security audit, MetaMask Snap dev preview (listing requires audit), and hash-based STARK privacy research spike.',
+                'Rotating multi-sealer PoA consensus for liveness, grant-funded third-party security audit, public `snaps.metamask.io` listing for `@zekko/snap` (requires audit), and hash-based STARK privacy research spike.',
                 'Research / planned',
               ],
             ],
@@ -224,6 +225,7 @@ export const HONESTY_DOC_GUIDES: readonly DocGuide[] = [
               'If you lose your recovery words and clear browser storage, nobody (including Zekko) can recover your keys.',
               'Key derivation is deterministic and open source: `zekko-crypto` (Rust) and `@zekko/pq-sdk` (TypeScript/WASM) use the same domain-separated BLAKE3 KDF contexts (`zekko-pq-v1 classical-key` and `zekko-pq-v1 mldsa-key`).',
               'A standalone Rust CLI (`zekko-wallet` with 24 recovery words, Argon2id + AES-256-GCM keystore, and offline signing) is now shipped in `crates/zekko-wallet` so you do not need a browser at all.',
+              'Independent wallet options include the `zekko-wallet` CLI (`crates/zekko-wallet`), the Chrome MV3 Extension (`apps/wallet-extension`), and `@zekko/snap` (MetaMask Flask Developer Preview in `packages/zekko-snap`). The CLI and Chrome Extension use your 24 recovery words directly; `@zekko/snap` derives deterministically inside MetaMask from `snap_getEntropy` with zero network permissions.',
             ],
           },
           {
@@ -325,7 +327,7 @@ cd apps/web && NEXT_PUBLIC_ZEKKO_RPC_URL=http://127.0.0.1:26657 npm run dev`,
             rows: [
               [
                 'Your keys & `zk1...` address',
-                'Survives offline via your 24 recovery words, legacy 64-hex seed, or `zekko-wallet` CLI.',
+                'Survives offline via your 24 recovery words, legacy 64-hex seed, `zekko-wallet` CLI, Chrome MV3 Extension, or MetaMask Flask with `@zekko/snap` (derived from `snap_getEntropy`).',
                 'Same.',
               ],
               [
@@ -345,7 +347,7 @@ cd apps/web && NEXT_PUBLIC_ZEKKO_RPC_URL=http://127.0.0.1:26657 npm run dev`,
               ],
               [
                 'Web UI (`zekko.network`)',
-                'Hosted site goes down, but source stays open to self-host plus `zekko-wallet` CLI.',
+                'Hosted site goes down, but source stays open to self-host alongside `zekko-wallet` CLI, Chrome MV3 Extension, and `@zekko/snap` (MetaMask Flask).',
                 'Same.',
               ],
             ],

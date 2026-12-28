@@ -160,6 +160,22 @@ curl -s "\${ZEKKO_RPC_URL}/v1/info" | jq`,
           },
         ],
       },
+      {
+        id: 'metamask-snap-local',
+        heading: '5. Local MetaMask Flask Snap Preview (`@zekko/snap`)',
+        blocks: [
+          {
+            type: 'paragraph',
+            text: 'Zekko ships `@zekko/snap` as a **Developer Preview** for MetaMask Flask only. It runs pure-Rust FIPS 204 ML-DSA-65 WASM inside MetaMask\'s SES sandbox with zero network permissions. Public `snaps.metamask.io` directory listing requires a third-party audit. Start a local Snap dev server after building `@zekko/pq-sdk`:',
+          },
+          {
+            type: 'code',
+            language: 'bash',
+            filename: 'serve-snap.sh',
+            code: `cd packages/zekko-snap && npm ci && npm run build && npm run serve`,
+          },
+        ],
+      },
     ],
   },
   {
@@ -478,6 +494,24 @@ cd Zekko/packages/pq-sdk && npm ci && npm run build:wasm && npm run build
               'Emitted events: `accountsChanged`, `chainChanged`, `disconnect`.',
               'Assets supported: `ZKO` (18 decimals), `USDC` (6 decimals; test asset, not USD-backed), `WBTC` (8 decimals; test asset, not BTC-backed).',
             ],
+          },
+        ],
+      },
+      {
+        id: 'metamask-snap-sdk',
+        heading: 'MetaMask Snap: `@zekko/snap` (Flask Developer Preview)',
+        blocks: [
+          {
+            type: 'paragraph',
+            text: '`@zekko/snap` (`packages/zekko-snap`) embeds `zekko_wasm_bg.wasm` directly inside MetaMask Flask\'s hardened SES sandbox (`endowment:webassembly`, zero `endowment:network-access`). Raw MetaMask cannot natively sign ML-DSA-65; this Snap provides local hybrid signing derived from `snap_getEntropy`. Public `snaps.metamask.io` listing is pending third-party audit.',
+          },
+          {
+            type: 'code',
+            language: 'bash',
+            filename: 'snap-local.sh',
+            code: `# Requires packages/pq-sdk WASM built first
+cd packages/zekko-snap && npm ci && npm run build
+npm run serve # Serves local Snap for MetaMask Flask testing`,
           },
         ],
       },

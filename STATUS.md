@@ -15,6 +15,7 @@
 | `zekko-types`, `zekko-crypto`, `zekko-wasm` | **Not published** (404 on crates.io) | Source checkout only |
 | `@zekko/pq-sdk` | **Not published** (404 on npm) | Local build (`packages/pq-sdk`) |
 | `@zekko/provider` | **Not published** (404 on npm; uses `file:../pq-sdk`) | Internal workspace package |
+| `@zekko/snap` | **Not published** (Developer Preview) | Local build (`packages/zekko-snap`; MetaMask Flask only; `snaps.metamask.io` listing pending third-party audit) |
 | `@zekko/design-tokens` | **Internal** (404 on npm) | Internal workspace package |
 
 ---
@@ -47,6 +48,7 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 | `@zekko/pq-sdk` | [`packages/pq-sdk`](packages/pq-sdk) | Source preview | TypeScript/ESM wrapper (`tsc` + `vitest run`) over `zekko-wasm` |
 | `@zekko/design-tokens` | [`packages/design-tokens`](packages/design-tokens) | Internal | Sovereign Lattice Vault tokens, Tailwind preset |
 | `@zekko/provider` | [`packages/zekko-provider`](packages/zekko-provider) | Internal preview | `window.zekko` connector, RPC/WS client, Zekko Wallet (this browser) (`file:../pq-sdk`) |
+| `@zekko/snap` | [`packages/zekko-snap`](packages/zekko-snap) | Developer Preview | MetaMask Snap Developer Preview (pure-Rust FIPS 204 ML-DSA-65 WASM inside MetaMask Flask SES sandbox; zero network-access permission; public `snaps.metamask.io` listing pending third-party audit) |
 | `apps/web` | [`apps/web`](apps/web) | Preview | Next.js 15 docs, playground, status, and optional testnet demo pages |
 | `wallet-extension` | [`apps/wallet-extension`](apps/wallet-extension) | Source preview | Chrome MV3 local-signing extension for testnet evaluation |
 | `pq-playground` | [`apps/pq-playground`](apps/pq-playground) | Source preview | Standalone zero-backend browser WASM verification demo |
@@ -63,13 +65,14 @@ Note: `rust-toolchain.toml` is maintained by L00; keep local, CI, and container 
 - **Node (`zekko-testnet-node`):** [`https://testnet-rpc.zekko.network`](https://testnet-rpc.zekko.network) (`wss://testnet-rpc.zekko.network/ws`)
 - **Prior Live QA Report:** [`docs/QA_REPORT_LIVE.md`](docs/QA_REPORT_LIVE.md) covers prior commit `ed3b6d3c`, **not** a blanket audit or the upcoming release candidate. Repeat L07 staging verification against the exact release SHA and pinned image digest before announcing.
 - **Release Runbook:** [`docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md`](docs/plans/ZEKKO_PREVIEW_RELEASE_RUNBOOK.md)
+- **Wallet paths on `/wallet`:** Browser Web Wallet (24 recovery words), MetaMask Snap (Flask Developer Preview via `@zekko/snap`), and Native Zekko Wallets (Chrome MV3 Extension + `zekko-wallet` CLI).
 
 ---
 
 ## Scope Boundaries &amp; Archived Work
 
 - **Honesty &amp; sovereignty docs:** [`docs/IF_ZEKKO_DISAPPEARS.md`](docs/IF_ZEKKO_DISAPPEARS.md) ([`/docs/if-zekko-disappears`](https://zekko.network/docs/if-zekko-disappears)), [`docs/STATE_COMMITMENT.md`](docs/STATE_COMMITMENT.md), [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md), [`docs/KILL_SWITCH_DRILL.md`](docs/KILL_SWITCH_DRILL.md), and [`/docs/what-zekko-is`](https://zekko.network/docs/what-zekko-is).
-- **Explicit non-features today:** No privacy or zk-SNARK features exist; not EVM-compatible (MetaMask cannot natively sign ML-DSA-65); single-node loopback load only (`485.44 tx/s` transfers, `268.00 tx/s` swaps in [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md) — not WAN consensus TPS); not decentralized or immutable consensus today (single-operator sealer on `zekko-testnet-2`; verifying followers supported).
+- **Explicit non-features today:** No privacy or zk-SNARK features exist; not EVM-compatible (raw MetaMask cannot natively sign ML-DSA-65; `@zekko/snap` Developer Preview runs on MetaMask Flask only); single-node loopback load only (`485.44 tx/s` transfers, `268.00 tx/s` swaps in [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md) — not WAN consensus TPS); not decentralized or immutable consensus today (single-operator sealer on `zekko-testnet-2`; verifying followers supported).
 - Legacy L1 blockchain, BFT consensus, libp2p networking, and Plonky3 zkVM prototype are archived on git branch `archive/l1-prototype-2026`.
 - **Audit pending.** Independent third-party cryptographic and implementation audit has not occurred.
 - **Security disclosure:** [`SECURITY.md`](SECURITY.md) (`codebyte.devs@gmail.com` or GitHub Private Security Advisories).
