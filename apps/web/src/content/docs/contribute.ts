@@ -78,9 +78,9 @@ export const WORKSPACE_MATRIX: readonly WorkspaceEntry[] = [
     path: 'crates/zekko-scan',
     group: 'rust',
     groupLabel: 'Rust Crate',
-    status: 'Release v0.1.1-scanner',
+    status: 'Release v0.1.2-scanner',
     summary: 'Offline CLI scanning repositories and key exports for recognized crypto patterns; emits CycloneDX 1.6 CBOM + SARIF 2.1.0.',
-    keyDetail: 'Prebuilt binaries (no Rust) + Rust 1.85+ Git tag v0.1.1-scanner',
+    keyDetail: 'Prebuilt binaries (no Rust) + Rust 1.85+ Git tag v0.1.2-scanner',
     githubUrl: `${GITHUB_REPO_URL}/tree/main/crates/zekko-scan`,
   },
   {

@@ -14,8 +14,8 @@ const SNIPPETS: Record<
   scan: {
     label: 'zekko-scan (CLI)',
     filename: 'scan-repo.sh',
-    code: `# Rust 1.85+ (or download prebuilt binaries at releases/tag/v0.1.1-scanner)
-cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
+    code: `# Rust 1.85+ (or download prebuilt binaries at releases/tag/v0.1.2-scanner)
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.2-scanner zekko-scan
 
 zekko-scan repo ./my-repo --format cbom --out cbom.json
 zekko-scan repo ./my-repo --format sarif --out sarif.json`,
@@ -77,7 +77,7 @@ export function DeveloperCta(): React.ReactElement {
   return (
     <section className="border-b border-hairline bg-surface py-16 sm:py-20">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:items-center">
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <div className="inline-flex items-center gap-2 rounded-xs border border-hairline bg-void px-2.5 py-1 font-mono text-xs text-brand-primary">
             <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Developer Preview</span>
@@ -113,8 +113,8 @@ export function DeveloperCta(): React.ReactElement {
           </div>
         </div>
 
-        <div className="lg:col-span-7">
-          <div className="overflow-hidden rounded-md border border-hairline bg-void shadow-panel">
+        <div className="min-w-0 lg:col-span-7">
+          <div className="min-w-0 overflow-hidden rounded-md border border-hairline bg-void shadow-panel">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-2">
               <div
                 role="tablist"

@@ -31,13 +31,13 @@ export function Hero(): React.ReactElement {
     <section className="zekko-architectural-grid border-b border-hairline bg-void">
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:py-12">
         <div className="grid gap-10 lg:grid-cols-12 lg:items-center">
-          <div className="lg:col-span-6">
+          <div className="min-w-0 lg:col-span-6">
             <div className="inline-flex flex-wrap items-center gap-2 rounded-sm border border-brand-primary/35 bg-brand-primary-subtle px-3 py-1 font-mono text-xs text-brand-primary">
               <span className="font-semibold">POST-QUANTUM INFRASTRUCTURE</span>
               <span aria-hidden="true" className="text-ink-secondary">
                 ·
               </span>
-              <span className="text-ink-primary">v0.1.1-scanner</span>
+              <span className="text-ink-primary">v0.1.2-scanner</span>
               <span aria-hidden="true" className="text-ink-secondary">
                 ·
               </span>

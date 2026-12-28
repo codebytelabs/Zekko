@@ -37,7 +37,7 @@ console.log('Key ID:', kp.keyIdHex);
 
 With `zekko-testnet-2`, anyone can pull blocks from a leader (or import a published snapshot) and verify every step locally instead of trusting the website:
 
-1. Check the sealer signature on each block against the public key in `genesis/zekko-testnet-2.json`.
+1. Check the sealer signature on each block against the live `zekko-testnet-2` sealer key (genesis hash `72e31b20f2d52a4a107baaf4d0addc9f0bd9981b499a3278b519992dd8506485`, block `#0` `sealer_pubkey` fingerprint `1431ddac74ab106c2c6da872a5842adadf17885f39c9fa40dd3524f03db6d888...` from `/v1/genesis` and `/v1/blocks/0`).
 2. Check `prev_hash` linkage from the genesis hash to the latest block.
 3. Verify every transaction envelope signature (both classical and ML-DSA legs).
 4. Deterministically re-execute faucet, transfer, and swap transitions.

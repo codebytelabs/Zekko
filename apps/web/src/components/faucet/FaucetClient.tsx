@@ -67,6 +67,7 @@ export function FaucetClient(): React.ReactElement {
     rpcUrl,
     rpcReady,
     rpcState,
+    setRpcUrl,
     retryRpcProbe,
     claimFaucet,
     refreshBalances,
@@ -579,13 +580,28 @@ export function FaucetClient(): React.ReactElement {
               {submitError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3.5 text-xs leading-relaxed text-semantic-danger"
+                  className="flex flex-wrap items-start justify-between gap-2.5 rounded-sm border border-semantic-danger/50 bg-semantic-danger-subtle p-3.5 text-xs leading-relaxed text-semantic-danger"
                 >
-                  <AlertCircle
-                    className="mt-0.5 h-4 w-4 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{submitError}</span>
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <AlertCircle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{submitError}</span>
+                  </div>
+                  {submitError.toLowerCase().includes('read-only follower') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void setRpcUrl('https://testnet-rpc.zekko.network').then(() => {
+                          setSubmitError(null);
+                        });
+                      }}
+                      className="shrink-0 rounded-xs border border-semantic-danger/50 bg-surface px-2.5 py-1 font-mono text-xs font-medium text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
+                    >
+                      Switch to Leader RPC
+                    </button>
+                  )}
                 </div>
               )}
 

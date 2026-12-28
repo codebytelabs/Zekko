@@ -19,7 +19,7 @@ import {
 } from '@zekko/provider';
 
 const EXTENSION_RELEASE_URL =
-  'https://github.com/codebytelabs/Zekko/releases/tag/v1.0.0-wallet-extension';
+  'https://github.com/codebytelabs/Zekko/releases/tag/v1.1.0-wallet-extension';
 
 const CLI_COMMANDS: readonly { key: string; label: string; cmd: string }[] = [
   { key: 'new', label: 'Generate offline keypair', cmd: 'zekko-wallet new' },
@@ -256,7 +256,7 @@ export function NativeZekkoWalletsPanel({
               <li>
                 Unzip{' '}
                 <code className="font-mono text-ink-primary">
-                  zekko-wallet-extension-v1.0.0.zip
+                  zekko-wallet-extension-v1.1.0.zip
                 </code>{' '}
                 (verify <code className="font-mono text-ink-primary">SHA256SUMS.txt</code>).
               </li>

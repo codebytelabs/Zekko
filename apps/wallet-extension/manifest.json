@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Zekko PQ Wallet",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zekko Post-Quantum Hybrid Custody & Signing Extension (Local FIPS 204 WASM)",
   "permissions": ["storage", "alarms"],
   "host_permissions": [

@@ -18,6 +18,7 @@ use crate::state::{
 };
 use crate::tx::TxRecord;
 use axum::async_trait;
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{
     ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State, WebSocketUpgrade,
@@ -560,11 +561,13 @@ async fn handle_address(
 
 async fn handle_tx_submit(
     State(app): State<AppState>,
-    Json(req): Json<SubmitEnvelopeRequest>,
+    body: Bytes,
 ) -> Result<Json<SubmitTxResponse>, ApiError> {
     if let Some(leader_url) = app.node.follow_url() {
         return Err(ApiError(NodeError::ReadOnlyFollower(leader_url.to_owned())));
     }
+    let req: SubmitEnvelopeRequest = serde_json::from_slice(&body)
+        .map_err(|e| NodeError::BadRequest(format!("invalid JSON body: {e}")))?;
     let envelope = req.into_envelope();
     let node = app.node.clone();
     let rec = tokio::task::spawn_blocking(move || node.submit_hybrid_tx(envelope))
@@ -580,13 +583,15 @@ async fn handle_tx_submit(
 async fn handle_faucet(
     State(app): State<AppState>,
     ClientIp(client_ip): ClientIp,
-    Json(req): Json<FaucetRequest>,
+    body: Bytes,
 ) -> Result<Json<FaucetDripResponse>, FaucetApiError> {
     if let Some(leader_url) = app.node.follow_url() {
         return Err(FaucetApiError(FaucetError::Node(
             NodeError::ReadOnlyFollower(leader_url.to_owned()),
         )));
     }
+    let req: FaucetRequest = serde_json::from_slice(&body)
+        .map_err(|e| FaucetError::Node(NodeError::BadRequest(format!("invalid JSON body: {e}"))))?;
     let node = app.node.clone();
     let faucet = Arc::clone(&app.faucet);
     let address = req.address;
@@ -615,11 +620,13 @@ async fn handle_swap_quote(
 
 async fn handle_swap_submit(
     State(app): State<AppState>,
-    Json(req): Json<SubmitEnvelopeRequest>,
+    body: Bytes,
 ) -> Result<Json<SubmitSwapResponse>, ApiError> {
     if let Some(leader_url) = app.node.follow_url() {
         return Err(ApiError(NodeError::ReadOnlyFollower(leader_url.to_owned())));
     }
+    let req: SubmitEnvelopeRequest = serde_json::from_slice(&body)
+        .map_err(|e| NodeError::BadRequest(format!("invalid JSON body: {e}")))?;
     let envelope = req.into_envelope();
     let node = app.node.clone();
     let res = tokio::task::spawn_blocking(move || amm::verify_and_submit_swap(&node, envelope))
@@ -986,7 +993,7 @@ async fn dispatch_rpc(
         }
         "eth_sendRawTransaction" => Err(RpcFailure::new(
             -32000,
-            "Zekko testnet requires NIST FIPS 204 ML-DSA hybrid signatures; submit via zekko_sendRawHybridTx using Zekko Web Vault or Chrome Extension",
+            "Zekko testnet requires NIST FIPS 204 ML-DSA hybrid signatures; submit via zekko_sendRawHybridTx using Zekko Wallet (browser), Zekko Chrome Extension, zekko-wallet CLI, or @zekko/snap (MetaMask Flask)",
         )),
         "eth_call" => Err(RpcFailure::new(
             -32000,

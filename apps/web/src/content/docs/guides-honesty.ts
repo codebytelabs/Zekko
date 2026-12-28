@@ -138,9 +138,9 @@ export const HONESTY_DOC_GUIDES: readonly DocGuide[] = [
                 'Shipped',
               ],
               [
-                'Wave 2 (code shipped)',
-                '`zekko-wallet` Rust CLI (offline signing, Argon2id keystore), `zekko-testnet-2` cutover, honest single-node load benchmarks (`docs/BENCHMARKS_NETWORK.md`), and kill-switch drill (`docs/KILL_SWITCH_DRILL.md`). Live VM7 follower & Railway cutover await operator go.',
-                'Code complete',
+                'Wave 2 (shipped)',
+                '`zekko-wallet` Rust CLI (offline signing, Argon2id keystore), `zekko-testnet-2` cutover live on Railway leader (`https://testnet-rpc.zekko.network`) and Stockholm VM7 verifying follower (`https://vm7-rpc.zekko.network`), honest single-node load benchmarks (`docs/BENCHMARKS_NETWORK.md`), and kill-switch drill (`docs/KILL_SWITCH_DRILL.md`).',
+                'Shipped',
               ],
               [
                 'Wave 3 (planned)',
@@ -258,7 +258,7 @@ console.log('Key ID:', kp.keyIdHex);`,
           {
             type: 'list',
             items: [
-              'Check the sealer signature on each block against the public key in `genesis/zekko-testnet-2.json`.',
+              'Check the sealer signature on each block against the live `zekko-testnet-2` sealer key (genesis hash `72e31b20f2d52a4a107baaf4d0addc9f0bd9981b499a3278b519992dd8506485`, block `#0` `sealer_pubkey` fingerprint `1431ddac74ab106c2c6da872a5842adadf17885f39c9fa40dd3524f03db6d888...` from `/v1/genesis` and `/v1/blocks/0`).',
               'Check `prev_hash` linkage from the genesis hash to the latest block.',
               'Verify every transaction envelope signature (both classical and ML-DSA legs).',
               'Deterministically re-execute faucet, transfer, and swap transitions.',

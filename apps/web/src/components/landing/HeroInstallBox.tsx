@@ -5,7 +5,7 @@ import React, { useCallback, useState } from 'react';
 import { Check, Copy, Download, Terminal } from 'lucide-react';
 
 const INSTALL_CMD =
-  'cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan';
+  'cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.2-scanner zekko-scan';
 
 const SCAN_CMD =
   'zekko-scan repo ./my-repo --format cbom --out cbom.json && zekko-scan repo ./my-repo --format sarif --out sarif.json';
@@ -34,13 +34,13 @@ export function HeroInstallBox(): React.ReactElement {
             className="h-3.5 w-3.5 text-brand-primary"
             aria-hidden="true"
           />
-          <span>Quickstart · zekko-scan v0.1.1-scanner (offline · zero telemetry)</span>
+          <span>Quickstart · zekko-scan v0.1.2-scanner (offline · zero telemetry)</span>
         </span>
         <div className="flex flex-wrap items-center gap-3">
           <span>Rust 1.85+</span>
           <span aria-hidden="true">·</span>
           <a
-            href="https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner"
+            href="https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner"
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 font-semibold text-brand-primary underline decoration-brand-primary/40 underline-offset-2 hover:decoration-brand-primary"
@@ -52,8 +52,8 @@ export function HeroInstallBox(): React.ReactElement {
       </div>
 
       <div className="divide-y divide-hairline">
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <code className="overflow-x-auto whitespace-nowrap font-mono text-xs text-ink-primary sm:text-[13px]">
+        <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3">
+          <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs text-ink-primary sm:text-[13px]">
             <span className="select-none text-brand-primary">$ </span>
             {INSTALL_CMD}
           </code>
@@ -77,8 +77,8 @@ export function HeroInstallBox(): React.ReactElement {
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-3 bg-void/60 px-4 py-2.5">
-          <code className="overflow-x-auto whitespace-nowrap font-mono text-xs text-ink-secondary">
+        <div className="flex min-w-0 items-center justify-between gap-3 bg-void/60 px-4 py-2.5">
+          <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs text-ink-secondary">
             <span className="select-none text-brand-primary">$ </span>
             {SCAN_CMD}
           </code>

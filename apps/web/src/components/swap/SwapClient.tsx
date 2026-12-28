@@ -82,10 +82,13 @@ const QUOTE_DEBOUNCE_MS = 260;
 export function SwapClient(): React.ReactElement {
   const {
     account,
+    hasWebVault,
+    isLocked,
     balances,
     rpcClient,
     rpcUrl,
     rpcReady,
+    setRpcUrl,
     signAndSendSwap,
     refreshBalances,
     trackTx,
@@ -1049,15 +1052,30 @@ export function SwapClient(): React.ReactElement {
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{submitError ?? quoteError}</span>
                 </div>
-                {(staleQuotePrompt || quoteError) && (
-                  <button
-                    type="button"
-                    onClick={handleRefreshQuote}
-                    className="shrink-0 rounded-xs border border-semantic-danger/50 bg-surface px-2 py-1 font-mono text-xs font-medium text-semantic-danger transition-colors hover:bg-raised"
-                  >
-                    Refresh quote
-                  </button>
-                )}
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {submitError?.toLowerCase().includes('read-only follower') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void setRpcUrl('https://testnet-rpc.zekko.network').then(() => {
+                          setSubmitError(null);
+                        });
+                      }}
+                      className="shrink-0 rounded-xs border border-semantic-danger/50 bg-surface px-2 py-1 font-mono text-xs font-medium text-ink-primary transition-colors hover:border-brand-primary hover:text-brand-primary"
+                    >
+                      Switch to Leader RPC
+                    </button>
+                  )}
+                  {(staleQuotePrompt || quoteError) && (
+                    <button
+                      type="button"
+                      onClick={handleRefreshQuote}
+                      className="shrink-0 rounded-xs border border-semantic-danger/50 bg-surface px-2 py-1 font-mono text-xs font-medium text-semantic-danger transition-colors hover:bg-raised"
+                    >
+                      Refresh quote
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1069,7 +1087,11 @@ export function SwapClient(): React.ReactElement {
                 className="inline-flex w-full items-center justify-center gap-2 rounded-sm border border-brand-primary bg-brand-primary px-4 py-3 text-sm font-semibold text-ink-on-brand transition-colors duration-150 hover:bg-brand-primary-strong"
               >
                 <Wallet className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Connect Wallet to Swap</span>
+                <span>
+                  {hasWebVault && isLocked
+                    ? 'Unlock Wallet to Swap'
+                    : 'Connect Wallet to Swap'}
+                </span>
               </button>
             ) : (
               <button

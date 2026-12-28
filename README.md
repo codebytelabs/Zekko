@@ -20,7 +20,7 @@
 > - **What Zekko is (and is not):** Open-source post-quantum signature toolkit, offline CBOM scanner, offline CLI wallet, and a single-operator reference testnet with verifying followers. **No privacy / zk-SNARK features** exist, **not EVM-compatible** (raw MetaMask cannot natively sign ML-DSA-65; `@zekko/snap` Developer Preview runs on MetaMask Flask only), **single-node loopback load only** (`485.44 tx/s` transfers, `268.00 tx/s` swaps in [`docs/BENCHMARKS_NETWORK.md`](docs/BENCHMARKS_NETWORK.md) — not WAN consensus TPS), and **not decentralized or immutable today**. See [`What Zekko Is (and Is Not)`](https://zekko.network/docs/what-zekko-is) and [`If zekko.network Goes Away`](docs/IF_ZEKKO_DISAPPEARS.md) ([web](https://zekko.network/docs/if-zekko-disappears)).
 > - **Audit status:** Independent third-party cryptographic audit is **pending**. Use for evaluation, R&amp;D, and non-production fixtures only; **do not** use for production custody, real assets, or customer secrets.
 > - **Standards:** ML-DSA is standardized in NIST FIPS 204; Zekko is not represented as a FIPS-validated module.
-> - **Registry status:** Source preview on registries (`zekko-scan`, `zekko-types`, `zekko-crypto`, and `zekko-wasm` are **not** yet published on crates.io; `@zekko/pq-sdk`, `@zekko/provider`, `@zekko/design-tokens`, and `@zekko/snap` are **not** yet published on npm). `zekko-scan` ships today via prebuilt binaries (zero Rust required) and verified Git tag [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (`352b3f72`, Rust 1.85+).
+> - **Registry status:** Source preview on registries (`zekko-scan`, `zekko-types`, `zekko-crypto`, and `zekko-wasm` are **not** yet published on crates.io; `@zekko/pq-sdk`, `@zekko/provider`, `@zekko/design-tokens`, and `@zekko/snap` are **not** yet published on npm). `zekko-scan` ships today via prebuilt binaries (zero Rust required) and verified Git tag [`v0.1.2-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner) (Rust 1.85+).
 > - **Optional testnet:** Public reference testnet · test assets have no monetary value · service may reset · independent audit pending.
 
 ---
@@ -29,14 +29,14 @@
 
 `zekko-scan` runs offline with zero telemetry and zero uploads against supported repository files and manifests. No findings is **not** a clean bill of health; the numeric score is a heuristic, not a readiness certification.
 
-### Install ([`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner))
+### Install ([`v0.1.2-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner))
 
-**Prebuilt binaries (recommended — zero Rust required):** Download the archive for Linux (`x86_64`, `aarch64`), macOS (`aarch64`, `x86_64`), or Windows (`x86_64`) and verify against `SHA256SUMS.txt` on the [Releases page](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner).
+**Prebuilt binaries (recommended, zero Rust required):** Download the archive for Linux (`x86_64`, `aarch64`), macOS (`aarch64`, `x86_64`), or Windows (`x86_64`) and verify against `SHA256SUMS.txt` on the [Releases page](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner).
 
-**Or install from source (Rust 1.85+; verified on 1.85.0, 1.87.0, and 1.100.1 — not yet on crates.io):**
+**Or install from source (Rust 1.85+; verified on 1.85.0, 1.87.0, and 1.100.1; not yet on crates.io):**
 
 ```bash
-cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
+cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.2-scanner zekko-scan
 
 # Generate CycloneDX 1.6 CBOM JSON
 zekko-scan repo ./my-repo --format cbom --out cbom.json
@@ -149,7 +149,7 @@ Criterion native benchmarks (`rustc 1.100.1 (20ddd0171 2026-11-25)`) and Node.js
 | `zekko-types` | [`crates/zekko-types`](crates/zekko-types) | Source preview (not on crates.io) | `CryptoScheme`, `HybridEnvelope` (`ZEKKO_ENV_V1`), bounded codecs, Bech32m `zk1` |
 | `zekko-crypto` | [`crates/zekko-crypto`](crates/zekko-crypto) | Source preview (not on crates.io) | Pure-Rust ML-DSA (`fips204`), Ed25519/secp256k1 hybrids, `AgileKeypair`, `AuditedSigner`, KAT vectors |
 | `zekko-wasm` | [`crates/zekko-wasm`](crates/zekko-wasm) | Source preview (not on crates.io) | `wasm-bindgen` bindings for `wasm32-unknown-unknown` |
-| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Release [`v0.1.1-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner) (prebuilt + Rust 1.85+ source; not on crates.io) | Offline crypto inventory CLI (CycloneDX 1.6 `cbom`, `sarif` 2.1.0, Markdown/JSON) |
+| `zekko-scan` | [`crates/zekko-scan`](crates/zekko-scan) | Release [`v0.1.2-scanner`](https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner) (prebuilt + Rust 1.85+ source; not on crates.io) | Offline crypto inventory CLI (CycloneDX 1.6 `cbom`, `sarif` 2.1.0, Markdown/JSON) |
 | `zekko-ledger` | [`crates/zekko-ledger`](crates/zekko-ledger) | Source preview | Reference UTXO + 256-bit SMT + Kani supply-cap helper harness |
 | `zekko-testnet-node` | [`crates/zekko-testnet-node`](crates/zekko-testnet-node) | Reference node | `zekko-testnet-2` (`redb`, signed blocks, verifying follower, snapshot CLI, REST, JSON-RPC 2.0, `/ws`, faucet, AMM pools) |
 | `zekko-wallet` | [`crates/zekko-wallet`](crates/zekko-wallet) | Source preview (not on crates.io) | Offline Rust CLI wallet (24 BIP-39 words, Argon2id + AES-256-GCM keystore, `zeroize`, offline sign/broadcast) |

@@ -123,8 +123,8 @@ zekko-scan repo . --format sarif --out results.sarif`,
           {
             type: 'callout',
             tone: 'info',
-            title: 'Verified release binaries & pinned tag (v0.1.1-scanner)',
-            text: 'Download prebuilt binaries with `SHA256SUMS.txt` at `https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner` (zero Rust required), or build from verified Git tag `v0.1.1-scanner` (`352b3f729a1dca23fc0049530f319ff3d12ef5f7`, Rust **1.85+**). `zekko-scan` is not yet published on crates.io.',
+            title: 'Verified release binaries & pinned tag (v0.1.2-scanner)',
+            text: 'Download prebuilt binaries with `SHA256SUMS.txt` at `https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner` (zero Rust required), or build from verified Git tag `v0.1.2-scanner` (Rust **1.85+**). `zekko-scan` is not yet published on crates.io.',
           },
           {
             type: 'paragraph',
@@ -151,9 +151,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.1
 
-      # Verified pinned Git tag v0.1.1-scanner (Rust 1.85+; https://github.com/codebytelabs/Zekko/releases/tag/v0.1.1-scanner)
+      # Verified pinned Git tag v0.1.2-scanner (Rust 1.85+; https://github.com/codebytelabs/Zekko/releases/tag/v0.1.2-scanner)
       - name: Install pinned zekko-scan
-        run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.1-scanner zekko-scan
+        run: cargo install --locked --git https://github.com/codebytelabs/Zekko --tag v0.1.2-scanner zekko-scan
 
       - name: Generate CycloneDX 1.6 CBOM (no policy gate)
         run: zekko-scan repo . --format cbom --out cbom.json

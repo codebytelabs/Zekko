@@ -108,6 +108,7 @@ export function normalizeTxRecord(tx: TxRecord): TxRecord {
 }
 
 const FALLBACK_PUBLIC_RPC_URL = 'https://testnet-rpc.zekko.network';
+const VM7_FOLLOWER_RPC_URL = 'https://vm7-rpc.zekko.network';
 const LOCALHOST_RPC_URL = 'http://127.0.0.1:26657';
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -161,6 +162,12 @@ export const DEFAULT_RPC_PRESETS: readonly RpcPreset[] = [
       return toWsUrl(getDefaultRpcUrl());
     },
     isDefault: true,
+  },
+  {
+    id: 'zekko-vm7-follower',
+    name: 'VM7 Verifying Follower (Read-Only)',
+    rpcUrl: VM7_FOLLOWER_RPC_URL,
+    wsUrl: toWsUrl(VM7_FOLLOWER_RPC_URL),
   },
   {
     id: 'zekko-localhost',

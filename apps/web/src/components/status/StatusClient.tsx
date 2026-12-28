@@ -55,7 +55,7 @@ const FAUCET_DRIP_USDC_UNITS = 5_000n * 1_000_000n;
 
 const GITHUB_REPO_URL = 'https://github.com/codebytelabs/Zekko';
 const GITHUB_REPO_BASE = 'https://github.com/codebytelabs/Zekko/blob/main';
-const SCANNER_RELEASE_TAG = 'v0.1.1-scanner';
+const SCANNER_RELEASE_TAG = 'v0.1.2-scanner';
 const SCANNER_RELEASE_URL = `${GITHUB_REPO_URL}/releases/tag/${SCANNER_RELEASE_TAG}`;
 const PQ_SDK_VERSION = 'v0.1.0';
 const PQ_SDK_URL = `${GITHUB_REPO_URL}/tree/main/packages/pq-sdk`;
@@ -818,7 +818,7 @@ export function StatusClient(): React.ReactElement {
       <section className="space-y-3">
         <OverallBanner status={overallStatus} snapshot={snapshot} rpcUrl={rpcUrl} />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-          <p className="font-mono">
+          <p className="min-w-0 break-all font-mono">
             Active Endpoint: <span className="text-ink-secondary">{rpcUrl}</span>
           </p>
           <p className="font-mono tabular-nums">
@@ -836,7 +836,7 @@ export function StatusClient(): React.ReactElement {
           Live Node Metrics Summary
         </h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-sm border border-hairline bg-surface px-4 py-3.5">
+          <div className="min-w-0 rounded-sm border border-hairline bg-surface px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs text-ink-muted">Chain ID</p>
               {liveNodeRole && (
@@ -933,7 +933,7 @@ export function StatusClient(): React.ReactElement {
                   {SCANNER_RELEASE_TAG}
                 </a>
                 <span className="ml-2 font-sans text-ink-muted">
-                  release tag · crate v0.1.0
+                  release tag · crate v0.1.2
                 </span>
               </dd>
             </div>
@@ -992,7 +992,7 @@ export function StatusClient(): React.ReactElement {
         <div className="rounded-sm border border-hairline bg-surface p-5">
           <div className="flex items-start gap-2.5">
             <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary" aria-hidden="true" />
-            <div className="w-full">
+            <div className="min-w-0 w-full">
               <h3 className="font-display text-base font-semibold text-ink-primary">
                 Test Custom RPC Endpoint
               </h3>
@@ -1127,7 +1127,7 @@ export function StatusClient(): React.ReactElement {
 
         <div className="grid gap-4 lg:grid-cols-12">
           {/* Faucet Treasury Card */}
-          <div className="flex flex-col justify-between rounded-sm border border-hairline bg-surface p-5 lg:col-span-5">
+          <div className="flex min-w-0 flex-col justify-between rounded-sm border border-hairline bg-surface p-5 lg:col-span-5">
             <div className="space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display text-base font-semibold text-ink-primary">
@@ -1214,7 +1214,7 @@ export function StatusClient(): React.ReactElement {
           </div>
 
           {/* AMM Pool Reserves Table */}
-          <div className="flex flex-col rounded-sm border border-hairline bg-surface lg:col-span-7">
+          <div className="flex min-w-0 flex-col rounded-sm border border-hairline bg-surface lg:col-span-7">
             <div className="flex items-center justify-between gap-2 border-b border-hairline px-5 py-4">
               <div className="flex items-center gap-2">
                 <Layers className="h-4 w-4 text-brand-primary" aria-hidden="true" />

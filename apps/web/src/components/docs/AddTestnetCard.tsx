@@ -32,7 +32,7 @@ const LOCAL_RPC_URL = 'http://127.0.0.1:26657';
 const DEFAULT_EXPLORER_URL = 'https://explorer.zekko.network';
 const METAMASK_FLASK_URL = 'https://metamask.io/flask/';
 const EXTENSION_RELEASE_URL =
-  'https://github.com/codebytelabs/Zekko/releases/tag/v1.0.0-wallet-extension';
+  'https://github.com/codebytelabs/Zekko/releases/tag/v1.1.0-wallet-extension';
 
 interface NetworkField {
   key: string;

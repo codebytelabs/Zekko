@@ -1,7 +1,7 @@
 [package]
 name        = "zekko-scan"
 description = "Offline-first Quantum-Exposure & CycloneDX CBOM Scanner CLI for Zekko."
-version      = { workspace = true }
+version      = "0.1.2"
 edition      = { workspace = true }
 rust-version = "1.85"
 license     = { workspace = true }

@@ -1,6 +1,6 @@
 {
   "name": "zekko-wallet-extension",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "build": "webpack --config webpack.config.js && node scripts/copy-assets.mjs",

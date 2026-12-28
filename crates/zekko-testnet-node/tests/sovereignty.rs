@@ -480,6 +480,24 @@ async fn leader_and_follower_agree_after_1005_blocks_with_faucet_transfer_and_sw
     let body_swap: Value = r_swap.json().await.unwrap();
     assert_eq!(body_swap["leader_url"], leader.base_url);
 
+    // Even with an empty/invalid payload `{}` a follower MUST return HTTP 409 Conflict
+    // (NOT 422 Unprocessable Entity) pointing at the leader URL.
+    for path in ["/v1/tx/submit", "/v1/swap/submit", "/v1/faucet"] {
+        let r_empty = client
+            .post(format!("{}{path}", follower.base_url))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            r_empty.status(),
+            StatusCode::CONFLICT,
+            "expected 409 before body validation for {path}"
+        );
+        let body_empty: Value = r_empty.json().await.unwrap();
+        assert_eq!(body_empty["leader_url"], leader.base_url);
+    }
+
     // JSON-RPC write rejected with -32005 pointing at leader.
     let rpc_resp: Value = client
         .post(format!("{}/rpc", follower.base_url))
@@ -976,4 +994,66 @@ async fn offline_follower_export_succeeds_without_sealer_key_and_reimports_clean
     assert_eq!(imported.total_txs, exported.total_txs);
     assert_eq!(imported.state_root, exported.state_root);
     assert_eq!(imported.tip_hash, exported.tip_hash);
+}
+
+#[tokio::test]
+async fn follower_avg_block_time_matches_header_timestamp_spacing() {
+    let leader_dir = TempDir::new().unwrap();
+    let follower_dir = TempDir::new().unwrap();
+    let (genesis, _desc) = make_pinned_leader_genesis(leader_dir.path());
+    let genesis_ts = genesis.genesis_timestamp_unix;
+
+    let leader =
+        NodeState::open_with_genesis(leader_dir.path().join("testnet.redb"), genesis.clone())
+            .unwrap();
+    let follower = NodeState::open_follower(
+        follower_dir.path().join("testnet.redb"),
+        genesis,
+        "http://leader.invalid",
+    )
+    .unwrap();
+
+    let block0 = leader.block_by_height(0).unwrap();
+    follower.apply_genesis_block(&block0).unwrap();
+
+    let sealer_signer = leader.sealer_signer().unwrap();
+    let block_domain = block_domain_for_chain(TESTNET_2_CHAIN_ID);
+    let empty_txs_root = {
+        let mut h = blake3::Hasher::new();
+        h.update(b"ZEKKO_TXS_ROOT_v1");
+        h.update(&0u64.to_le_bytes());
+        hex::encode(h.finalize().as_bytes())
+    };
+
+    let mut prev_hash = block0.summary.hash.clone();
+    for step in 1u64..=3 {
+        let mut blk = leader.seal_block(true).unwrap().unwrap();
+        let ts_unix = genesis_ts + step * 30;
+        blk.summary.timestamp_unix = ts_unix;
+        blk.summary.prev_hash = prev_hash.clone();
+        let hash = {
+            let mut h = blake3::Hasher::new();
+            h.update(b"ZEKKO_BLOCK_HASH_v2");
+            h.update(&blk.summary.height.to_le_bytes());
+            h.update(blk.summary.prev_hash.as_bytes());
+            h.update(blk.summary.state_root.as_bytes());
+            h.update(empty_txs_root.as_bytes());
+            h.update(&ts_unix.to_le_bytes());
+            h.update(&0u64.to_le_bytes());
+            hex::encode(h.finalize().as_bytes())
+        };
+        blk.summary.sealer_sig = Some(
+            sealer_signer
+                .sign_envelope(&block_domain, hash.as_bytes())
+                .unwrap(),
+        );
+        blk.summary.hash = hash.clone();
+        prev_hash = hash;
+
+        follower.apply_verified_block(&blk).unwrap();
+    }
+
+    let info = follower.chain_info().unwrap();
+    assert_eq!(info.height, 3);
+    assert_eq!(info.avg_block_time_ms, 30_000);
 }

@@ -2204,6 +2204,7 @@ impl NodeState {
             let mut updated_meta = meta;
             updated_meta.tip_hash = block.summary.hash.clone();
             updated_meta.state_root = block.summary.state_root.clone();
+            updated_meta.last_block_time_ms = block.summary.timestamp_unix.saturating_mul(1_000);
             put_bincode(&mut meta_tbl, META_KEY, &updated_meta)?;
         }
 
@@ -2661,7 +2662,7 @@ impl NodeState {
                 )));
             }
 
-            let ts_ms = now_ms();
+            let ts_ms = block.summary.timestamp_unix.saturating_mul(1_000);
             let elapsed_ms = ts_ms.saturating_sub(meta.last_block_time_ms);
             let next_samples = meta.interval_samples.saturating_add(1);
             let new_avg = if meta.interval_samples == 0 {

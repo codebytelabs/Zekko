@@ -11,7 +11,7 @@ use std::time::Duration;
 use zekko_types::HybridEnvelope;
 
 /// Default public testnet RPC endpoint.
-pub const DEFAULT_RPC_URL: &str = "https://rpc.zekko.network";
+pub const DEFAULT_RPC_URL: &str = "https://testnet-rpc.zekko.network";
 
 /// Default HTTP request timeout in seconds.
 pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 30;
@@ -191,4 +191,14 @@ fn decode_response<T: for<'de> Deserialize<'de>>(
     }
     serde_json::from_str::<T>(&body_text)
         .map_err(|e| WalletError::Rpc(format!("invalid JSON from {url}: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_RPC_URL;
+
+    #[test]
+    fn default_rpc_url_points_to_public_testnet() {
+        assert_eq!(DEFAULT_RPC_URL, "https://testnet-rpc.zekko.network");
+    }
 }

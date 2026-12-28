@@ -30,7 +30,7 @@ export function PlainEnglishExplainer(): React.ReactElement {
         </div>
 
         <div className="mt-10 grid gap-6 lg:grid-cols-2">
-          <article className="rounded-md border border-hairline bg-surface p-6">
+          <article className="min-w-0 rounded-md border border-hairline bg-surface p-6">
             <div className="flex items-center justify-between gap-2 border-b border-hairline pb-4">
               <div className="flex items-center gap-2.5">
                 <Terminal
@@ -46,7 +46,7 @@ export function PlainEnglishExplainer(): React.ReactElement {
               </span>
             </div>
 
-            <div className="mt-5 rounded-sm border border-hairline bg-void p-4 font-mono text-xs">
+            <div className="mt-5 min-w-0 rounded-sm border border-hairline bg-void p-4 font-mono text-xs">
               <pre className="overflow-x-auto leading-relaxed text-ink-primary">
                 <code>{`# Inspect a repository with zero network access
 cargo run --locked -p zekko-scan -- repo ./fixture \\
@@ -76,15 +76,14 @@ cargo run --locked -p zekko-scan -- repo ./fixture \\
                 <span>
                   Not yet published on crates.io; install today via prebuilt
                   binaries or verified Git tag{' '}
-                  <code className="text-ink-primary">v0.1.1-scanner</code> (
-                  <code className="text-ink-primary">352b3f72</code>, Rust
-                  1.85+).
+                  <code className="text-ink-primary">v0.1.2-scanner</code>{' '}
+                  (Rust 1.85+).
                 </span>
               </li>
             </ul>
           </article>
 
-          <article className="rounded-md border border-brand-primary/40 bg-surface p-6">
+          <article className="min-w-0 rounded-md border border-brand-primary/40 bg-surface p-6">
             <div className="flex items-center justify-between gap-2 border-b border-hairline pb-4">
               <div className="flex items-center gap-2.5">
                 <FileJson

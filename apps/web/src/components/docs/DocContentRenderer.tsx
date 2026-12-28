@@ -41,7 +41,7 @@ function renderInlineText(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-brand-primary"
+          className="rounded-xs border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-brand-primary [overflow-wrap:anywhere]"
         >
           {part.slice(1, -1)}
         </code>

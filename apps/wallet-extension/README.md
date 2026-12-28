@@ -1,6 +1,6 @@
-# Zekko PQ Wallet Extension (v1.0.0)
+# Zekko PQ Wallet Extension (v1.1.0)
 
-Manifest V3 browser extension for **Zekko Public Testnet** (`zekko-testnet-1`).
+Manifest V3 browser extension for **Zekko Public Testnet** (`zekko-testnet-2`).
 Default RPC: `https://testnet-rpc.zekko.network` · Explorer: `https://explorer.zekko.network` (also available at `https://zekko.network/explorer`).
 
 ## Security model
@@ -24,14 +24,14 @@ npm run package
 ```
 
 `npm run package` builds `dist/` and creates:
-- `release/zekko-wallet-extension-v1.0.0.zip`
+- `release/zekko-wallet-extension-v1.1.0.zip`
 - `release/SHA256SUMS.txt`
 
 Run `npm run verify` to execute least-privilege manifest and CSP hygiene checks.
 
 ## Install unpacked (Chrome / Brave / Arc / Edge)
 
-1. Download and unzip `zekko-wallet-extension-v1.0.0.zip` (verify checksum against `SHA256SUMS.txt`).
+1. Download and unzip `zekko-wallet-extension-v1.1.0.zip` (verify checksum against `SHA256SUMS.txt`).
 2. Open `chrome://extensions` and toggle **Developer mode** ON.
 3. Click **Load unpacked**, select the unzipped folder, then refresh `/wallet`.
 
