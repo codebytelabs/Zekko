@@ -32,6 +32,10 @@ test.describe('Unified 3-Wallet Hub, MetaMask Snap & Add Zekko Testnet', () => {
 
     const bar = page.locator('[data-testid="wallet-page-section"]');
     await expect(bar).toBeVisible({ timeout: 20_000 });
+    // Wait for client hydration before interacting with SSR-rendered tabs
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled({
+      timeout: 20_000,
+    });
     await expect(bar).toContainText('Add Zekko Testnet to Wallet');
     await expect(bar.locator('[data-testid="wallet-page-pill-metamask-snap"]')).toBeVisible();
     await expect(bar.locator('[data-testid="wallet-page-pill-extension"]')).toBeVisible();

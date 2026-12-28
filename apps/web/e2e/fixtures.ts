@@ -221,6 +221,9 @@ export async function newWallet(
 
   await page.goto('/wallet', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('#wallet-create-passphrase')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled({
+    timeout: 20_000,
+  });
 
   if (options.label) {
     await page.fill('#wallet-create-label', options.label);
