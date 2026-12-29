@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "ML-DSA-65 negative test vectors: every case must be rejected. Keys and signatures are derived deterministically from seed_hex, then mutated as described.",
+  "level": "ML-DSA-65",
+  "seed_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+  "message_utf8": "zekko-mldsa65-negative-vector-v1",
+  "context_utf8": "zekko-negative-ctx-v1",
+  "cases": [
+    {"name": "tampered-signature-first-byte", "kind": "tampered-signature", "flip_byte": 0},
+    {"name": "tampered-signature-middle-byte", "kind": "tampered-signature", "flip_byte": 1654},
+    {"name": "tampered-signature-last-byte", "kind": "tampered-signature", "flip_byte": 3308},
+    {"name": "wrong-context", "kind": "wrong-context", "context_utf8": "zekko-negative-ctx-v2"},
+    {"name": "empty-context", "kind": "wrong-context", "context_utf8": ""},
+    {"name": "truncated-public-key", "kind": "truncated-public-key", "keep_bytes": 1951},
+    {"name": "truncated-secret-key", "kind": "truncated-secret-key", "keep_bytes": 4031},
+    {"name": "truncated-signature", "kind": "truncated-signature", "keep_bytes": 3308}
+  ]
+}
